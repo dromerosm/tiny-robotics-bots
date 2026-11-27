@@ -1,10 +1,29 @@
 # 01-ota
 
-The StickS3 on the home Wi-Fi, with updates over Wi-Fi and rollback. This is the base for every StickS3 app: all the work is in [tr_ota](../../../components/tr_ota).
+The StickS3 on the home Wi-Fi, with updates over Wi-Fi and rollback, a status screen and a panel. This is the base for every StickS3 app. Wi-Fi and updates are in [tr_ota](../../../components/tr_ota).
 
 - Name on the network: http://sticks3.local/
 - 8 MB of flash: two 3 MB app slots (`partitions.csv`, the same as the AtomS3 Lite's)
 - 8 MB of octal PSRAM
+
+## What it does
+
+| | |
+| --- | --- |
+| KEY1 (G11, the blue button) | Shows the status on the screen for 15 s: name, IP, Wi-Fi signal, battery, power, uptime and firmware. Press it again to turn the screen off |
+| `GET /app` | The panel: battery, the two buttons live, Wi-Fi and system. A browser that opens `/` goes there |
+| `GET /api/state` | The same as JSON |
+| `GET /` | tr_ota's status as text, with a battery line |
+
+`stick.c` is the board: the M5PM1 power chip and the buttons. `screen.c` is the screen and `web.c` the panel. The M5PM1 registers, the screen settings and the start-up steps come from M5Stack's M5PM1 library, M5Unified and M5GFX (MIT license).
+
+Notes from the stick:
+
+- **Charging:** the M5PM1 turns charging off after every reset and after download mode. The app turns it back on at boot.
+- **Screen power:** the M5PM1's GPIO2 powers the screen, so the screen starts after the power chip.
+- **Power source** (register 0x04) is a set of bits: USB, 5V port, battery. On USB with a battery it reads 5. The voltages are 16 bits (USB is about 5180 mV).
+- **Screen offset:** sideways, the picture starts 40 and 53 pixels in. With 52, the last row was noise.
+- **Battery %** is an estimate from the voltage. It reads high while charging.
 
 ## Build and flash
 

@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>StickS3</title>
+<style>
+:root{--bg:#f6f6f8;--card:#fff;--fg:#1b1b20;--mute:#62626e;--line:#e2e2e8;--on:#2e7d46;--warn:#a85d00;--bad:#c0392b;--key:#e2e2e8;--keyon:#3b74c4}
+@media (prefers-color-scheme:dark){:root{--bg:#121216;--card:#1c1c22;--fg:#ececf1;--mute:#a0a0ad;--line:#2c2c35;--on:#5cc27f;--warn:#e9a25c;--bad:#ef6b5e;--key:#2c2c35;--keyon:#6c9be0}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.4 -apple-system,system-ui,sans-serif}
+main{max-width:520px;margin:0 auto;padding:16px}
+h1{font-size:20px;margin:4px 0 12px}
+h2{font-size:15px;margin:0 0 10px;color:var(--mute);font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:14px}
+.big{font-size:40px;font-weight:700;line-height:1}
+.mute{color:var(--mute);font-size:13px}
+.bar{height:10px;border-radius:5px;background:var(--line);overflow:hidden;margin:12px 0 8px}
+.bar i{display:block;height:100%;width:0;background:var(--on);transition:width .3s}
+.keys{display:flex;gap:12px}
+.key{flex:1;border-radius:10px;padding:14px 10px;text-align:center;background:var(--key);transition:background .08s}
+.key.down{background:var(--keyon);color:#fff}
+.key b{display:block;font-size:17px}
+#msg{color:var(--bad);min-height:1em;margin:0 0 8px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+td{padding:5px 0;border-bottom:1px solid var(--line);vertical-align:top}
+tr:last-child td{border-bottom:0}
+td:first-child{color:var(--mute);width:40%}
+td:last-child{text-align:right;word-break:break-all}
+.good{color:var(--on)}.warn{color:var(--warn)}.badc{color:var(--bad)}
+</style>
+</head>
+<body>
+<main>
+<h1>StickS3</h1>
+<p id="msg"></p>
+<section>
+<h2>Battery</h2>
+<div class="big" id="pct">--</div>
+<div class="bar"><i id="fill"></i></div>
+<div id="volts" class="mute">Loading...</div>
+</section>
+<section>
+<h2>Buttons</h2>
+<div class="keys">
+<div class="key" id="k0"><b>KEY1</b><span class="mute" id="c0">0 presses</span></div>
+<div class="key" id="k1"><b>KEY2</b><span class="mute" id="c1">0 presses</span></div>
+</div>
+<p class="mute">KEY1 shows the status on the screen for 15 s. Press it again to turn the screen off.</p>
+</section>
+<section>
+<h2>Wi-Fi</h2>
+<table id="wifi"><tr><td class="mute">Loading...</td></tr></table>
+</section>
+<section>
+<h2>System</h2>
+<table id="system"><tr><td class="mute">Loading...</td></tr></table>
+</section>
+<p class="mute"><a href="/">Status as text</a> · <a href="/log">Log</a></p>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const presses = n => n + (n === 1 ? " press" : " presses");
+const kb = b => Math.round(b / 1024) + " KB";
+const uptime = t => Math.floor(t / 3600) + " h " + String(Math.floor(t / 60) % 60).padStart(2, "0") + " min " + String(t % 60).padStart(2, "0") + " s";
+// Builds the rows with text nodes: the network name comes from outside.
+function rows(id, list) {
+  const table = $(id);
+  table.replaceChildren(...list.map(([k, v, cls]) => {
+    const tr = document.createElement("tr");
+    const a = document.createElement("td"), b = document.createElement("td");
+    a.textContent = k;
+    b.textContent = String(v);
+    if (cls) b.className = cls;
+    tr.append(a, b);
+    return tr;
+  }));
+}
+async function tick() {
+  try {
+    const r = await fetch("/api/state", {cache: "no-store"});
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const s = await r.json();
+    $("msg").textContent = s.ok ? "" : "The power chip does not answer.";
+    $("pct").textContent = "about " + s.battery_pct + "%";
+    const fill = $("fill");
+    fill.style.width = s.battery_pct + "%";
+    fill.style.background = s.battery_pct > 20 ? "var(--on)" : s.battery_pct > 10 ? "var(--warn)" : "var(--bad)";
+    $("volts").textContent = (s.battery_mv / 1000).toFixed(2) + " V, power from " + s.source +
+      (s.charging ? ", charging" : "") + (s.vin_mv > 1000 ? " (USB " + (s.vin_mv / 1000).toFixed(2) + " V)" : "");
+    s.keys.forEach((k, i) => {
+      $("k" + i).classList.toggle("down", k.down);
+      $("c" + i).textContent = presses(k.presses);
+    });
+    const w = s.wifi, y = s.system;
+    const signal = w.rssi > -60 ? ["good", "strong"] : w.rssi > -70 ? ["good", "good"] : w.rssi > -80 ? ["warn", "weak"] : ["badc", "very weak"];
+    rows("wifi", w.online ? [
+      ["Network", w.ssid],
+      ["Signal", w.rssi + " dBm (" + signal[1] + ")", signal[0]],
+      ["Channel", w.channel],
+      ["IP", w.ip],
+      ["Name", w.host],
+      ["MAC", w.mac],
+    ] : [["State", "not connected", "badc"], ["MAC", w.mac]]);
+    rows("system", [
+      ["Firmware", y.version],
+      ["Built", y.built],
+      ["ESP-IDF", y.idf],
+      ["Slot", y.slot + " (" + y.slot_state + ")", y.slot_state === "valid" ? "good" : "warn"],
+      ["Up", uptime(y.uptime_s)],
+      ["Last restart", y.last_restart],
+      ["Free memory", kb(y.heap_free) + " (lowest " + kb(y.heap_min) + ")"],
+      ["Internal RAM free", kb(y.internal_free)],
+      ["Screen", s.screen ? "on" : "off"],
+    ]);
+  } catch (e) {
+    $("msg").textContent = "No answer from the stick (" + e.message + ").";
+  }
+  setTimeout(tick, 250);
+}
+tick();
+</script>
+</body>
+</html>
