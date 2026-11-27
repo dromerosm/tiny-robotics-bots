@@ -18,11 +18,17 @@ typedef struct {
     bool charging;
     bool key_down[2];      // KEY1, KEY2
     uint32_t key_presses[2];
+    bool imu_ok;           // false if the BMI270 did not start
+    float accel[3];        // g, board axes (as M5Unified: x = chip y, y = -chip x)
+    float gyro[3];         // deg/s, same axes
+    float imu_temp;        // C, the BMI270's own temperature
+    int rotation;          // quarter turns of the screen text, from gravity (0 = the first layout)
 } stick_state_t;
 
-// Starts I2C, sets up the M5PM1 (screen power on, charging on, speaker off)
-// and the button task. on_key1 runs in that task on each KEY1 press.
-esp_err_t stick_start(void (*on_key1)(void));
+// Starts I2C, sets up the M5PM1 (screen power on, charging on, speaker off),
+// the BMI270 and the task that reads them and the buttons. on_key runs in
+// that task on each press: key 0 is KEY1, 1 is KEY2.
+esp_err_t stick_start(void (*on_key)(int key));
 void stick_get(stick_state_t *out);
 const char *stick_source_name(stick_source_t s);
 // One line for GET /.

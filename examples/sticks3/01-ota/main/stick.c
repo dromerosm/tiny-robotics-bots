@@ -1,15 +1,20 @@
 // The StickS3 board. One task owns the I2C bus: it reads the buttons every
-// 20 ms and the M5PM1 every 2 s. Others read a copy of the state.
+// 20 ms, the BMI270 every 100 ms and the M5PM1 every 2 s. Others read a copy
+// of the state.
 //
 // M5PM1 registers and the start-up steps come from M5Stack's M5PM1 library
-// and M5Unified (MIT license).
+// and M5Unified (MIT license). The BMI270 setup is tr_board's (tr_sensors.c),
+// with Bosch's config file (bmi270_config.h, BSD-3-Clause).
 #include "stick.h"
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include "bmi270_config.h"
 #include "driver/gpio.h"
 #include "driver/i2c_master.h"
 #include "esp_check.h"
 #include "esp_log.h"
+#include "esp_rom_sys.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -37,12 +42,15 @@ static const char *TAG = "stick";
 
 #define TICK_MS 20
 #define PM1_EVERY (2000 / TICK_MS)
+#define IMU_EVERY (100 / TICK_MS)
+// A new screen rotation must hold for this many IMU reads (0.5 s).
+#define TURN_READS 5
 
 static i2c_master_bus_handle_t bus;
-static i2c_master_dev_handle_t pm1;
+static i2c_master_dev_handle_t pm1, imu;
 static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 static stick_state_t state;
-static void (*key1_cb)(void);
+static void (*key_cb)(int key);
 
 static esp_err_t pm1_read(uint8_t reg, uint8_t *buf, size_t n)
 {
@@ -91,6 +99,123 @@ static esp_err_t pm1_setup(void)
     return pm1_bits(PM1_PWR_CFG, 0x01, true);
 }
 
+static esp_err_t imu_write(uint8_t reg, uint8_t val)
+{
+    const uint8_t b[2] = {reg, val};
+    return i2c_master_transmit(imu, b, 2, 50);
+}
+
+static esp_err_t imu_read(uint8_t reg, uint8_t *buf, size_t n)
+{
+    return i2c_master_transmit_receive(imu, &reg, 1, buf, n, 50);
+}
+
+// BMI270: find it at 0x68 or 0x69, load Bosch's 8 KB config file, then turn
+// on the accelerometer (+-8 g), the gyro (+-2000 deg/s) and the temperature.
+static esp_err_t imu_setup(void)
+{
+    static const uint8_t addrs[] = {0x68, 0x69};
+    uint8_t addr = 0;
+    for (size_t i = 0; i < sizeof addrs && !addr; i++) {
+        if (i2c_master_probe(bus, addrs[i], 20) == ESP_OK) {
+            addr = addrs[i];
+        }
+    }
+    ESP_RETURN_ON_FALSE(addr, ESP_ERR_NOT_FOUND, TAG, "no BMI270 at 0x68 or 0x69");
+    const i2c_device_config_t dev = {
+        .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+        .device_address = addr,
+        .scl_speed_hz = 400000,
+    };
+    ESP_RETURN_ON_ERROR(i2c_master_bus_add_device(bus, &dev, &imu), TAG, "BMI270");
+    uint8_t id = 0;
+    ESP_RETURN_ON_ERROR(imu_read(0x00, &id, 1), TAG, "BMI270 id");
+    ESP_RETURN_ON_FALSE(id == 0x24, ESP_ERR_NOT_FOUND, TAG, "chip id 0x%02x at 0x%02x", id, addr);
+    imu_write(0x7E, 0xB6);  // soft reset; it may not ACK
+    esp_rom_delay_us(2000); // 2 ms after a reset
+    ESP_RETURN_ON_ERROR(imu_write(0x7C, 0x00), TAG, "power save off");
+    esp_rom_delay_us(1000);
+    ESP_RETURN_ON_ERROR(imu_write(0x59, 0x00), TAG, "init start");
+    uint8_t buf[1 + 64];
+    for (size_t i = 0; i < sizeof(bmi270_config); i += 64) {
+        const uint8_t at[3] = {0x5B, (uint8_t)((i / 2) & 0x0F), (uint8_t)((i / 2) >> 4)};
+        ESP_RETURN_ON_ERROR(i2c_master_transmit(imu, at, 3, 50), TAG, "config address");
+        buf[0] = 0x5E;
+        memcpy(buf + 1, bmi270_config + i, 64);
+        ESP_RETURN_ON_ERROR(i2c_master_transmit(imu, buf, sizeof buf, 50), TAG, "config");
+    }
+    ESP_RETURN_ON_ERROR(imu_write(0x59, 0x01), TAG, "init end");
+    uint8_t status = 0;
+    for (int i = 0; i < 20 && !(status & 0x01); i++) {
+        vTaskDelay(pdMS_TO_TICKS(10));
+        imu_read(0x21, &status, 1);
+    }
+    ESP_RETURN_ON_FALSE(status & 0x01, ESP_ERR_INVALID_STATE, TAG, "BMI270 status 0x%02x", status);
+    ESP_LOGI(TAG, "BMI270 at 0x%02x", addr);
+    return imu_write(0x7D, 0x0E); // temperature, accel and gyro on
+}
+
+// Which way is down, as a quarter turn of the screen. Only when the stick
+// stands up: lying flat, gravity is on z and the last turn stays.
+static int gravity_turn(const float a[3], int last)
+{
+    const float x = a[0], y = a[1];
+    if (fabsf(x) < 0.6f && fabsf(y) < 0.6f) {
+        return last;
+    }
+    // The winner must lead by 0.3 g, so a stick held at 45 degrees does
+    // not flip back and forth.
+    if (fabsf(fabsf(x) - fabsf(y)) < 0.3f) {
+        return last;
+    }
+    // Checked on the stick in all four positions. At turn 0, +x points up
+    // on the screen and +y left (z out of the screen: flat, face up, z = +1).
+    if (fabsf(x) > fabsf(y)) {
+        return x > 0 ? 0 : 2;
+    }
+    return y > 0 ? 3 : 1;
+}
+
+static void read_imu(void)
+{
+    static int candidate, count;
+    uint8_t b[12], t[2];
+    if (!imu || imu_read(0x0C, b, 12) != ESP_OK) {
+        return;
+    }
+    int16_t v[6];
+    for (int i = 0; i < 6; i++) {
+        v[i] = (int16_t)(b[2 * i] | b[2 * i + 1] << 8);
+    }
+    // Board axes as M5Unified sets them for the StickS3: x = chip y,
+    // y = -chip x, z = chip z.
+    const float accel[3] = {v[1] * 8.0f / 32768, -v[0] * 8.0f / 32768, v[2] * 8.0f / 32768};
+    const float gyro[3] = {v[4] * 2000.0f / 32768, -v[3] * 2000.0f / 32768, v[5] * 2000.0f / 32768};
+    bool temp_ok = imu_read(0x22, t, 2) == ESP_OK;
+
+    portENTER_CRITICAL(&lock);
+    int now = state.rotation;
+    portEXIT_CRITICAL(&lock);
+    int turn = gravity_turn(accel, now);
+    if (turn != candidate) {
+        candidate = turn;
+        count = 0;
+    } else if (count < TURN_READS) {
+        count++;
+    }
+
+    portENTER_CRITICAL(&lock);
+    memcpy(state.accel, accel, sizeof accel);
+    memcpy(state.gyro, gyro, sizeof gyro);
+    if (temp_ok) {
+        state.imu_temp = 23.0f + (int16_t)(t[0] | t[1] << 8) / 512.0f;
+    }
+    if (count >= TURN_READS) {
+        state.rotation = candidate;
+    }
+    portEXIT_CRITICAL(&lock);
+}
+
 // A rough charge level from the voltage of a Li-ion cell at rest. It reads
 // high while charging.
 static int battery_pct(int mv)
@@ -137,7 +262,7 @@ static void stick_task(void *arg)
     bool last[2] = {false, false}; // last raw read
     bool down[2] = {false, false}; // after debounce
     for (int tick = 0;; tick++) {
-        bool key1_pressed = false;
+        int pressed = -1;
         for (int k = 0; k < 2; k++) {
             bool raw = gpio_get_level(pins[k]) == 0; // pressed = low
             // Two reads in a row, 20 ms apart, must agree.
@@ -149,14 +274,17 @@ static void stick_task(void *arg)
                     state.key_presses[k]++;
                 }
                 portEXIT_CRITICAL(&lock);
-                if (raw && k == 0) {
-                    key1_pressed = true;
+                if (raw) {
+                    pressed = k;
                 }
             }
             last[k] = raw;
         }
-        if (key1_pressed && key1_cb) {
-            key1_cb();
+        if (pressed >= 0 && key_cb) {
+            key_cb(pressed);
+        }
+        if (tick % IMU_EVERY == 0) {
+            read_imu();
         }
         if (tick % PM1_EVERY == 0) {
             read_power();
@@ -165,9 +293,9 @@ static void stick_task(void *arg)
     }
 }
 
-esp_err_t stick_start(void (*on_key1)(void))
+esp_err_t stick_start(void (*on_key)(int key))
 {
-    key1_cb = on_key1;
+    key_cb = on_key;
     const gpio_config_t keys = {
         .pin_bit_mask = 1ULL << PIN_KEY1 | 1ULL << PIN_KEY2,
         .mode = GPIO_MODE_INPUT,
@@ -194,7 +322,13 @@ esp_err_t stick_start(void (*on_key1)(void))
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "M5PM1 setup failed: %s", esp_err_to_name(err));
     }
+    state.imu_ok = imu_setup() == ESP_OK;
+    if (!state.imu_ok) {
+        ESP_LOGW(TAG, "no motion sensor");
+    }
     read_power();
+    read_imu();
+    state.rotation = gravity_turn(state.accel, 0); // the task is not running yet
     ESP_LOGI(TAG, "battery %d mV, USB %d mV, %s%s", state.battery_mv, state.vin_mv,
              stick_source_name(state.source), state.charging ? ", charging" : "");
     xTaskCreate(stick_task, "stick", 3072, NULL, 5, NULL);

@@ -6,8 +6,8 @@
 // tr_ota_start() the same way, so it can always take the next update. The
 // token is printed on the USB port at boot.
 //
-// stick.c is the board (power chip, battery, buttons), screen.c the status
-// screen that KEY1 turns on, web.c the panel at /app.
+// stick.c is the board (power chip, battery, buttons), screen.c the screen
+// (status on KEY1, bubble level on KEY2), web.c the panel at /app.
 #include "esp_err.h"
 #include "screen.h"
 #include "stick.h"
@@ -18,7 +18,7 @@ void app_main(void)
 {
     // Not fatal: without the power chip there is no screen, but updates
     // over Wi-Fi must still work.
-    if (stick_start(screen_toggle) == ESP_OK) {
+    if (stick_start(screen_key) == ESP_OK) {
         screen_start();
     }
     ESP_ERROR_CHECK(tr_ota_add_status(stick_status));

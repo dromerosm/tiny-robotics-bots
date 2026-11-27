@@ -5,6 +5,9 @@
 
 // Sets up the screen, off. Call after stick_start(), which powers it.
 esp_err_t screen_start(void);
-// Status on for 15 s, or off if it is on. Safe from any task.
-void screen_toggle(void);
-bool screen_is_on(void);
+// A key press: KEY1 (0) shows the status for 15 s, KEY2 (1) the bubble
+// level for 2 min. The same key again turns the screen off. Safe from any
+// task.
+void screen_key(int key);
+// "off", "status" or "level".
+const char *screen_mode(void);

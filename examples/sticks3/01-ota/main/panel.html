@@ -27,6 +27,9 @@ td{padding:5px 0;border-bottom:1px solid var(--line);vertical-align:top}
 tr:last-child td{border-bottom:0}
 td:first-child{color:var(--mute);width:40%}
 td:last-child{text-align:right;word-break:break-all}
+.level{position:relative;width:120px;height:120px;margin:0 auto 12px;border-radius:50%;border:2px solid var(--line)}
+.level::after{content:"";position:absolute;left:50%;top:50%;width:24px;height:24px;margin:-12px;border-radius:50%;border:1px dashed var(--mute)}
+.level i{position:absolute;left:50%;top:50%;width:20px;height:20px;margin:-10px;border-radius:50%;background:var(--keyon);transition:transform .2s}
 .good{color:var(--on)}.warn{color:var(--warn)}.badc{color:var(--bad)}
 </style>
 </head>
@@ -46,7 +49,12 @@ td:last-child{text-align:right;word-break:break-all}
 <div class="key" id="k0"><b>KEY1</b><span class="mute" id="c0">0 presses</span></div>
 <div class="key" id="k1"><b>KEY2</b><span class="mute" id="c1">0 presses</span></div>
 </div>
-<p class="mute">KEY1 shows the status on the screen for 15 s. Press it again to turn the screen off.</p>
+<p class="mute">KEY1 shows the status on the screen for 15 s. KEY2 shows a bubble level for 2 min: lay the stick flat on a surface. Press the same key again to turn the screen off.</p>
+</section>
+<section>
+<h2>Motion</h2>
+<div class="level"><i id="bubble"></i></div>
+<table id="imu"><tr><td class="mute">Loading...</td></tr></table>
 </section>
 <section>
 <h2>Wi-Fi</h2>
@@ -93,6 +101,24 @@ async function tick() {
       $("k" + i).classList.toggle("down", k.down);
       $("c" + i).textContent = presses(k.presses);
     });
+    const m = s.imu;
+    if (m.ok) {
+      const [ax, ay, az] = m.accel;
+      // The dot moves like a bubble in a spirit level: 1 g = the edge.
+      const clamp = v => Math.max(-1, Math.min(1, v));
+      $("bubble").style.transform = "translate(" + (-clamp(ax) * 50) + "px," + (clamp(ay) * 50) + "px)";
+      const g = v => (v >= 0 ? "+" : "") + v.toFixed(2);
+      const d = v => (v >= 0 ? "+" : "") + v.toFixed(0);
+      rows("imu", [
+        ["Accel (g)", "x " + g(ax) + "  y " + g(ay) + "  z " + g(az)],
+        ["Gyro (deg/s)", "x " + d(m.gyro[0]) + "  y " + d(m.gyro[1]) + "  z " + d(m.gyro[2])],
+        ["Total", Math.hypot(ax, ay, az).toFixed(2) + " g"],
+        ["Screen text", "turned " + m.rotation + " deg"],
+        ["Sensor temp", m.temp.toFixed(1) + " C"],
+      ]);
+    } else {
+      rows("imu", [["State", "the motion sensor did not start", "badc"]]);
+    }
     const w = s.wifi, y = s.system;
     const signal = w.rssi > -60 ? ["good", "strong"] : w.rssi > -70 ? ["good", "good"] : w.rssi > -80 ? ["warn", "weak"] : ["badc", "very weak"];
     rows("wifi", w.online ? [
@@ -112,7 +138,7 @@ async function tick() {
       ["Last restart", y.last_restart],
       ["Free memory", kb(y.heap_free) + " (lowest " + kb(y.heap_min) + ")"],
       ["Internal RAM free", kb(y.internal_free)],
-      ["Screen", s.screen ? "on" : "off"],
+      ["Screen", s.screen],
     ]);
   } catch (e) {
     $("msg").textContent = "No answer from the stick (" + e.message + ").";
