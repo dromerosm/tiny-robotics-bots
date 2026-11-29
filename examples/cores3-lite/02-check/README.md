@@ -51,6 +51,8 @@ The BMM150 answers (chip ID 0x32) and measures, but it sits in a field of about 
 
 M5Stack's factory demo (V0.15, flashed back from our backup) shows the same: after its 10 s calibration, the red line of its compass stays still on the screen when the board turns. So this is the hardware (most likely the magnets in the case or the speaker), not our code.
 
+On 2026-11-29 we found no issue or forum thread about this on M5Stack's GitHub (M5Unified, M5CoreS3, CoreS3-UserDemo) or community forum. M5Stack's CoreS3 docs only warn that magnets nearby give abnormal readings. On Bosch's forum, -4096 is the BMM150's saturation value, and a strong magnet can magnetize parts near the sensor, so the offset can stay after the magnet is gone.
+
 What we checked on the way, so nobody has to do it again:
 
 - The setup is the factory demo's: AUX pull-ups (BMI270 `0x68` = `0x03`), AUX on, BMM150 power bit and normal mode, the BMI270 reading 8 bytes from `0x42` on its own. With and without the FCU write (`0x4F` or `0x0F` in `AUX_IF_CONF`): the same data.
