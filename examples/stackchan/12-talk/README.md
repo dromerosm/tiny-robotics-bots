@@ -106,3 +106,7 @@ Not checked yet:
 
 - About 45 frames (1.5 s) are lost while the session opens, never after. The TLS handshake likely takes the time.
 - Battery current, and the cost of a 5-minute talk.
+
+## Note (2026-11-29)
+
+`tr_board` changed during the CoreS3 Lite work: the AXP2101 charging setup, a lock on the AW9523 pins, screen clipping and locking, audio that can retry a failed start, and `TR_TOF_TOO_CLOSE`. This example builds with it, but it is not tested on StackChan yet. See [tr_board](../../../components/tr_board/README.md#on-a-cores3-lite-2026-11-29).

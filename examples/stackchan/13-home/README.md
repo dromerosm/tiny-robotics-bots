@@ -145,3 +145,7 @@ Not checked yet (nothing has been flashed to the robot):
 - Whether luna keeps the `needs_confirmation` from one delegation to the next.
 - A button for a whole device (all outlets off at once).
 - Show a day's energy: the plugs' dp 17 adds up energy between reports.
+
+## Note (2026-11-29)
+
+`tr_board` changed during the CoreS3 Lite work: the AXP2101 charging setup, a lock on the AW9523 pins, screen clipping and locking, audio that can retry a failed start, and `TR_TOF_TOO_CLOSE`. This example builds with it, but it is not tested on StackChan yet. See [tr_board](../../../components/tr_board/README.md#on-a-cores3-lite-2026-11-29).

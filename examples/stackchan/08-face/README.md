@@ -105,3 +105,7 @@ head: yaw -35.9, pitch 8.4 degrees
 
 - Turn the head toward a touch on the head sensor (Si12T, `0x68`).
 - Look toward the light with the LTR553, or follow a face with the camera.
+
+## Note (2026-11-29)
+
+`tr_board` changed during the CoreS3 Lite work: the AXP2101 charging setup, a lock on the AW9523 pins, screen clipping and locking, audio that can retry a failed start, and `TR_TOF_TOO_CLOSE`. This example builds with it, but it is not tested on StackChan yet. See [tr_board](../../../components/tr_board/README.md#on-a-cores3-lite-2026-11-29).

@@ -99,3 +99,7 @@ It is a guess: it assumes the robot keeps using what it uses now, and that the p
 ## Try next
 
 - Show the signal of the network the robot is on in the status screen, and how it changes when you move it around the house.
+
+## Note (2026-11-29)
+
+`tr_board` changed during the CoreS3 Lite work: the AXP2101 charging setup, a lock on the AW9523 pins, screen clipping and locking, audio that can retry a failed start, and `TR_TOF_TOO_CLOSE`. This example builds with it, but it is not tested on StackChan yet. See [tr_board](../../../components/tr_board/README.md#on-a-cores3-lite-2026-11-29).

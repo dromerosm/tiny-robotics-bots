@@ -109,3 +109,7 @@ Not checked yet:
 - A person talking in the room, and more than one person.
 - A long recording (an hour), and battery use.
 - `src=mic` against the cleaned sound, and recording with no echo canceller at all (for later).
+
+## Note (2026-11-29)
+
+`tr_board` changed during the CoreS3 Lite work: the AXP2101 charging setup, a lock on the AW9523 pins, screen clipping and locking, audio that can retry a failed start, and `TR_TOF_TOO_CLOSE`. This example builds with it, but it is not tested on StackChan yet. See [tr_board](../../../components/tr_board/README.md#on-a-cores3-lite-2026-11-29).

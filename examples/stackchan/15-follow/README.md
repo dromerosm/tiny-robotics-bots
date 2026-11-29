@@ -152,3 +152,7 @@ Not checked yet:
 
 - Follow with the eyes only during a talk. The camera would have to run next to the echo canceller: check the RAM first.
 - Free more internal RAM, and try the echo canceller on both microphones again.
+
+## Note (2026-11-29)
+
+`tr_board` changed during the CoreS3 Lite work: the AXP2101 charging setup, a lock on the AW9523 pins, screen clipping and locking, audio that can retry a failed start, and `TR_TOF_TOO_CLOSE`. This example builds with it, but it is not tested on StackChan yet. See [tr_board](../../../components/tr_board/README.md#on-a-cores3-lite-2026-11-29).

@@ -212,3 +212,7 @@ Not checked yet:
 - Pair it and check the list above.
 - Send each finished hour of energy to a server (a Cloudflare Worker with D1), for a longer history that you can see from outside.
 - The same firmware on a plain ESP32-S3 board with no screen, as a bridge that is always on.
+
+## Note (2026-11-29)
+
+`tr_board` changed during the CoreS3 Lite work: the AXP2101 charging setup, a lock on the AW9523 pins, screen clipping and locking, audio that can retry a failed start, and `TR_TOF_TOO_CLOSE`. This example builds with it, but it is not tested on StackChan yet. See [tr_board](../../../components/tr_board/README.md#on-a-cores3-lite-2026-11-29).

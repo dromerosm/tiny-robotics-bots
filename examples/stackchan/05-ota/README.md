@@ -130,3 +130,7 @@ Anyone on your network can read `GET /`. Only someone with the token can update.
 
 - Send the logs over Wi-Fi as well. Then you need the cable only to recover the robot.
 - Add a `restart` endpoint.
+
+## Note (2026-11-29)
+
+`tr_board` changed during the CoreS3 Lite work: the AXP2101 charging setup, a lock on the AW9523 pins, screen clipping and locking, audio that can retry a failed start, and `TR_TOF_TOO_CLOSE`. This example builds with it, but it is not tested on StackChan yet. See [tr_board](../../../components/tr_board/README.md#on-a-cores3-lite-2026-11-29).

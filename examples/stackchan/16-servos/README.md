@@ -98,3 +98,7 @@ In the browser, the emulator sends every byte on UART1 to the [stackchan-body](.
 - Change the `nod` steps, or add a `shake` command.
 - Turn the torque off and read the servos while you turn the head by hand (on the robot).
 - [04-face](../04-face) draws a face that follows the head.
+
+## Note (2026-11-29)
+
+`tr_board` changed during the CoreS3 Lite work: the AXP2101 charging setup, a lock on the AW9523 pins, screen clipping and locking, audio that can retry a failed start, and `TR_TOF_TOO_CLOSE`. This example builds with it, but it is not tested on StackChan yet. See [tr_board](../../../components/tr_board/README.md#on-a-cores3-lite-2026-11-29).

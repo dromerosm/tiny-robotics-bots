@@ -28,6 +28,7 @@ They are part of [Tiny Robotics](https://robotics.diegoromero.es), a personal pr
 | --- | --- | --- | --- |
 | [StackChan](https://docs.m5stack.com/en/StackChan) | CoreS3 | ESP32-S3 | Yes, in the [browser](https://robotics.diegoromero.es/emulator/) and with native `esp-emu` |
 | [BALA2 Fire](https://docs.m5stack.com/en/app/Bala2-Fire) | M5Stack Fire | ESP32 | Yes, in the [browser](https://robotics.diegoromero.es/emulator/) (QEMU) and with [Espressif QEMU](https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-guides/tools/qemu.html) |
+| CoreS3 Lite (a spare controller, not a robot) | CoreS3 Lite | ESP32-S3 | Not yet |
 
 ## Examples
 
@@ -66,6 +67,13 @@ Examples are numbered per robot, from simplest to most advanced. Start with `01`
 | 05 | [speed-sweep](examples/bala2-fire/05-speed-sweep) | Measure real wheel speed (rpm, m/s) for each speed value | ✅ (motor model) |
 | 06 | [balance](examples/bala2-fire/06-balance) | Stay upright with a PID and a position loop; tune and update over Wi-Fi | ✅ (simulated robot, no Wi-Fi) |
 
+### CoreS3 Lite
+
+| # | Example | What you learn | Emulator |
+| --- | --- | --- | --- |
+| 01 | [ota](examples/cores3-lite/01-ota) | Join the home Wi-Fi and update over the air, with rollback | Not tried |
+| 02 | [check](examples/cores3-lite/02-check) | Check every part of the board with the shared StackChan code, with tests for the screen, microphones and speaker | Not tried |
+
 ### Shared components
 
 | Component | What it is |
@@ -73,7 +81,7 @@ Examples are numbered per robot, from simplest to most advanced. Start with `01`
 | [tr_pid](components/tr_pid) | Portable PID controller with anti-windup and derivative on measurement. Unit-tested on the host. |
 | [tr_emu](components/tr_emu) | Virtual screen and head servos for StackChan. The browser emulator shows them next to the console. Emulator only for now. |
 | [tr_ota](components/tr_ota) | Home Wi-Fi, updates over Wi-Fi and rollback for StackChan. Every example that runs on the robot calls `tr_ota_start()`. |
-| [tr_board](components/tr_board) | StackChan board parts: screen, touch, head servos, side LEDs, microphones, camera, battery and the other sensors. Also sleep: after a minute with no touch, on battery, it turns off what nobody uses, and a touch wakes it. |
+| [tr_board](components/tr_board) | StackChan board parts: screen, touch, head servos, side LEDs, microphones, camera, battery and the other sensors. Also sleep: after a minute with no touch, on battery, it turns off what nobody uses, and a touch wakes it. It also runs on the CoreS3 Lite, which has no body. Changed on 2026-11-29 for that work, not yet tested on StackChan: see [its README](components/tr_board/README.md#on-a-cores3-lite-2026-11-29). |
 | [tr_web](components/tr_web) | The robot's web page (`http://stackchan.local/app`), the head and sleep endpoints, and the status screen on the robot. Every example that runs on the robot uses it. |
 
 ### Virtual parts for the emulator
