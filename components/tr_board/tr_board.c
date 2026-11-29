@@ -138,7 +138,8 @@ void tr_board_status(char *text, size_t size)
         snprintf(text, size, "battery: %d.%02d V, %d%% (%s)\n", p.millivolts / 1000,
                  (p.millivolts % 1000) / 10, p.percent, p.state);
     } else if (err == ESP_ERR_NOT_FOUND) {
-        snprintf(text, size, "battery: none found (no INA226 at 0x41, no battery on the power chip)\n");
+        snprintf(text, size,
+                 "battery: none found (no INA226 at 0x41, no battery on the power chip)\n");
     } else if (err != ESP_OK) {
         snprintf(text, size, "battery: read failed (%s)\n", esp_err_to_name(err));
     } else {

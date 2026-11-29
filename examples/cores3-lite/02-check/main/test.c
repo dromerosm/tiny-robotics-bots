@@ -33,8 +33,14 @@ static bool audio_on;
 // ---- screen and touch ----
 
 static const uint16_t bars[] = {
-    TR_LCD_WHITE,          TR_LCD_RGB(255, 255, 0), TR_LCD_RGB(0, 255, 255), TR_LCD_RGB(0, 255, 0),
-    TR_LCD_RGB(255, 0, 255), TR_LCD_RGB(255, 0, 0), TR_LCD_RGB(0, 0, 255),   TR_LCD_BLACK,
+    TR_LCD_WHITE,
+    TR_LCD_RGB(255, 255, 0),
+    TR_LCD_RGB(0, 255, 255),
+    TR_LCD_RGB(0, 255, 0),
+    TR_LCD_RGB(255, 0, 255),
+    TR_LCD_RGB(255, 0, 0),
+    TR_LCD_RGB(0, 0, 255),
+    TR_LCD_BLACK,
 };
 
 static void draw_bars(void)
@@ -237,9 +243,12 @@ static esp_err_t tone_post(httpd_req_t *req)
     int hz = 1000, ms = 1000, vol = 60;
     char q[48], v[8];
     if (httpd_req_get_url_query_str(req, q, sizeof(q)) == ESP_OK) {
-        if (httpd_query_key_value(q, "hz", v, sizeof(v)) == ESP_OK) hz = atoi(v);
-        if (httpd_query_key_value(q, "ms", v, sizeof(v)) == ESP_OK) ms = atoi(v);
-        if (httpd_query_key_value(q, "vol", v, sizeof(v)) == ESP_OK) vol = atoi(v);
+        if (httpd_query_key_value(q, "hz", v, sizeof(v)) == ESP_OK)
+            hz = atoi(v);
+        if (httpd_query_key_value(q, "ms", v, sizeof(v)) == ESP_OK)
+            ms = atoi(v);
+        if (httpd_query_key_value(q, "vol", v, sizeof(v)) == ESP_OK)
+            vol = atoi(v);
     }
     if (hz < 100 || hz > 7000 || ms < 100 || ms > 5000 || vol < 0 || vol > 100) {
         tr_ota_send_error(req, "400 Bad Request", "hz 100-7000, ms 100-5000, vol 0-100\n");
@@ -269,7 +278,8 @@ static esp_err_t tone_post(httpd_req_t *req)
             for (int k = 0; k < CHUNK; k++) {
                 out[k] = (int16_t)(16000 * sinf(phase)); // about -6 dBFS
                 phase += w;
-                if (phase > 2 * (float)M_PI) phase -= 2 * (float)M_PI;
+                if (phase > 2 * (float)M_PI)
+                    phase -= 2 * (float)M_PI;
             }
         }
         err = tr_audio_write(out, CHUNK);
@@ -278,8 +288,10 @@ static esp_err_t tone_post(httpd_req_t *req)
         }
         // Skip the first chunks of each part: the inputs settle, and the
         // sound needs a moment through the output buffers.
-        if (err == ESP_OK && i >= 4 && i < quiet_chunks) tone_add(&quiet, f, CHUNK);
-        if (err == ESP_OK && i >= quiet_chunks + 4) tone_add(&loud, f, CHUNK);
+        if (err == ESP_OK && i >= 4 && i < quiet_chunks)
+            tone_add(&quiet, f, CHUNK);
+        if (err == ESP_OK && i >= quiet_chunks + 4)
+            tone_add(&loud, f, CHUNK);
     }
     memset(out, 0, CHUNK * sizeof(int16_t));
     for (int i = 0; err == ESP_OK && i < 8; i++) { // flush silence so the speaker stops clean

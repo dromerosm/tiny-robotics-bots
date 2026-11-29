@@ -175,9 +175,8 @@ static esp_err_t compass_get(httpd_req_t *req)
                              "heading %.0f deg (raw, not calibrated)\n"
                              "debug: BMI270 PWR_CTRL 0x%02X, BMM150 power 0x%02X mode 0x%02X, "
                              "0x42-0x49 %02X %02X %02X %02X %02X %02X %02X %02X\n",
-                             x, y, z, sqrtf(x * x + y * y + z * z), heading, pwr, bmm_pwr,
-                             bmm_mode, raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], raw[6],
-                             raw[7]);
+                             x, y, z, sqrtf(x * x + y * y + z * z), heading, pwr, bmm_pwr, bmm_mode,
+                             raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], raw[6], raw[7]);
     send_text(req, text, len);
     return ESP_OK;
 }
@@ -314,8 +313,9 @@ static void key_task(void *arg)
 static esp_err_t key_get(httpd_req_t *req)
 {
     char text[80];
-    const int len = snprintf(text, sizeof(text), "power key: %d short, %d long presses since boot\n",
-                             short_presses, long_presses);
+    const int len =
+        snprintf(text, sizeof(text), "power key: %d short, %d long presses since boot\n",
+                 short_presses, long_presses);
     send_text(req, text, len);
     return ESP_OK;
 }
@@ -353,8 +353,9 @@ static esp_err_t lux_get(httpd_req_t *req)
         lux = (0.5926f * ch0 + 0.1185f * ch1) / k;
     }
     char text[120];
-    const int len = snprintf(text, sizeof(text), "light: CH0 %d, CH1 %d, gain %dx, %d ms: %.1f lux\n",
-                             ch0, ch1, gain, time_ms, lux);
+    const int len =
+        snprintf(text, sizeof(text), "light: CH0 %d, CH1 %d, gain %dx, %d ms: %.1f lux\n", ch0, ch1,
+                 gain, time_ms, lux);
     send_text(req, text, len);
     return ESP_OK;
 }
