@@ -51,7 +51,7 @@ Not tested: the microSD (no driver yet).
 
 The BMM150 answers (chip ID 0x32) and measures, but it sits in a field of about 1.5 mT, 30 times the Earth's: X about +357 µT, Y stuck at overflow (raw `0x8001`, past ±1300 µT), Z about -850 µT. With Y saturated, no calibration can give a heading. Taking off the magnetic back cover did not change it.
 
-M5Stack's factory demo (V0.15, flashed back from our backup) shows the same: after its 10 s calibration, the red line of its compass stays still on the screen when the board turns. So this is the hardware (most likely the magnets in the case or the speaker), not our code.
+M5Stack's factory demo (V0.15, flashed back from our backup) shows the same: after its 10 s calibration, the red line of its compass stays still on the screen when the board turns. So this is the hardware (the magnets in the case, see below), not our code.
 
 On 2026-11-29 we found no issue or forum thread about this on M5Stack's GitHub (M5Unified, M5CoreS3, CoreS3-UserDemo) or community forum. M5Stack's CoreS3 docs only warn that magnets nearby give abnormal readings. On Bosch's forum, -4096 is the BMM150's saturation value, and a strong magnet can magnetize parts near the sensor, so the offset can stay after the magnet is gone.
 
@@ -68,7 +68,7 @@ On 2026-11-29 we found no issue or forum thread about this on M5Stack's GitHub (
 
 Turning off each part with a current (the amplifier, port A's 5 V boost, the screen, the camera, the charger), one at a time and all together, did not change Y (overflow) or Z (about -801 µT). Taking out the ToF4M did not either. X moves between about 352 and 437 µT with or without them. So the field does not come from a current our firmware turns on: it is steady, from a magnet or a magnetized part.
 
-So the chip, the bus and our code work, and the sensor is in a steady field it cannot measure. **[inference]** It may be the Lite's design and not only our unit: the Lite has a magnetic back cover in place of the CoreS3's DIN base, so its case likely has magnets or steel parts near the BMM150. Software cannot fix that: a hard-iron calibration subtracts an offset, but it cannot bring back a saturated axis. The likely cause is a magnet, or a part magnetized by the cover's magnets, next to the BMM150.
+So the chip, the bus and our code work, and the sensor is in a steady field it cannot measure. The cause is the Lite's design: the board itself sticks to metal with the cover off, so the case has magnets of its own (to hold the magnetic cover, in place of the CoreS3's DIN base). They sit next to the BMM150. So the compass of a CoreS3 Lite is very likely unusable on every unit, not only ours. Do not plan on it. Software cannot fix that: a hard-iron calibration subtracts an offset, but it cannot bring back a saturated axis. The likely cause is a magnet, or a part magnetized by the cover's magnets, next to the BMM150.
 
 What we checked on the way, so nobody has to do it again:
 
