@@ -65,7 +65,7 @@ int tr_battery_minutes_left(void);
 #define TR_LCD_WHITE        TR_LCD_RGB(255, 255, 255)
 
 // Power the screen and its backlight (AXP2101, AW9523), find which screen is
-// fitted (ILI9342C or ILI9342E) and clear it. Only on the real robot: the
+// fitted (ILI9342C or ILI9342E) and clear it. Only on a real CoreS3: the
 // emulator does not model the screen.
 esp_err_t tr_lcd_init(void);
 
@@ -153,6 +153,8 @@ esp_err_t tr_port_power(bool on);
 // measure was not good (nothing in range). ESP_ERR_NOT_FOUND: no sensor; the
 // next look is 5 s later, so calling this often costs nothing.
 esp_err_t tr_tof_read(int *mm);
+// mm when something is closer than 40 mm, the sensor's minimum.
+#define TR_TOF_TOO_CLOSE (-2)
 
 // How wide the sensor looks. It has 16 x 16 detectors and uses a square of
 // them around the middle: 16 is the widest view (27 degrees in M5Stack's

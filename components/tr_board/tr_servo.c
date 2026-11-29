@@ -413,8 +413,13 @@ static esp_err_t leds_power(bool on)
     uint8_t status = 0;
     tr_battery_t b = {0};
     const bool usb = tr_board_reg_read(0x34, 0x00, &status) == ESP_OK && (status & 0x20);
-    if (!usb && (tr_battery_read(&b) != ESP_OK || b.millivolts < MIN_LED_MV)) {
-        ESP_LOGW(TAG, "no 5 V for the LEDs: battery %d mV, no USB", b.millivolts);
+    if (!usb && tr_battery_read(&b) != ESP_OK) {
+        // No INA226 (a CoreS3 with no StackChan body): the power chip's reading.
+        tr_power_t p;
+        b.millivolts = tr_power_read(&p) == ESP_OK && p.battery ? p.millivolts : 0;
+    }
+    if (!usb && b.millivolts < MIN_LED_MV) {
+        ESP_LOGW(TAG, "no 5 V for the LEDs and ports: battery %d mV, no USB", b.millivolts);
         return ESP_ERR_INVALID_STATE;
     }
     uint8_t cfg1;

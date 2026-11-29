@@ -47,19 +47,12 @@ static esp_err_t open_both(void)
     return ESP_OK;
 }
 
-esp_err_t tr_audio_start(uint32_t sample_rate)
-{
-    if (speaker) {
-        return ESP_OK;
-    }
-    i2c_master_bus_handle_t bus;
-    ESP_RETURN_ON_ERROR(tr_board_i2c(&bus), TAG, "I2C");
-    ESP_RETURN_ON_ERROR(tr_board_aw9523_on(AW_P0_EN, 0), TAG, "enable");
-    out = heap_caps_malloc(CHUNK * 2 * sizeof(int32_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
-    ESP_RETURN_ON_FALSE(out, ESP_ERR_NO_MEM, TAG, "buffer");
+static bool started; // tr_audio_start went all the way
+static i2s_chan_handle_t tx, rx;
 
+static esp_err_t start(uint32_t sample_rate, i2c_master_bus_handle_t bus)
+{
     // TX and RX on I2S0. The library sets the slots when each side opens.
-    i2s_chan_handle_t tx, rx;
     i2s_chan_config_t chan = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
     chan.dma_desc_num = 4;
     chan.dma_frame_num = 128; // 8 ms per buffer at 16 kHz: short, for the echo canceller
@@ -125,6 +118,45 @@ esp_err_t tr_audio_start(uint32_t sample_rate)
 
     rate = sample_rate;
     return open_both();
+}
+
+esp_err_t tr_audio_start(uint32_t sample_rate)
+{
+    if (started) {
+        return ESP_OK;
+    }
+    i2c_master_bus_handle_t bus;
+    ESP_RETURN_ON_ERROR(tr_board_i2c(&bus), TAG, "I2C");
+    ESP_RETURN_ON_ERROR(tr_board_aw9523_on(AW_P0_EN, 0), TAG, "enable");
+    out = heap_caps_malloc(CHUNK * 2 * sizeof(int32_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
+    ESP_RETURN_ON_FALSE(out, ESP_ERR_NO_MEM, TAG, "buffer");
+    const esp_err_t err = start(sample_rate, bus);
+    if (err == ESP_OK) {
+        started = true;
+        return ESP_OK;
+    }
+    // Undo it all, so the next call can try again (I2S0 must be free).
+    if (speaker) {
+        esp_codec_dev_close(speaker);
+        esp_codec_dev_delete(speaker);
+        speaker = NULL;
+    }
+    if (mics) {
+        esp_codec_dev_close(mics);
+        esp_codec_dev_delete(mics);
+        mics = NULL;
+    }
+    if (tx) {
+        i2s_del_channel(tx);
+        tx = NULL;
+    }
+    if (rx) {
+        i2s_del_channel(rx);
+        rx = NULL;
+    }
+    free(out);
+    out = NULL;
+    return err;
 }
 
 esp_err_t tr_audio_pause(bool pause)

@@ -17,17 +17,11 @@ static const char *TAG = "tr_mic";
 #define AW_P0_MIC 0x04 // AW9523 P0_2: microphone (and speaker) enable
 
 static esp_codec_dev_handle_t mic;
+static bool started; // tr_mic_start went all the way
+static i2s_chan_handle_t rx;
 
-esp_err_t tr_mic_start(uint32_t sample_rate, int channels)
+static esp_err_t start(uint32_t sample_rate, int channels, i2c_master_bus_handle_t bus)
 {
-    if (mic) {
-        return ESP_OK;
-    }
-    i2c_master_bus_handle_t bus;
-    ESP_RETURN_ON_ERROR(tr_board_i2c(&bus), TAG, "I2C");
-    ESP_RETURN_ON_ERROR(tr_board_aw9523_on(AW_P0_MIC, 0), TAG, "mic enable");
-
-    i2s_chan_handle_t rx;
     const i2s_chan_config_t chan = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
     ESP_RETURN_ON_ERROR(i2s_new_channel(&chan, NULL, &rx), TAG, "I2S");
     const i2s_std_config_t std = {
@@ -74,9 +68,35 @@ esp_err_t tr_mic_start(uint32_t sample_rate, int channels)
     return ESP_OK;
 }
 
+esp_err_t tr_mic_start(uint32_t sample_rate, int channels)
+{
+    if (started) {
+        return ESP_OK;
+    }
+    i2c_master_bus_handle_t bus;
+    ESP_RETURN_ON_ERROR(tr_board_i2c(&bus), TAG, "I2C");
+    ESP_RETURN_ON_ERROR(tr_board_aw9523_on(AW_P0_MIC, 0), TAG, "mic enable");
+    const esp_err_t err = start(sample_rate, channels, bus);
+    if (err == ESP_OK) {
+        started = true;
+        return ESP_OK;
+    }
+    // Undo it, so the next call can try again (I2S0 must be free).
+    if (mic) {
+        esp_codec_dev_delete(mic);
+        mic = NULL;
+    }
+    if (rx) {
+        i2s_channel_disable(rx); // fails harmlessly if it was not enabled
+        i2s_del_channel(rx);
+        rx = NULL;
+    }
+    return err;
+}
+
 esp_err_t tr_mic_read(int16_t *samples, int count)
 {
-    ESP_RETURN_ON_FALSE(mic, ESP_ERR_INVALID_STATE, TAG, "not started");
+    ESP_RETURN_ON_FALSE(started, ESP_ERR_INVALID_STATE, TAG, "not started");
     return esp_codec_dev_read(mic, samples, count * sizeof(int16_t)) == ESP_CODEC_DEV_OK ? ESP_OK
                                                                                          : ESP_FAIL;
 }

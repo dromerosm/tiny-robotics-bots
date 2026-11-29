@@ -132,8 +132,13 @@ void tr_board_status(char *text, size_t size)
 {
     tr_battery_t b;
     const esp_err_t err = tr_battery_read(&b);
-    if (err == ESP_ERR_NOT_FOUND) {
-        snprintf(text, size, "battery: no INA226 at 0x41 (emulator?)\n");
+    tr_power_t p;
+    if (err == ESP_ERR_NOT_FOUND && tr_power_read(&p) == ESP_OK && p.battery) {
+        // No body (CoreS3 Lite): the power chip's own reading.
+        snprintf(text, size, "battery: %d.%02d V, %d%% (%s)\n", p.millivolts / 1000,
+                 (p.millivolts % 1000) / 10, p.percent, p.state);
+    } else if (err == ESP_ERR_NOT_FOUND) {
+        snprintf(text, size, "battery: none found (no INA226 at 0x41, no battery on the power chip)\n");
     } else if (err != ESP_OK) {
         snprintf(text, size, "battery: read failed (%s)\n", esp_err_to_name(err));
     } else {
@@ -215,6 +220,25 @@ int tr_board_scan_port(int sda, int scl, uint8_t *found, int max)
 // AW9523 IO expander (0x58). It also drives power lines of the CoreS3, so we
 // change only the pins asked for and keep the others as they are. (Espressif's
 // AW9523 driver resets all 16 pins to low outputs, which could cut power.)
+// The LCD, camera, audio and port code change AW9523 pins from different
+// tasks. Each change is a read, then a write: without a lock, two at once can
+// undo each other.
+static StaticSemaphore_t aw_lock_buf;
+static SemaphoreHandle_t aw_lock;
+static portMUX_TYPE aw_mux = portMUX_INITIALIZER_UNLOCKED;
+
+static void aw_take(void)
+{
+    if (!aw_lock) {
+        taskENTER_CRITICAL(&aw_mux);
+        if (!aw_lock) {
+            aw_lock = xSemaphoreCreateMutexStatic(&aw_lock_buf);
+        }
+        taskEXIT_CRITICAL(&aw_mux);
+    }
+    xSemaphoreTake(aw_lock, portMAX_DELAY);
+}
+
 static esp_err_t aw_bits(i2c_master_dev_handle_t dev, uint8_t reg, uint8_t set, uint8_t clear)
 {
     uint8_t v = 0;
@@ -244,6 +268,7 @@ esp_err_t tr_board_aw9523_on(uint8_t port0, uint8_t port1)
     if (err != ESP_OK) {
         return err;
     }
+    aw_take();
     err = aw_bits(aw, 0x11, 0x10, 0); // port 0 push-pull, as the BSP sets it
     // Output level first, then direction (0 = output), so the pins never drive low.
     if (err == ESP_OK) {
@@ -258,6 +283,7 @@ esp_err_t tr_board_aw9523_on(uint8_t port0, uint8_t port1)
     if (err == ESP_OK) {
         err = aw_bits(aw, 0x05, 0, port1);
     }
+    xSemaphoreGive(aw_lock);
     i2c_master_bus_rm_device(aw);
     return err;
 }
@@ -265,6 +291,7 @@ esp_err_t tr_board_aw9523_on(uint8_t port0, uint8_t port1)
 esp_err_t tr_board_aw9523_off(uint8_t port0, uint8_t port1)
 {
     uint8_t v;
+    aw_take();
     esp_err_t err = tr_board_reg_read(0x58, 0x02, &v);
     if (err == ESP_OK && (v & port0)) {
         err = tr_board_reg_write(0x58, 0x02, v & ~port0);
@@ -275,6 +302,7 @@ esp_err_t tr_board_aw9523_off(uint8_t port0, uint8_t port1)
     if (err == ESP_OK && (v & port1)) {
         err = tr_board_reg_write(0x58, 0x03, v & ~port1);
     }
+    xSemaphoreGive(aw_lock);
     return err;
 }
 

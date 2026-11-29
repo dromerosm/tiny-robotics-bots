@@ -50,6 +50,10 @@ static volatile bool off; // tr_lcd_power(false): no drawing
 static uint16_t *bands[2], *band;
 static int next_band;
 static SemaphoreHandle_t band_free; // counts the bands that are not being sent
+// One drawer at a time, and no drawing while tr_lcd_power() puts the panel to
+// sleep (it runs in the sleep task). Recursive: tr_lcd_fill calls fill_rect.
+static SemaphoreHandle_t lock;
+static bool ready; // tr_lcd_init finished: panel, bands and lock all there
 
 // ILI9342E setup, copied from the BSP (ili9342e_init_cmds.h, Apache-2.0),
 // without its 0x3A (0x55) and 0x36 (0x08): the driver sends the same values
@@ -164,7 +168,7 @@ static esp_err_t backlight_on(i2c_master_bus_handle_t bus)
 // 2.5 to 3.3 V in steps of 100 mV.
 esp_err_t tr_lcd_brightness(int percent)
 {
-    if (!panel) {
+    if (!ready) {
         return ESP_ERR_INVALID_STATE;
     }
     percent = percent < 1 ? 1 : percent > 100 ? 100 : percent;
@@ -179,7 +183,7 @@ esp_err_t tr_lcd_brightness(int percent)
 
 bool tr_lcd_ready(void)
 {
-    return panel != NULL;
+    return ready;
 }
 
 // DLDO1 on or off; its voltage (the brightness) stays.
@@ -196,9 +200,10 @@ static esp_err_t backlight(bool on)
 
 esp_err_t tr_lcd_power(bool on)
 {
-    if (!panel) {
+    if (!ready) {
         return on ? ESP_OK : backlight(false);
     }
+    xSemaphoreTakeRecursive(lock, portMAX_DELAY);
     if (!on) {
         off = true;
         xSemaphoreTake(band_free, portMAX_DELAY); // both bands have gone out
@@ -207,12 +212,14 @@ esp_err_t tr_lcd_power(bool on)
         xSemaphoreGive(band_free);
         esp_lcd_panel_io_tx_param(io, 0x28, NULL, 0); // display off
         esp_lcd_panel_io_tx_param(io, 0x10, NULL, 0); // sleep in
+        xSemaphoreGiveRecursive(lock);
         return backlight(false);
     }
     esp_lcd_panel_io_tx_param(io, 0x11, NULL, 0); // sleep out
     vTaskDelay(pdMS_TO_TICKS(120));               // the datasheet's wait after sleep out
     esp_lcd_panel_io_tx_param(io, 0x29, NULL, 0); // display on
     off = false;
+    xSemaphoreGiveRecursive(lock);
     return backlight(true);
 }
 
@@ -225,7 +232,7 @@ static bool on_band_sent(esp_lcd_panel_io_handle_t io, esp_lcd_panel_io_event_da
 
 esp_err_t tr_lcd_init(void)
 {
-    if (panel) {
+    if (ready) {
         return ESP_OK;
     }
     i2c_master_bus_handle_t bus;
@@ -234,7 +241,15 @@ esp_err_t tr_lcd_init(void)
     // Take the touch chip (P0_0) and the screen (P1_1) out of reset.
     ESP_RETURN_ON_ERROR(tr_board_aw9523_on(AW_P0_TOUCH, AW_P1_LCD), TAG, "AW9523");
     const bool is_e = screen_is_9342e(bus);
-    ESP_RETURN_ON_ERROR(backlight_on(bus), TAG, "backlight");
+
+    // The bands and locks first, so a failure leaves nothing half set up.
+    bands[0] = heap_caps_malloc(TR_LCD_W * BAND_H * sizeof(uint16_t), MALLOC_CAP_DMA);
+    bands[1] = heap_caps_malloc(TR_LCD_W * BAND_H * sizeof(uint16_t), MALLOC_CAP_DMA);
+    band_free = xSemaphoreCreateCounting(2, 2);
+    lock = xSemaphoreCreateRecursiveMutex();
+    if (!bands[0] || !bands[1] || !band_free || !lock) {
+        return ESP_ERR_NO_MEM;
+    }
 
     const spi_bus_config_t spi = {
         .sclk_io_num = LCD_SCLK,
@@ -246,7 +261,6 @@ esp_err_t tr_lcd_init(void)
     };
     ESP_RETURN_ON_ERROR(spi_bus_initialize(LCD_HOST, &spi, SPI_DMA_CH_AUTO), TAG, "SPI");
 
-    band_free = xSemaphoreCreateCounting(2, 2);
     const esp_lcd_panel_io_spi_config_t io_cfg = {
         .dc_gpio_num = LCD_DC,
         .cs_gpio_num = LCD_CS,
@@ -275,13 +289,11 @@ esp_err_t tr_lcd_init(void)
     esp_lcd_panel_init(panel);
     esp_lcd_panel_invert_color(panel, true);
 
-    bands[0] = heap_caps_malloc(TR_LCD_W * BAND_H * sizeof(uint16_t), MALLOC_CAP_DMA);
-    bands[1] = heap_caps_malloc(TR_LCD_W * BAND_H * sizeof(uint16_t), MALLOC_CAP_DMA);
-    if (!bands[0] || !bands[1]) {
-        return ESP_ERR_NO_MEM;
-    }
+    ready = true;
     tr_lcd_fill(TR_LCD_BLACK);
-    return esp_lcd_panel_disp_on_off(panel, true);
+    ESP_RETURN_ON_ERROR(esp_lcd_panel_disp_on_off(panel, true), TAG, "display on");
+    // The backlight last: before the clear, the panel shows noise.
+    return backlight_on(bus);
 }
 
 // The screen takes the high byte first.
@@ -306,9 +318,47 @@ static void take_band(void)
     next_band ^= 1;
 }
 
+// Cut a rectangle to the screen. False if nothing is left.
+static bool clip(int *x, int *y, int *w, int *h)
+{
+    if (*x < 0) {
+        *w += *x;
+        *x = 0;
+    }
+    if (*y < 0) {
+        *h += *y;
+        *y = 0;
+    }
+    if (*x + *w > TR_LCD_W) {
+        *w = TR_LCD_W - *x;
+    }
+    if (*y + *h > TR_LCD_H) {
+        *h = TR_LCD_H - *y;
+    }
+    return *w > 0 && *h > 0;
+}
+
+static bool begin(void)
+{
+    if (!ready) {
+        return false;
+    }
+    xSemaphoreTakeRecursive(lock, portMAX_DELAY);
+    if (off) {
+        xSemaphoreGiveRecursive(lock);
+        return false;
+    }
+    return true;
+}
+
+static void end(void)
+{
+    xSemaphoreGiveRecursive(lock);
+}
+
 void tr_lcd_fill_rect(int x, int y, int w, int h, uint16_t color)
 {
-    if (!panel || off || w <= 0 || h <= 0) {
+    if (!clip(&x, &y, &w, &h) || !begin()) {
         return;
     }
     for (int row = y; row < y + h; row += BAND_H) {
@@ -319,6 +369,7 @@ void tr_lcd_fill_rect(int x, int y, int w, int h, uint16_t color)
         }
         send_band(x, row, w, rows);
     }
+    end();
 }
 
 void tr_lcd_fill(uint16_t color)
@@ -328,7 +379,7 @@ void tr_lcd_fill(uint16_t color)
 
 void tr_lcd_text(int x, int y, int scale, uint16_t fg, uint16_t bg, const char *text)
 {
-    if (!panel || off || scale < 1 || scale > 2) {
+    if (scale < 1 || scale > 2 || x < 0 || x >= TR_LCD_W) {
         return;
     }
     const int cell_w = 6 * scale, h = 8 * scale;
@@ -336,7 +387,7 @@ void tr_lcd_text(int x, int y, int scale, uint16_t fg, uint16_t bg, const char *
     if (x + n * cell_w > TR_LCD_W) {
         n = (TR_LCD_W - x) / cell_w; // cut what does not fit
     }
-    if (n <= 0 || y < 0 || y + h > TR_LCD_H) {
+    if (n <= 0 || y < 0 || y + h > TR_LCD_H || !begin()) {
         return;
     }
     const int w = n * cell_w;
@@ -364,11 +415,12 @@ void tr_lcd_text(int x, int y, int scale, uint16_t fg, uint16_t bg, const char *
         }
     }
     send_band(x, y, w, h);
+    end();
 }
 
 void tr_lcd_blit(int x, int y, int w, int h, const uint8_t *pixels)
 {
-    if (!panel || off || w <= 0 || w > TR_LCD_W) {
+    if (w <= 0 || h <= 0 || x < 0 || y < 0 || x + w > TR_LCD_W || y + h > TR_LCD_H || !begin()) {
         return;
     }
     // Copy through the DMA band: the frame may be in PSRAM.
@@ -379,15 +431,16 @@ void tr_lcd_blit(int x, int y, int w, int h, const uint8_t *pixels)
         memcpy(band, pixels + (size_t)top * w * 2, (size_t)rows * w * 2);
         send_band(x, y + top, w, rows);
     }
+    end();
 }
 
 void tr_lcd_render_rows(int y0, int y1, tr_lcd_pixel_fn pixel, void *ctx)
 {
-    if (!panel || off) {
-        return;
-    }
     y0 = y0 < 0 ? 0 : y0;
     y1 = y1 > TR_LCD_H ? TR_LCD_H : y1;
+    if (y0 >= y1 || !begin()) {
+        return;
+    }
     for (int top = y0; top < y1; top += BAND_H) {
         const int rows = y1 - top < BAND_H ? y1 - top : BAND_H;
         take_band();
@@ -398,6 +451,7 @@ void tr_lcd_render_rows(int y0, int y1, tr_lcd_pixel_fn pixel, void *ctx)
         }
         send_band(0, top, TR_LCD_W, rows);
     }
+    end();
 }
 
 void tr_lcd_render(tr_lcd_pixel_fn pixel, void *ctx)

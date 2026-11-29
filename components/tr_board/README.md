@@ -201,6 +201,21 @@ With the screen on (06-status), on battery: about 240 mA.
 
 On battery, the sign and the size of the current look right. Later, on USB, the INA226 showed a charge current (643 mA), so it does measure charging. We don't know why the first USB reading showed 0 mA at 3.51 V. Maybe the charger had not started yet.
 
+## On a CoreS3 Lite (2026-11-29)
+
+The CoreS3 Lite has the same chips on the same pins, but no StackChan body. `tr_board` runs on it as it is: see [cores3-lite/02-check](../../examples/cores3-lite/02-check) for what we tested. With no body:
+
+- The servos, side LEDs and head touch are skipped (they do not answer).
+- With no INA226, the battery line and the battery check for the port 5 V use the AXP2101: its voltage, fuel gauge and charge state. There is no current reading, so no "minutes left".
+
+Changes from the driver review on that day (both boards):
+
+- **Charging:** `tr_sensors_init()` sets the AXP2101 charge voltage to 4.2 V (`0x64` = 3) and the TS pin to a plain input (`0x50` bit 4), as M5Unified does on the CoreS3. Some chips read a reserved `0x00` in `0x64`, and with TS as a thermistor input the charger sees the 5 V bus as a cold battery and never charges.
+- **AW9523:** pin changes are behind a lock. Each one is a read and a write, and the screen, camera, audio and port code call them from different tasks.
+- **Screen:** every drawing call is cut to the screen (a dot at x = -4 used to write past the band), and drawing waits for `tr_lcd_power()`, which runs in the sleep task. `tr_lcd_ready()` is true only when the init went all the way, and the backlight turns on after the first clear, so the noise at power-up is not seen.
+- **Audio:** `tr_audio_start()` and `tr_mic_start()` undo a failed start, so the next call can try again.
+- **Distance:** a good measure under 40 mm (the ToF4M's minimum) gives `TR_TOF_TOO_CLOSE` (-2), not 0 mm.
+
 ## Third-party code
 
 - `tr_lcd.c`: the screen power-up order, pins and ILI9342E setup commands follow Espressif's BSP for the M5Stack CoreS3 ([esp-bsp](https://github.com/espressif/esp-bsp), `bsp/m5stack_core_s3`, Apache-2.0).

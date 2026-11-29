@@ -142,6 +142,14 @@ esp_err_t tr_sensors_init(void)
     }
     if (dev[POWER]) {
         wr(POWER, 0x30, 0x3F); // all ADC channels on, as M5Unified does
+        // Charging, as M5Unified sets it on the CoreS3: the charge voltage
+        // first (0x64 = 3: 4.2 V; some chips read a reserved 0), then the TS
+        // pin as a plain input (0x50 bit 4). Left as a battery thermistor
+        // input, it sees the 5 V bus as a cold battery and never charges.
+        uint8_t ts;
+        if (wr(POWER, 0x64, 0x03) == ESP_OK && rd(POWER, 0x50, &ts, 1) == ESP_OK && !(ts & 0x10)) {
+            wr(POWER, 0x50, ts | 0x10);
+        }
     }
     light_init();
     motion_ready = dev[MOTION] && motion_init() == ESP_OK;
@@ -305,6 +313,8 @@ void tr_sensors_status(char *text, size_t size)
     if (tr_tof_read(&mm) == ESP_OK) {
         if (mm >= 0) {
             at = add(text, size, at, "distance: %d mm\n", mm);
+        } else if (mm == TR_TOF_TOO_CLOSE) {
+            at = add(text, size, at, "distance: too close (under 40 mm)\n");
         } else {
             at = add(text, size, at, "distance: nothing in range\n");
         }

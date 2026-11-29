@@ -231,7 +231,10 @@ esp_err_t tr_tof_read(int *mm)
             err = rd(REG_DISTANCE, b, 2);
         }
         if (err == ESP_OK) {
-            last_mm = (status & 0x1F) == 9 ? b[0] << 8 | b[1] : -1;
+            // Status 9 is a good measure. Under 40 mm (the ToF4M's minimum)
+            // it means something is right on the sensor: a cable, a finger.
+            const int d = b[0] << 8 | b[1];
+            last_mm = (status & 0x1F) != 9 ? -1 : d < 40 ? TR_TOF_TOO_CLOSE : d;
             err = wr(REG_CLEAR, 0x01);
         }
     }
