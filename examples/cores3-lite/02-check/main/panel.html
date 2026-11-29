@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CoreS3 Lite check</title>
+<style>
+  /* The look of M5Stack's CoreS3 factory demo (see m5stack/cores3-lite/ui-kit.md). */
+  :root { --bg:#EEEEEF; --band:#DCDDDD; --ink:#332C2B; --ink2:#5b5655; --blue:#008FD7; --red:#E61D4C; --ok:#1a8f2a; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif; }
+  header { background:var(--band); padding:14px 18px; display:flex; align-items:baseline; gap:12px; flex-wrap:wrap; }
+  header h1 { margin:0; font-size:26px; font-weight:800; letter-spacing:.5px; }
+  header h1 b { color:var(--blue); }
+  header span { color:var(--ink2); font-size:13px; }
+  main { display:grid; grid-template-columns:repeat(auto-fill,minmax(290px,1fr)); gap:14px; padding:14px; max-width:1100px; }
+  section { background:#fff; border:1px solid var(--band); padding:12px 14px; }
+  h2 { margin:0 0 8px; font-size:15px; text-transform:uppercase; letter-spacing:.6px; color:var(--blue); }
+  .big { font-size:28px; font-weight:700; }
+  .muted { color:var(--ink2); font-size:13px; }
+  ul { margin:0; padding-left:18px; }
+  li { margin:2px 0; }
+  pre { margin:0; white-space:pre-wrap; font:13px/1.4 ui-monospace,Menlo,monospace; }
+  button { background:var(--blue); color:#fff; border:0; padding:7px 12px; font:inherit; cursor:pointer; margin:4px 4px 0 0; }
+  button:disabled { opacity:.5; cursor:default; }
+  a { color:var(--blue); }
+  input { font:inherit; padding:6px; border:1px solid var(--band); width:100%; }
+  img { width:100%; max-width:320px; display:block; background:var(--band); aspect-ratio:4/3; }
+  .bar { height:8px; background:var(--band); margin-top:6px; }
+  .bar i { display:block; height:100%; background:var(--blue); }
+  .err { color:var(--red); }
+</style>
+</head>
+<body>
+<header>
+  <h1>CORE<b>S3</b> Lite</h1>
+  <span id="host"></span>
+  <span id="up"></span>
+</header>
+<main>
+  <section>
+    <h2>Battery</h2>
+    <div class="big" id="pct">&ndash;</div>
+    <div class="bar"><i id="pctbar" style="width:0"></i></div>
+    <p class="muted" id="power"></p>
+  </section>
+  <section>
+    <h2>Distance (port A)</h2>
+    <div class="big" id="mm">&ndash;</div>
+    <p class="muted">Unit ToF4M (VL53L1X), 40 mm to 4 m.</p>
+  </section>
+  <section>
+    <h2>Power key</h2>
+    <div class="big" id="key">&ndash;</div>
+    <p class="muted">Presses of the left button since boot. Hold it 4 s and the board turns off.</p>
+  </section>
+  <section>
+    <h2>Sensors</h2>
+    <ul id="sensors"></ul>
+  </section>
+  <section>
+    <h2>Camera</h2>
+    <img id="cam" alt="Camera picture">
+    <button id="shot">Take a picture</button>
+  </section>
+  <section>
+    <h2>Microphones and speaker</h2>
+    <button id="mic">Mic level (1 s)</button>
+    <a href="/test/mic.wav?s=3" download="cores3-lite.wav">Record 3 s (WAV)</a>
+    <br><button id="tone" class="needs-token">Tone 1 kHz, heard by the mics</button>
+    <pre id="audio" class="muted"></pre>
+  </section>
+  <section>
+    <h2>Clock and light</h2>
+    <pre id="clock" class="muted"></pre>
+    <button id="setclock" class="needs-token">Set the clock from this computer</button>
+    <pre id="lux" class="muted"></pre>
+  </section>
+  <section>
+    <h2>Wi-Fi and system</h2>
+    <pre id="sys" class="muted"></pre>
+  </section>
+  <section>
+    <h2>I2C</h2>
+    <pre id="i2c" class="muted"></pre>
+    <button id="scan">Scan again</button>
+  </section>
+  <section>
+    <h2>Update token</h2>
+    <p class="muted">Needed for the tone and the clock. The board prints it on the USB port at boot. It stays in this browser only.</p>
+    <input id="token" type="password" autocomplete="off" placeholder="token">
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const text = (id, t) => { $(id).textContent = t; };
+const tokenBox = $('token');
+tokenBox.value = localStorage.getItem('cores3-lite-token') || '';
+tokenBox.addEventListener('change', () => localStorage.setItem('cores3-lite-token', tokenBox.value.trim()));
+
+async function get(url, opts) {
+  const r = await fetch(url, Object.assign({cache: 'no-store'}, opts));
+  const body = await r.text();
+  if (!r.ok) throw new Error(body.trim() || r.status);
+  return body;
+}
+const post = url => get(url, {method: 'POST', headers: {'X-Token': tokenBox.value.trim()}});
+
+async function state() {
+  try {
+    const s = JSON.parse(await get('/api/state'));
+    const p = s.power;
+    text('pct', p.ok && p.battery ? p.percent + ' %' : 'no battery');
+    $('pctbar').style.width = (p.ok && p.battery ? p.percent : 0) + '%';
+    text('power', p.ok ? `${(p.mv / 1000).toFixed(2)} V, ${p.state}. USB ${p.usb ? 'in, ' + (p.usb_mv / 1000).toFixed(2) + ' V' : 'out'}.` : 'no power chip');
+    const d = s.distance;
+    text('mm', !d.ok ? 'no sensor' : d.mm >= 0 ? d.mm + ' mm' : d.mm === -2 ? 'too close' : 'nothing in range');
+    text('key', `${s.key.short} short, ${s.key.long} long`);
+    const ul = $('sensors');
+    ul.replaceChildren(...s.sensors.filter(l => l && !l.startsWith('distance')).map(l => {
+      const li = document.createElement('li'); li.textContent = l; return li;
+    }));
+    const w = s.wifi, y = s.system;
+    text('host', `${w.host} · ${w.ip}`);
+    text('up', `up ${Math.floor(y.uptime_s / 3600)} h ${Math.floor(y.uptime_s / 60) % 60} min`);
+    text('sys', `Wi-Fi ${w.ssid[0]}, ${w.rssi} dBm\nfirmware ${y.version}, built ${y.built}\n${y.slot} (${y.state}), last restart: ${y.restart}\nfree memory ${Math.round(y.heap / 1024)} KB (internal ${Math.round(y.internal / 1024)} KB)`);
+  } catch (e) {
+    text('sys', 'no answer: ' + e.message);
+  }
+}
+
+async function run(button, out, fn) {
+  button.disabled = true;
+  try { text(out, await fn()); $(out).classList.remove('err'); }
+  catch (e) { text(out, e.message); $(out).classList.add('err'); }
+  button.disabled = false;
+}
+$('shot').onclick = () => { $('cam').src = '/camera.jpg?t=' + Date.now(); };
+$('mic').onclick = () => run($('mic'), 'audio', () => get('/test/mic'));
+$('tone').onclick = () => run($('tone'), 'audio', () => post('/test/tone?hz=1000&ms=1000&vol=60'));
+$('setclock').onclick = () => run($('setclock'), 'clock', async () => {
+  await post('/test/clock?unix=' + Math.floor(Date.now() / 1000));
+  return get('/test/clock');
+});
+$('scan').onclick = () => run($('scan'), 'i2c', () => get('/i2c'));
+
+state();
+setInterval(state, 2000);
+get('/test/clock').then(t => text('clock', t)).catch(() => {});
+get('/test/lux').then(t => text('lux', t)).catch(() => {});
+get('/i2c').then(t => text('i2c', t)).catch(() => {});
+$('shot').onclick();
+</script>
+</body>
+</html>

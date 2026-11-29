@@ -72,7 +72,7 @@ Examples are numbered per robot, from simplest to most advanced. Start with `01`
 | # | Example | What you learn | Emulator |
 | --- | --- | --- | --- |
 | 01 | [ota](examples/cores3-lite/01-ota) | Join the home Wi-Fi and update over the air, with rollback | Not tried |
-| 02 | [check](examples/cores3-lite/02-check) | Check every part of the board with the shared StackChan code, with tests for the screen, microphones and speaker | Not tried |
+| 02 | [check](examples/cores3-lite/02-check) | Check every part of the board with the shared StackChan code, on a page of its own, with tests for the screen, microphones, speaker, clock, power key and light | Not tried |
 
 ### Shared components
 
@@ -83,6 +83,7 @@ Examples are numbered per robot, from simplest to most advanced. Start with `01`
 | [tr_ota](components/tr_ota) | Home Wi-Fi, updates over Wi-Fi and rollback for StackChan. Every example that runs on the robot calls `tr_ota_start()`. |
 | [tr_board](components/tr_board) | StackChan board parts: screen, touch, head servos, side LEDs, microphones, camera, battery and the other sensors. Also sleep: after a minute with no touch, on battery, it turns off what nobody uses, and a touch wakes it. It also runs on the CoreS3 Lite, which has no body. Changed on 2026-11-29 for that work, not yet tested on StackChan: see [its README](components/tr_board/README.md#on-a-cores3-lite-2026-11-29). |
 | [tr_web](components/tr_web) | The robot's web page (`http://stackchan.local/app`), the head and sleep endpoints, and the status screen on the robot. Every example that runs on the robot uses it. |
+| [tr_bmm150](components/tr_bmm150) | The BMM150 compass behind the BMI270 (CoreS3), with Bosch's driver: setup, trim correction and self-tests. Not used yet: the CoreS3 Lite's magnets saturate its compass. |
 
 ### Virtual parts for the emulator
 
