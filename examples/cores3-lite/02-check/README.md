@@ -12,6 +12,7 @@ Checks every part of the CoreS3 Lite with the shared StackChan code (tr_board, t
 | `GET /test/mic.wav?s=2` | MIC1 and MIC2 as a stereo WAV at 16 kHz, 1 to 5 s |
 | `POST /test/tone?hz=1000&ms=1000&vol=60` | Token needed. Plays a tone and records it at the same time, and gives the tone's level in each input against the silence before it. If the microphones hear it, the speaker works |
 | `GET /test/compass` | The BMM150, through the BMI270's AUX bus: x, y, z in µT (raw, no Bosch trim correction), the field and a heading, plus the raw registers |
+| `GET /test/compass?off=spk,boost,lcd,cam,chg` | Turns parts with a current off first (`on=` turns them back on), then reads: the amplifier, port A's 5 V boost, the screen, the camera and the charger |
 | `GET /test/compass?diag=1` | Checks the AUX bus and the BMM150 with Bosch's own driver: 200 chip ID reads per pull-up setting, the trim registers read twice, the normal and advanced self-tests, and five measures with the trim correction |
 | `GET /test/clock` | The BM8563 read twice, 1.1 s apart: running or not, set or not |
 | `POST /test/clock?unix=<seconds>` | Token needed. Sets the BM8563 (UTC) and the system clock. At boot the system clock is set from the BM8563 when it is set |
@@ -65,7 +66,9 @@ On 2026-11-29 we found no issue or forum thread about this on M5Stack's GitHub (
 | Advanced self-test | Fail | Z cannot see the test coil's field: it is at the end of its range |
 | Five measures with the trim correction | X 424 to 487 µT (once overflow), Y overflow, Z -2047 µT every time | The field is outside the range |
 
-So the chip, the bus and our code work, and the sensor is in a steady field it cannot measure. Software cannot fix that: a hard-iron calibration subtracts an offset, but it cannot bring back a saturated axis. The likely cause is a magnet, or a part magnetized by the cover's magnets, next to the BMM150.
+Turning off each part with a current (the amplifier, port A's 5 V boost, the screen, the camera, the charger), one at a time and all together, did not change Y (overflow) or Z (about -801 µT). Taking out the ToF4M did not either. X moves between about 352 and 437 µT with or without them. So the field does not come from a current our firmware turns on: it is steady, from a magnet or a magnetized part.
+
+So the chip, the bus and our code work, and the sensor is in a steady field it cannot measure. **[inference]** It may be the Lite's design and not only our unit: the Lite has a magnetic back cover in place of the CoreS3's DIN base, so its case likely has magnets or steel parts near the BMM150. Software cannot fix that: a hard-iron calibration subtracts an offset, but it cannot bring back a saturated axis. The likely cause is a magnet, or a part magnetized by the cover's magnets, next to the BMM150.
 
 What we checked on the way, so nobody has to do it again:
 

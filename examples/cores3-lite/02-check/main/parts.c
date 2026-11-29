@@ -3,6 +3,8 @@
 // device on the shared bus, at 400 kHz, and multi-byte reads in one transfer.
 //
 //   GET  /test/compass     the BMM150, read through the BMI270's AUX bus
+//   GET  /test/compass?off=spk,boost,lcd,cam,chg (or on=...)  turn parts with a
+//                          current off or on first, then read
 //   GET  /test/compass?diag=1  checks the AUX bus and the BMM150 with Bosch's
 //                          driver: read errors per pull-up, trim registers,
 //                          normal and advanced self-test, compensated data
@@ -125,11 +127,53 @@ static esp_err_t compass_init(void)
 
 static esp_err_t compass_diag_get(httpd_req_t *req);
 
+// Parts with a current that could make a field next to the BMM150. off=
+// turns them off, on= back on: spk (the amplifier, AW9523 P0_2), boost (port
+// A's 5 V: BUS_OUT_EN P0_1 and BOOST_EN P1_7), lcd (panel and backlight), cam
+// (camera power, AW9523 P1_0), chg (the AXP2101 charger, 0x18 bit 1).
+static char parts_off[48] = "none";
+
+static void switch_parts(const char *list, bool on)
+{
+    if (strstr(list, "spk")) {
+        on ? tr_board_aw9523_on(0x04, 0) : tr_board_aw9523_off(0x04, 0);
+    }
+    if (strstr(list, "boost")) {
+        on ? tr_board_aw9523_on(0x02, 0x80) : tr_board_aw9523_off(0x02, 0x80);
+    }
+    if (strstr(list, "lcd")) {
+        tr_lcd_power(on);
+    }
+    if (strstr(list, "cam")) {
+        on ? tr_board_aw9523_on(0, 0x01) : tr_board_aw9523_off(0, 0x01);
+    }
+    if (strstr(list, "chg")) {
+        uint8_t v;
+        xSemaphoreTake(lock, portMAX_DELAY);
+        if (rd(PMU, 0x18, &v, 1) == ESP_OK) {
+            wr(PMU, 0x18, on ? v | 0x02 : v & ~0x02);
+        }
+        xSemaphoreGive(lock);
+    }
+}
+
 static esp_err_t compass_get(httpd_req_t *req)
 {
-    char q[16];
-    if (httpd_req_get_url_query_str(req, q, sizeof(q)) == ESP_OK && strstr(q, "diag")) {
-        return compass_diag_get(req);
+    char q[64], v[48];
+    if (httpd_req_get_url_query_str(req, q, sizeof(q)) == ESP_OK) {
+        if (strstr(q, "diag")) {
+            return compass_diag_get(req);
+        }
+        if (httpd_query_key_value(q, "off", v, sizeof(v)) == ESP_OK) {
+            switch_parts(v, false);
+            strlcpy(parts_off, v, sizeof(parts_off));
+            vTaskDelay(pdMS_TO_TICKS(300));
+        }
+        if (httpd_query_key_value(q, "on", v, sizeof(v)) == ESP_OK) {
+            switch_parts(v, true);
+            strlcpy(parts_off, "none", sizeof(parts_off));
+            vTaskDelay(pdMS_TO_TICKS(300));
+        }
     }
     xSemaphoreTake(lock, portMAX_DELAY);
     esp_err_t err = ESP_OK;
@@ -181,13 +225,15 @@ static esp_err_t compass_get(httpd_req_t *req)
         heading += 360.0f;
     }
     char text[320];
-    const int len = snprintf(text, sizeof(text),
-                             "compass: x %+.1f, y %+.1f, z %+.1f uT, field %.1f uT\n"
-                             "heading %.0f deg (raw, not calibrated)\n"
-                             "debug: BMI270 PWR_CTRL 0x%02X, BMM150 power 0x%02X mode 0x%02X, "
-                             "0x42-0x49 %02X %02X %02X %02X %02X %02X %02X %02X\n",
-                             x, y, z, sqrtf(x * x + y * y + z * z), heading, pwr, bmm_pwr, bmm_mode,
-                             raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], raw[6], raw[7]);
+    const int len =
+        snprintf(text, sizeof(text),
+                 "off: %s\n"
+                 "compass: x %+.1f, y %+.1f, z %+.1f uT, field %.1f uT\n"
+                 "heading %.0f deg (raw, not calibrated)\n"
+                 "debug: BMI270 PWR_CTRL 0x%02X, BMM150 power 0x%02X mode 0x%02X, "
+                 "0x42-0x49 %02X %02X %02X %02X %02X %02X %02X %02X\n",
+                 parts_off, x, y, z, sqrtf(x * x + y * y + z * z), heading, pwr, bmm_pwr, bmm_mode,
+                 raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], raw[6], raw[7]);
     send_text(req, text, len);
     return ESP_OK;
 }
