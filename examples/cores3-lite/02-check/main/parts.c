@@ -3,6 +3,9 @@
 // device on the shared bus, at 400 kHz, and multi-byte reads in one transfer.
 //
 //   GET  /test/compass     the BMM150, read through the BMI270's AUX bus
+//   GET  /test/compass?diag=1  checks the AUX bus and the BMM150 with Bosch's
+//                          driver: read errors per pull-up, trim registers,
+//                          normal and advanced self-test, compensated data
 //   GET  /test/clock       the BM8563, read twice, 1.1 s apart
 //   POST /test/clock?unix=1764432000 (token)  set the BM8563 (UTC)
 //   GET  /test/key         presses of the power key since boot
@@ -10,6 +13,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/time.h>
 #include <time.h>
 #include "driver/i2c_master.h"
@@ -19,6 +23,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "bmm150/bmm150.h"
 #include "parts.h"
 #include "tr_board.h"
 #include "tr_ota.h"
@@ -118,8 +123,14 @@ static esp_err_t compass_init(void)
     return wr(IMU, BMI_PWR_CTRL, 0x0F); // temperature, accel, gyro and AUX on
 }
 
+static esp_err_t compass_diag_get(httpd_req_t *req);
+
 static esp_err_t compass_get(httpd_req_t *req)
 {
+    char q[16];
+    if (httpd_req_get_url_query_str(req, q, sizeof(q)) == ESP_OK && strstr(q, "diag")) {
+        return compass_diag_get(req);
+    }
     xSemaphoreTake(lock, portMAX_DELAY);
     esp_err_t err = ESP_OK;
     if (!compass_ready) {
@@ -178,6 +189,170 @@ static esp_err_t compass_get(httpd_req_t *req)
                              x, y, z, sqrtf(x * x + y * y + z * z), heading, pwr, bmm_pwr, bmm_mode,
                              raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], raw[6], raw[7]);
     send_text(req, text, len);
+    return ESP_OK;
+}
+
+// ---- compass diagnosis with Bosch's BMM150 driver (bmm150/, BSD-3-Clause) ----
+//
+// The driver talks to the BMM150 through these three functions. They use the
+// BMI270's AUX bus in manual mode: one register per transfer, or a burst of
+// 2, 6 or 8 bytes (the BMI270's burst lengths) so a data read stays one
+// snapshot.
+
+static BMM150_INTF_RET_TYPE bmm_read(uint8_t reg, uint8_t *data, uint32_t len, void *ctx)
+{
+    const uint8_t burst = len == 8 ? 0x0C : len == 6 ? 0x08 : len == 2 ? 0x04 : 0x00;
+    const uint32_t step = burst ? len : 1;
+    for (uint32_t at = 0; at < len; at += step) {
+        if (wr(IMU, BMI_AUX_CONF, 0x80 | burst) != ESP_OK ||
+            wr(IMU, BMI_AUX_RD, (uint8_t)(reg + at)) != ESP_OK) {
+            return BMM150_E_COM_FAIL;
+        }
+        aux_wait();
+        if (rd(IMU, BMI_AUX_DATA, data + at, step) != ESP_OK) {
+            return BMM150_E_COM_FAIL;
+        }
+    }
+    return BMM150_OK;
+}
+
+static BMM150_INTF_RET_TYPE bmm_write(uint8_t reg, const uint8_t *data, uint32_t len, void *ctx)
+{
+    for (uint32_t i = 0; i < len; i++) {
+        if (aux_write((uint8_t)(reg + i), data[i]) != ESP_OK) {
+            return BMM150_E_COM_FAIL;
+        }
+    }
+    return BMM150_OK;
+}
+
+static void bmm_delay(uint32_t us, void *ctx)
+{
+    if (us < 10000) {
+        esp_rom_delay_us(us);
+    } else {
+        vTaskDelay(pdMS_TO_TICKS(us / 1000));
+    }
+}
+
+static const char *bmm_result(int8_t r)
+{
+    switch (r) {
+        case BMM150_OK:
+            return "pass";
+        case BMM150_W_ADV_SELF_TEST_FAIL:
+            return "FAIL (the Z difference is outside 180-240 uT)";
+        case BMM150_E_COM_FAIL:
+            return "communication error";
+        default:
+            if (r > 0 && r <= 7) {
+                static const char *axes[8] = {"",        "Y and Z", "X and Z", "Z",
+                                              "X and Y", "Y",       "X",       "X, Y and Z"};
+                static char text[48];
+                snprintf(text, sizeof(text), "FAIL on %s", axes[r]);
+                return text;
+            }
+            return "error";
+    }
+}
+
+static esp_err_t compass_diag_get(httpd_req_t *req)
+{
+    char *text = malloc(1536);
+    if (!text) {
+        tr_ota_send_error(req, "500 Internal Server Error", "no memory\n");
+        return ESP_OK;
+    }
+    int at = 0;
+#define OUT(...) at += snprintf(text + at, 1536 - at, __VA_ARGS__)
+    xSemaphoreTake(lock, portMAX_DELAY);
+    compass_ready = false; // /test/compass sets the automatic mode up again
+    // Manual mode on the AUX bus, AUX sensor off in the BMI270.
+    wr(IMU, BMI_IF_CONF, 0x20);
+    wr(IMU, BMI_PWR_CONF, 0x00);
+    wr(IMU, BMI_PWR_CTRL, 0x0E);
+    wr(IMU, BMI_AUX_CONF, 0x80);
+    wr(IMU, BMI_AUX_DEV, BMM_ADDR << 1);
+    aux_write(0x4B, 0x01); // power bit on, so the chip ID answers
+    vTaskDelay(pdMS_TO_TICKS(5));
+
+    // 1. The bus: 200 chip ID reads with each pull-up setting.
+    static const char *pulls[4] = {"off", "40k", "10k", "2k"};
+    for (int p = 0; p <= 3; p++) { // off first, so it ends on 2k
+        wr(IMU, 0x68, (uint8_t)p);
+        int bad = 0, fail = 0;
+        for (int i = 0; i < 200; i++) {
+            uint8_t id = 0;
+            if (bmm_read(BMM_CHIP_ID, &id, 1, NULL) != BMM150_OK) {
+                fail++;
+            } else if (id != 0x32) {
+                bad++;
+            }
+        }
+        OUT("AUX pull-up %s: 200 chip ID reads, %d wrong, %d failed\n", pulls[p], bad, fail);
+    }
+    // Start the AUX bus again after the run with no pull-ups.
+    wr(IMU, BMI_AUX_CONF, 0x80);
+    wr(IMU, BMI_AUX_DEV, BMM_ADDR << 1);
+    vTaskDelay(pdMS_TO_TICKS(5));
+
+    // 2. Bosch's init (power, chip ID, trim registers), and the trim read again.
+    struct bmm150_dev bmm = {.intf = BMM150_I2C_INTF,
+                             .read = bmm_read,
+                             .write = bmm_write,
+                             .delay_us = bmm_delay,
+                             .intf_ptr = (void *)&addr[IMU]};
+    int8_t r = bmm150_init(&bmm);
+    OUT("bmm150_init: %s (%d), chip ID 0x%02X\n", bmm_result(r), r, bmm.chip_id);
+    uint8_t t1[0x72 - 0x5D], t2[sizeof(t1)];
+    const bool same = bmm_read(0x5D, t1, sizeof(t1), NULL) == BMM150_OK &&
+                      bmm_read(0x5D, t2, sizeof(t2), NULL) == BMM150_OK &&
+                      !memcmp(t1, t2, sizeof(t1));
+    OUT("trim registers 0x5D-0x71 read twice: %s. x1 %d y1 %d x2 %d y2 %d z1 %u z2 %d z3 %d z4 %d "
+        "xy1 %u xy2 %d xyz1 %u\n",
+        same ? "the same" : "DIFFERENT", bmm.trim_data.dig_x1, bmm.trim_data.dig_y1,
+        bmm.trim_data.dig_x2, bmm.trim_data.dig_y2, bmm.trim_data.dig_z1, bmm.trim_data.dig_z2,
+        bmm.trim_data.dig_z3, bmm.trim_data.dig_z4, bmm.trim_data.dig_xy1, bmm.trim_data.dig_xy2,
+        bmm.trim_data.dig_xyz1);
+
+    // 3. Self-tests. Normal: the chip checks each axis' sensor for an open or
+    // short circuit. Advanced: a coil makes a known field, + then -, and Z
+    // must see 180-240 uT of difference. It ends with a soft reset.
+    if (r == BMM150_OK) {
+        OUT("normal self-test: %s\n",
+            bmm_result(bmm150_perform_self_test(BMM150_SELF_TEST_NORMAL, &bmm)));
+        OUT("advanced self-test: %s\n",
+            bmm_result(bmm150_perform_self_test(BMM150_SELF_TEST_ADVANCED, &bmm)));
+        r = bmm150_init(&bmm); // after the soft reset
+    }
+
+    // 4. Five measures in forced mode with the regular preset, compensated
+    // with the trim values. -32768 means overflow.
+    if (r == BMM150_OK) {
+        struct bmm150_settings set = {.preset_mode = BMM150_PRESETMODE_REGULAR};
+        bmm150_set_presetmode(&set, &bmm);
+        for (int i = 0; i < 5; i++) {
+            set.pwr_mode = BMM150_POWERMODE_FORCED;
+            bmm150_set_op_mode(&set, &bmm);
+            vTaskDelay(pdMS_TO_TICKS(20));
+            uint8_t raw[8];
+            struct bmm150_mag_data m;
+            if (bmm_read(BMM_DATA_X, raw, 8, NULL) == BMM150_OK &&
+                bmm150_aux_mag_data(raw, &m, &bmm) == BMM150_OK) {
+                OUT("measure %d: x %d, y %d, z %d uT (compensated); raw %02X%02X %02X%02X %02X%02X "
+                    "hall %02X%02X\n",
+                    i + 1, m.x, m.y, m.z, raw[1], raw[0], raw[3], raw[2], raw[5], raw[4], raw[7],
+                    raw[6]);
+            } else {
+                OUT("measure %d: read failed\n", i + 1);
+            }
+        }
+    }
+    xSemaphoreGive(lock);
+#undef OUT
+    httpd_resp_set_type(req, "text/plain");
+    httpd_resp_send(req, text, at);
+    free(text);
     return ESP_OK;
 }
 

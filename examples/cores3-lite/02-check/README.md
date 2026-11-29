@@ -12,12 +12,13 @@ Checks every part of the CoreS3 Lite with the shared StackChan code (tr_board, t
 | `GET /test/mic.wav?s=2` | MIC1 and MIC2 as a stereo WAV at 16 kHz, 1 to 5 s |
 | `POST /test/tone?hz=1000&ms=1000&vol=60` | Token needed. Plays a tone and records it at the same time, and gives the tone's level in each input against the silence before it. If the microphones hear it, the speaker works |
 | `GET /test/compass` | The BMM150, through the BMI270's AUX bus: x, y, z in µT (raw, no Bosch trim correction), the field and a heading, plus the raw registers |
+| `GET /test/compass?diag=1` | Checks the AUX bus and the BMM150 with Bosch's own driver: 200 chip ID reads per pull-up setting, the trim registers read twice, the normal and advanced self-tests, and five measures with the trim correction |
 | `GET /test/clock` | The BM8563 read twice, 1.1 s apart: running or not, set or not |
 | `POST /test/clock?unix=<seconds>` | Token needed. Sets the BM8563 (UTC) and the system clock. At boot the system clock is set from the BM8563 when it is set |
 | `GET /test/key` | Presses of the power key since boot (AXP2101 0x49: short and long) |
 | `GET /test/lux` | The LTR553's two channels and lux (Lite-On's formula with the gain and time read from the chip) |
 
-`test.c` has the screen and audio tests, `parts.c` the compass, clock, key and lux. `parts.c` uses its own I2C handles at 400 kHz and reads each block in one transfer.
+`test.c` has the screen and audio tests, `parts.c` the compass, clock, key and lux. `bmm150/` is Bosch's BMM150 SensorAPI (BSD-3-Clause), unchanged, from the commit in `bmm150/SOURCE.txt`. Its own `.clang-format` turns formatting off, so it stays the same as Bosch's. `parts.c` uses its own I2C handles at 400 kHz and reads each block in one transfer.
 
 ```bash
 WIFI_ENV=path/to/wifi.env scripts/build.sh examples/cores3-lite/02-check
@@ -52,6 +53,19 @@ The BMM150 answers (chip ID 0x32) and measures, but it sits in a field of about 
 M5Stack's factory demo (V0.15, flashed back from our backup) shows the same: after its 10 s calibration, the red line of its compass stays still on the screen when the board turns. So this is the hardware (most likely the magnets in the case or the speaker), not our code.
 
 On 2026-11-29 we found no issue or forum thread about this on M5Stack's GitHub (M5Unified, M5CoreS3, CoreS3-UserDemo) or community forum. M5Stack's CoreS3 docs only warn that magnets nearby give abnormal readings. On Bosch's forum, -4096 is the BMM150's saturation value, and a strong magnet can magnetize parts near the sensor, so the offset can stay after the magnet is gone.
+
+`/test/compass?diag=1` on our unit (2026-11-29):
+
+| Check | Result | What it means |
+| --- | --- | --- |
+| 200 chip ID reads with 2k, 10k and 40k pull-ups | 0 errors each. With no pull-ups, all 200 wrong | The AUX bus works |
+| Trim registers, read twice | The same, with normal values (x2/y2 27, z1 23103, z2 728, xy1 29, xy2 -3, xyz1 6578) | Long reads work too |
+| Bosch's `bmm150_init` | Pass, chip ID 0x32 | |
+| Normal self-test | Pass | The X, Y and Z sensors have no open or short circuit |
+| Advanced self-test | Fail | Z cannot see the test coil's field: it is at the end of its range |
+| Five measures with the trim correction | X 424 to 487 µT (once overflow), Y overflow, Z -2047 µT every time | The field is outside the range |
+
+So the chip, the bus and our code work, and the sensor is in a steady field it cannot measure. Software cannot fix that: a hard-iron calibration subtracts an offset, but it cannot bring back a saturated axis. The likely cause is a magnet, or a part magnetized by the cover's magnets, next to the BMM150.
 
 What we checked on the way, so nobody has to do it again:
 
