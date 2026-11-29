@@ -4,6 +4,7 @@
 //   screen          color bars at boot, then a dot where the finger is
 //   GET  /test/mic          1 s from the four ES7210 inputs: level of each
 //   GET  /test/mic.wav?s=2  MIC1 and MIC2 as a stereo WAV, up to 5 s
+//   POST /test/screen?bright=50 (token)  the backlight, 1 to 100 %
 //   POST /test/tone?hz=1000&ms=1000&vol=60 (token)
 //                           plays a tone and records it at the same time:
 //                           the tone's level in each input, against the
@@ -16,6 +17,7 @@
 #include "esp_heap_caps.h"
 #include "esp_check.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -54,6 +56,25 @@ static void draw_bars(void)
                 "Touch the screen: a dot follows your finger.");
 }
 
+// The last touch, for the page: the page asks every 2 s, so it would miss
+// most touches if it read the touch chip itself.
+static volatile int touch_x = -1, touch_y = -1, touch_count;
+static volatile int64_t touch_at_us;
+static int brightness = 100;
+
+void test_touch(int *x, int *y, int *count, int *age_ms)
+{
+    *x = touch_x;
+    *y = touch_y;
+    *count = touch_count;
+    *age_ms = touch_count ? (int)((esp_timer_get_time() - touch_at_us) / 1000) : -1;
+}
+
+int test_brightness(void)
+{
+    return brightness;
+}
+
 static void screen_task(void *arg)
 {
     if (tr_lcd_init() != ESP_OK) {
@@ -66,6 +87,12 @@ static void screen_task(void *arg)
     for (;;) {
         int x, y;
         if (tr_touch_read(&x, &y)) {
+            if (last_x < 0) {
+                touch_count++; // a new touch, not a finger that stays
+            }
+            touch_x = x;
+            touch_y = y;
+            touch_at_us = esp_timer_get_time();
             if (x != last_x || y != last_y) {
                 tr_lcd_fill_rect(x - 4, y - 4, 9, 9, TR_LCD_RGB(230, 29, 76));
                 snprintf(text, sizeof(text), "touch %3d,%3d   ", x, y);
@@ -84,8 +111,29 @@ static void screen_task(void *arg)
 
 // ---- audio ----
 
+static bool audio_paused; // test_audio_power(false)
+
+esp_err_t test_audio_power(bool on)
+{
+    xSemaphoreTake(audio_lock, portMAX_DELAY);
+    esp_err_t err = ESP_OK;
+    if (audio_on && audio_paused == on) {
+        err = tr_audio_pause(!on);
+    } else if (!audio_on && !on) {
+        tr_board_aw9523_off(0x04, 0); // never started: just hold the amplifier off
+    }
+    if (err == ESP_OK) {
+        audio_paused = !on;
+    }
+    xSemaphoreGive(audio_lock);
+    return err;
+}
+
 static esp_err_t audio_begin(void)
 {
+    if (audio_paused) {
+        return ESP_ERR_INVALID_STATE; // turned off from the page
+    }
     if (!audio_on) {
         esp_err_t err = tr_audio_start(RATE);
         if (err != ESP_OK) {
@@ -318,6 +366,33 @@ static esp_err_t tone_post(httpd_req_t *req)
     return httpd_resp_send(req, text, at);
 }
 
+// POST /test/screen?bright=50 (token): the backlight, 1 to 100 %.
+static esp_err_t screen_post(httpd_req_t *req)
+{
+    if (!tr_ota_token_ok(req)) {
+        return ESP_OK;
+    }
+    char q[24], v[8];
+    int b = -1;
+    if (httpd_req_get_url_query_str(req, q, sizeof(q)) == ESP_OK &&
+        httpd_query_key_value(q, "bright", v, sizeof(v)) == ESP_OK) {
+        b = atoi(v);
+    }
+    if (b < 1 || b > 100) {
+        tr_ota_send_error(req, "400 Bad Request", "bright=1 to 100\n");
+        return ESP_OK;
+    }
+    if (tr_lcd_brightness(b) != ESP_OK) {
+        tr_ota_send_error(req, "503 Service Unavailable", "no screen\n");
+        return ESP_OK;
+    }
+    brightness = b;
+    char text[32];
+    const int len = snprintf(text, sizeof(text), "backlight %d %%\n", b);
+    httpd_resp_set_type(req, "text/plain");
+    return httpd_resp_send(req, text, len);
+}
+
 esp_err_t test_start(void)
 {
     audio_lock = xSemaphoreCreateMutex();
@@ -325,6 +400,7 @@ esp_err_t test_start(void)
         {.uri = "/test/mic", .method = HTTP_GET, .handler = mic_get},
         {.uri = "/test/mic.wav", .method = HTTP_GET, .handler = wav_get},
         {.uri = "/test/tone", .method = HTTP_POST, .handler = tone_post},
+        {.uri = "/test/screen", .method = HTTP_POST, .handler = screen_post},
     };
     for (size_t i = 0; i < sizeof(uris) / sizeof(uris[0]); i++) {
         ESP_RETURN_ON_ERROR(tr_ota_add_uri(&uris[i]), TAG, "uri");

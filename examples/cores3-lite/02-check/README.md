@@ -5,8 +5,10 @@ Checks every part of the CoreS3 Lite. The Lite has the same chips on the same pi
 | | |
 | --- | --- |
 | Screen | Color bars at boot. Touch the screen and a red dot follows your finger, with its x and y. After 3 s with no finger the dots go away |
-| `GET /app` | The page: battery, distance, power key, sensors, camera, microphones and speaker, clock and light, Wi-Fi and system, I2C. In the look of M5Stack's factory demo (colors from `m5stack/cores3-lite/ui-kit.md`) |
+| `GET /app` | The page, in three groups. **Sensors:** motion, touch (the last one), light, distance, camera, microphones, clock, power key, temperature. **Actuators:** screen (a dimmer for the backlight), speaker, port A 5 V, energy. **Power and system:** battery, Wi-Fi and firmware, I2C, the token. In the look of M5Stack's factory demo (colors from `m5stack/cores3-lite/ui-kit.md`) |
 | `GET /api/state` | The page's data as JSON |
+| `POST /test/screen?bright=50` | Token needed. The backlight, 1 to 100 % (the page's dimmer) |
+| `POST /test/power?...` | Token needed. `screen`, `cam`, `audio`, `port` = `on` or `off`; `mode` = `low` (CPU 80 MHz, light sleep when idle) or `normal` (240 MHz); `sleep=<5..3600>` deep sleep, then a restart; `off=1` the AXP2101 turns the board off (the left button turns it on) |
 | `GET /i2c` | The chips on the internal bus and on port A |
 | `GET /camera.jpg` | One 320 × 240 picture |
 | `GET /test/mic` | 1 s from the ES7210's four inputs: level and peak of each |
@@ -17,7 +19,7 @@ Checks every part of the CoreS3 Lite. The Lite has the same chips on the same pi
 | `GET /test/key` | Presses of the power key since boot (AXP2101 0x49: short and long) |
 | `GET /test/lux` | The LTR553's two channels and lux (Lite-On's formula with the gain and time read from the chip) |
 
-`test.c` has the screen and audio tests, `parts.c` the clock, key and lux (its own I2C handles at 400 kHz, each block read in one transfer), and `web.c` the page. The page asks for the update token for the tone and the clock, and keeps it in the browser only.
+`test.c` has the screen and audio tests and keeps the last touch, `parts.c` the clock, key and lux (its own I2C handles at 400 kHz, each block read in one transfer), `power.c` the power control, and `web.c` the page. The page asks for the update token for the tone and the clock, and keeps it in the browser only.
 
 ```bash
 WIFI_ENV=path/to/wifi.env scripts/build.sh examples/cores3-lite/02-check
@@ -42,6 +44,8 @@ Build settings (tested on the board): CPU at 240 MHz, PSRAM at 80 MHz, an 8 KB c
 | Clock | Set from the Mac. It kept the time with the board off |
 | Power key | One short press counted |
 | Light | 0.9 to 1.7 lux in a dark room (CH0 1-2, CH1 3-4) |
+| Backlight | The dimmer sets it (40 % read back from the board) |
+| Power control | Screen, camera, audio and port A off and on again. With them off, the camera answers 503 and the audio tests an error. In low power mode the page still answers in 34 to 43 ms. Deep sleep for 30 s: back after about 32 s, "wake from deep sleep". `off=1` not tried (it needs the button to come back). The AXP2101 has no battery current reading, so we cannot say what each step saves |
 | Compass | **Taken out of this firmware**: the Lite's magnets saturate it. See below |
 
 Not tested: the microSD (no driver yet).

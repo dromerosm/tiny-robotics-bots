@@ -2,8 +2,8 @@
 // head, servos, side LEDs, head touch). Only what the Lite has.
 //
 //   GET /app          the page (panel.html)
-//   GET /api/state    JSON: power, distance, key presses, Wi-Fi, system, and
-//                     tr_board's sensor lines
+//   GET /api/state    JSON: power, distance, last touch, key presses, backlight,
+//                     Wi-Fi, system, and tr_board's sensor lines
 //   GET /i2c          the chips on the internal bus and on port A
 //   GET /camera.jpg   one 320 x 240 picture
 //
@@ -21,6 +21,8 @@
 #include "esp_wifi.h"
 #include "img_converters.h"
 #include "parts.h"
+#include "power.h"
+#include "test.h"
 #include "sdkconfig.h"
 #include "tr_board.h"
 #include "tr_ota.h"
@@ -66,14 +68,19 @@ static esp_err_t state_get(httpd_req_t *req)
     // Static: off the web server's 4 KB stack. It serves one request at a time.
     static char sensors[1024], lines[1400], json[2400];
     tr_sensors_status(sensors, sizeof(sensors));
-    // tr_board also reports StackChan's head touch, which the Lite has not.
-    char *head = strstr(sensors, "head touch:");
-    if (head) {
-        char *end = strchr(head, '\n');
+    // Drop StackChan's head touch, which the Lite has not, and the screen
+    // touch of this instant: the page shows the last touch instead.
+    static const char *drop[] = {"head touch:", "screen touch:"};
+    for (size_t d = 0; d < sizeof(drop) / sizeof(drop[0]); d++) {
+        char *line = strstr(sensors, drop[d]);
+        if (!line) {
+            continue;
+        }
+        char *end = strchr(line, '\n');
         if (end) {
-            memmove(head, end + 1, strlen(end + 1) + 1);
+            memmove(line, end + 1, strlen(end + 1) + 1);
         } else {
-            *head = '\0';
+            *line = '\0';
         }
     }
     json_lines(lines, sizeof(lines), sensors);
@@ -84,6 +91,14 @@ static esp_err_t state_get(httpd_req_t *req)
     const bool tof = tr_tof_read(&mm) == ESP_OK;
     int short_presses = 0, long_presses = 0;
     parts_key_presses(&short_presses, &long_presses);
+    // Port A's 5 V: BUS_OUT_EN (AW9523 P0_1) and BOOST_EN (P1_7) both high.
+    uint8_t p0 = 0, p1 = 0;
+    const bool port5v = tr_board_reg_read(0x58, 0x02, &p0) == ESP_OK &&
+                        tr_board_reg_read(0x58, 0x03, &p1) == ESP_OK && (p0 & 0x02) && (p1 & 0x80);
+    power_state_t pw;
+    power_get(&pw);
+    int tx, ty, touches, touch_ms;
+    test_touch(&tx, &ty, &touches, &touch_ms);
 
     char ssid[70] = "", ip[16] = "";
     int rssi = 0;
@@ -102,14 +117,19 @@ static esp_err_t state_get(httpd_req_t *req)
         json, sizeof(json),
         "{\"power\":{\"ok\":%s,\"battery\":%s,\"percent\":%d,\"mv\":%d,\"usb\":%s,\"usb_mv\":%d,"
         "\"state\":\"%s\"},\"distance\":{\"ok\":%s,\"mm\":%d},\"key\":{\"short\":%d,\"long\":%d},"
+        "\"touch\":{\"x\":%d,\"y\":%d,\"count\":%d,\"age_ms\":%d},\"backlight\":%d,\"port5v\":%s,"
+        "\"energy\":{\"screen\":%s,\"cam\":%s,\"audio\":%s,\"port\":%s,\"low\":%s},"
         "\"wifi\":{\"ssid\":%s,\"rssi\":%d,\"ip\":\"%s\",\"host\":\"" CONFIG_TR_OTA_HOSTNAME
         ".local\"},"
         "\"system\":{\"version\":\"%s\",\"built\":\"%s %s\",\"slot\":\"%s\",\"state\":\"%s\","
         "\"restart\":\"%s\",\"uptime_s\":%lld,\"heap\":%u,\"internal\":%u},\"sensors\":%s}",
         power ? "true" : "false", p.battery ? "true" : "false", p.percent, p.millivolts,
         p.usb ? "true" : "false", p.usb_mv, power ? p.state : "", tof ? "true" : "false", mm,
-        short_presses, long_presses, ssid[0] ? ssid : "[\"\"]", rssi, ip, app->version, app->date,
-        app->time, esp_ota_get_running_partition()->label, tr_ota_state(), tr_ota_last_restart(),
+        short_presses, long_presses, tx, ty, touches, touch_ms, test_brightness(),
+        port5v ? "true" : "false", pw.screen ? "true" : "false", pw.cam ? "true" : "false",
+        pw.audio ? "true" : "false", pw.port ? "true" : "false", pw.low ? "true" : "false",
+        ssid[0] ? ssid : "[\"\"]", rssi, ip, app->version, app->date, app->time,
+        esp_ota_get_running_partition()->label, tr_ota_state(), tr_ota_last_restart(),
         esp_timer_get_time() / 1000000, (unsigned)esp_get_free_heap_size(),
         (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), lines);
     if (n < 0 || n >= (int)sizeof(json)) {
@@ -159,6 +179,12 @@ static esp_err_t i2c_get(httpd_req_t *req)
 
 static esp_err_t camera_get(httpd_req_t *req)
 {
+    power_state_t pw;
+    power_get(&pw);
+    if (!pw.cam) {
+        tr_ota_send_error(req, "503 Service Unavailable", "camera turned off\n");
+        return ESP_OK;
+    }
     if (tr_cam_start() != ESP_OK) {
         tr_ota_send_error(req, "503 Service Unavailable", "no camera\n");
         return ESP_OK;

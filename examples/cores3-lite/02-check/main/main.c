@@ -10,6 +10,7 @@
 #include "tr_ota.h"
 #include "web.h"
 #include "parts.h"
+#include "power.h"
 #include "test.h"
 
 void app_main(void)
@@ -20,6 +21,7 @@ void app_main(void)
     ESP_ERROR_CHECK(web_start());
     ESP_ERROR_CHECK(test_start());
     ESP_ERROR_CHECK(parts_start());
+    ESP_ERROR_CHECK(power_start());
     if (tr_port_power(true) != ESP_OK) {
         ESP_LOGW("check", "no 5 V on port A");
     }
