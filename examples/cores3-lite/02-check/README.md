@@ -68,7 +68,9 @@ On 2026-11-29 we found no issue or forum thread about this on M5Stack's GitHub (
 
 Turning off each part with a current (the amplifier, port A's 5 V boost, the screen, the camera, the charger), one at a time and all together, did not change Y (overflow) or Z (about -801 µT). Taking out the ToF4M did not either. X moves between about 352 and 437 µT with or without them. So the field does not come from a current our firmware turns on: it is steady, from a magnet or a magnetized part.
 
-So the chip, the bus and our code work, and the sensor is in a steady field it cannot measure. The cause is the Lite's design: the board itself sticks to metal with the cover off, so the case has magnets of its own (to hold the magnetic cover, in place of the CoreS3's DIN base). They sit next to the BMM150. So the compass of a CoreS3 Lite is very likely unusable on every unit, not only ours. Do not plan on it. Software cannot fix that: a hard-iron calibration subtracts an offset, but it cannot bring back a saturated axis. The likely cause is a magnet, or a part magnetized by the cover's magnets, next to the BMM150.
+So the chip, the bus and our code work, and the sensor is in a steady field it cannot measure. The cause is the Lite's design: the board itself sticks to metal with the cover off, so the case has magnets of its own (to hold the magnetic cover, in place of the CoreS3's DIN base). They sit next to the BMM150. So the compass of a CoreS3 Lite is very likely unusable on every unit, not only ours. Do not plan on it.
+
+M5Stack knows: the [CoreS3 Lite docs](https://docs.m5stack.com/en/core/CoreS3-Lite) have a section "BMM150 Magnetic Interference" that says products with magnets may give abnormal readings, and to remove the magnets. The store page lists the compass with no such warning. If the case magnets can be taken out, try the compass again. Software cannot fix that: a hard-iron calibration subtracts an offset, but it cannot bring back a saturated axis. The likely cause is a magnet, or a part magnetized by the cover's magnets, next to the BMM150.
 
 What we checked on the way, so nobody has to do it again:
 
