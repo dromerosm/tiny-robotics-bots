@@ -11,6 +11,13 @@ Checks every part of the CoreS3 Lite with the shared StackChan code (tr_board, t
 | `GET /test/mic` | 1 s from the ES7210's four inputs: level and peak of each |
 | `GET /test/mic.wav?s=2` | MIC1 and MIC2 as a stereo WAV at 16 kHz, 1 to 5 s |
 | `POST /test/tone?hz=1000&ms=1000&vol=60` | Token needed. Plays a tone and records it at the same time, and gives the tone's level in each input against the silence before it. If the microphones hear it, the speaker works |
+| `GET /test/compass` | The BMM150, through the BMI270's AUX bus: x, y, z in µT (raw, no Bosch trim correction), the field and a heading, plus the raw registers |
+| `GET /test/clock` | The BM8563 read twice, 1.1 s apart: running or not, set or not |
+| `POST /test/clock?unix=<seconds>` | Token needed. Sets the BM8563 (UTC) and the system clock. At boot the system clock is set from the BM8563 when it is set |
+| `GET /test/key` | Presses of the power key since boot (AXP2101 0x49: short and long) |
+| `GET /test/lux` | The LTR553's two channels and lux (Lite-On's formula with the gain and time read from the chip) |
+
+`test.c` has the screen and audio tests, `parts.c` the compass, clock, key and lux. `parts.c` uses its own I2C handles at 400 kHz and reads each block in one transfer.
 
 ```bash
 WIFI_ENV=path/to/wifi.env scripts/build.sh examples/cores3-lite/02-check
@@ -26,13 +33,28 @@ curl -m 300 -H "X-Token: <token>" --data-binary @examples/cores3-lite/02-check/b
 | Touch | The dot follows the finger |
 | Motion | z = +1.00 g lying flat, gyro under 0.5 deg/s |
 | Power chip | Battery 100 %, 4.11 V. USB 5.13 V |
-| Clock | Runs, but has no time set |
 | Light and proximity | They answer (a dark room: 3 raw) |
-| Camera | A good picture in about 1 s |
+| Camera | A good 320 × 240 picture: 81 ms per JPEG with the build settings below (170 ms before) |
 | Distance (ToF4M) | 183 to 195 mm to a wall. It read 0 mm while something was very close to it |
 | Microphones | Quiet room: -52 to -60 dBFS |
 | Speaker | A 1 kHz tone at volume 60 came back 79 to 89 dB over the silence in inputs 1 to 3. Input 4 does not hear it |
+| Clock | Set from the Mac with `POST /test/clock`. It kept the time with the board off (power on, then "running, set") |
+| Power key | One short press counted |
+| Light in lux | 0.9 to 1.7 lux in a dark room (CH0 1-2, CH1 3-4) |
+| Compass | **Does not work on this unit.** See below |
 
-Not tested: the microSD (no driver yet) and the compass (not read yet).
+Not tested: the microSD (no driver yet).
 
-Known gaps on the Lite, from the shared code: the 5 V of port A is refused on battery alone (the check reads the INA226 in StackChan's body), and the status says "no INA226" instead of the AXP2101's battery.
+### The compass
+
+The BMM150 answers (chip ID 0x32) and measures, but it sits in a field of about 1.5 mT, 30 times the Earth's: X about +357 µT, Y stuck at overflow (raw `0x8001`, past ±1300 µT), Z about -850 µT. With Y saturated, no calibration can give a heading. Taking off the magnetic back cover did not change it.
+
+M5Stack's factory demo (V0.15, flashed back from our backup) shows the same: after its 10 s calibration, the red line of its compass stays still on the screen when the board turns. So this is the hardware (most likely the magnets in the case or the speaker), not our code.
+
+What we checked on the way, so nobody has to do it again:
+
+- The setup is the factory demo's: AUX pull-ups (BMI270 `0x68` = `0x03`), AUX on, BMM150 power bit and normal mode, the BMI270 reading 8 bytes from `0x42` on its own. With and without the FCU write (`0x4F` or `0x0F` in `AUX_IF_CONF`): the same data.
+- The raw registers read by hand (manual mode) give the same `0x8001` for Y, so it is not the BMI270's copy.
+- tr_board's sleep writes `PWR_CTRL` = `0x0E` on wake, which turns the AUX off, and the data then froze. The test turns it back on (`0x0F`).
+
+Build settings (tested on the board): CPU at 240 MHz, PSRAM at 80 MHz, an 8 KB camera DMA buffer and `-Os`. The camera JPEG went from 170 ms to 81 ms. `-O2` made the app 73 KB bigger and was no faster.
