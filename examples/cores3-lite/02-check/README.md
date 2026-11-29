@@ -19,7 +19,7 @@ Checks every part of the CoreS3 Lite. The Lite has the same chips on the same pi
 | `GET /test/key` | Presses of the power key since boot (AXP2101 0x49: short and long) |
 | `GET /test/lux` | The LTR553's two channels and lux (Lite-On's formula with the gain and time read from the chip) |
 
-`test.c` has the screen and audio tests and keeps the last touch, `parts.c` the clock, key and lux (its own I2C handles at 400 kHz, each block read in one transfer), `power.c` the power control, and `web.c` the page. The page asks for the update token for the tone and the clock, and keeps it in the browser only.
+`test.c` has the screen and audio tests, and keeps the last touch. `parts.c` has the clock, key and lux; it uses its own I2C handles at 400 kHz and reads each block in one transfer. `power.c` has the power control, and `web.c` the page. The page asks for the update token for the tone and the clock, and keeps it in the browser only.
 
 ```bash
 WIFI_ENV=path/to/wifi.env scripts/build.sh examples/cores3-lite/02-check

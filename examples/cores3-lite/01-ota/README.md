@@ -28,4 +28,4 @@ curl -m 300 -H "X-Token: <token>" --data-binary @examples/cores3-lite/01-ota/bui
 
 A flash over USB with the merged image erases NVS, so the token changes. To keep it, write only the app: `esptool write-flash 0x20000 examples/cores3-lite/01-ota/build/ota.bin` (this works while the board runs from `ota_0`).
 
-Tested on the board on 2026-11-29: it found 8 MB of PSRAM, joined the Wi-Fi in about 5 s at -41 dBm, and an update over Wi-Fi took 7 s and came back valid on the other slot.
+Tested on the board on 2026-11-29. It found 8 MB of PSRAM and joined the Wi-Fi in about 5 s at -41 dBm. An update over Wi-Fi took 7 s and came back valid on the other slot.

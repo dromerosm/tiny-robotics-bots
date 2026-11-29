@@ -212,7 +212,7 @@ Changes from the driver review on that day (both boards):
 
 - **Charging:** `tr_sensors_init()` sets the AXP2101 charge voltage to 4.2 V (`0x64` = 3) and the TS pin to a plain input (`0x50` bit 4), as M5Unified does on the CoreS3. Some chips read a reserved `0x00` in `0x64`, and with TS as a thermistor input the charger sees the 5 V bus as a cold battery and never charges.
 - **AW9523:** pin changes are behind a lock. Each one is a read and a write, and the screen, camera, audio and port code call them from different tasks.
-- **Screen:** every drawing call is cut to the screen (a dot at x = -4 used to write past the band), and drawing waits for `tr_lcd_power()`, which runs in the sleep task. `tr_lcd_ready()` is true only when the init went all the way, and the backlight turns on after the first clear, so the noise at power-up is not seen.
+- **Screen:** every drawing call is cut to the screen. A dot at x = -4 used to write past the band. Drawing also waits for `tr_lcd_power()`, which runs in the sleep task. `tr_lcd_ready()` is true only when the init went all the way, and the backlight turns on after the first clear, so the noise at power-up is not seen.
 - **Audio:** `tr_audio_start()` and `tr_mic_start()` undo a failed start, so the next call can try again.
 - **Distance:** a good measure under 40 mm (the ToF4M's minimum) gives `TR_TOF_TOO_CLOSE` (-2), not 0 mm.
 
