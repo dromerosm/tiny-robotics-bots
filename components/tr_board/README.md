@@ -215,6 +215,7 @@ Changes from the driver review on that day (both boards):
 - **Screen:** every drawing call is cut to the screen. A dot at x = -4 used to write past the band. Drawing also waits for `tr_lcd_power()`, which runs in the sleep task. `tr_lcd_ready()` is true only when the init went all the way, and the backlight turns on after the first clear, so the noise at power-up is not seen.
 - **Audio:** `tr_audio_start()` and `tr_mic_start()` undo a failed start, so the next call can try again.
 - **Distance:** a good measure under 40 mm (the ToF4M's minimum) gives `TR_TOF_TOO_CLOSE` (-2), not 0 mm.
+- **Audio and the green LED (2026-11-30):** on the CoreS3, a green LED (LED2, next to RESET) goes from 3.3 V to GPIO0, the boot pin, which is also the audio MCLK. While MCLK ran, the LED glowed and seemed to pulse. `tr_audio_pause()` now lets GPIO0 go (an input, held high by its pull-up), so the LED is off with no sound, and puts MCLK back on resume. The same LED lights in download mode, when the reset circuit pulls GPIO0 low.
 
 ## Third-party code
 

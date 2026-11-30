@@ -156,3 +156,5 @@ Not checked yet:
 ## Note (2026-11-29)
 
 `tr_board` changed during the CoreS3 Lite work: the AXP2101 charging setup, a lock on the AW9523 pins, screen clipping and locking, audio that can retry a failed start, and `TR_TOF_TOO_CLOSE`. This example builds with it, but it is not tested on StackChan yet. See [tr_board](../../../components/tr_board/README.md#on-a-cores3-lite-2026-11-29).
+
+2026-11-30: `tr_audio_pause()` now lets GPIO0 go while paused, so the CoreS3's green LED (LED2, next to RESET, wired to GPIO0, which is also the audio MCLK) is off when there is no sound, and MCLK comes back on resume. Tested on the CoreS3 Lite (03-apps); not yet on StackChan.

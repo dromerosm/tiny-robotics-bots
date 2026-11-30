@@ -7,12 +7,15 @@
 // 32-bit slots, the inputs as four 16-bit slots. Pins and the AW88298 gain
 // follow Espressif's CoreS3 BSP and xiaozhi-esp32's StackChan board (MIT).
 #include <string.h>
+#include "driver/gpio.h"
 #include "driver/i2s_std.h"
 #include "driver/i2s_tdm.h"
 #include "esp_check.h"
 #include "esp_codec_dev.h"
 #include "esp_codec_dev_defaults.h"
 #include "esp_heap_caps.h"
+#include "esp_rom_gpio.h"
+#include "soc/gpio_sig_map.h"
 #include "tr_board.h"
 
 static const char *TAG = "tr_audio";
@@ -159,6 +162,23 @@ esp_err_t tr_audio_start(uint32_t sample_rate)
     return err;
 }
 
+// MCLK is on GPIO0, which is also the boot pin: on the CoreS3 a green LED
+// (LED2, next to RESET) goes from 3.3 V to it, and lights when it is low. While
+// MCLK runs, the LED glows. So while paused, GPIO0 is let go: an input, held
+// high by its pull-up (R4), and the LED is off. On resume the MCLK signal goes
+// back to the pin, as the I2S driver sets it (i2s_gpio_check_and_set).
+static void mclk_pin(bool on)
+{
+    if (on) {
+        gpio_set_direction(I2S_MCLK, GPIO_MODE_OUTPUT);
+        esp_rom_gpio_connect_out_signal(I2S_MCLK, I2S0_MCLK_OUT_IDX, false, false);
+    } else {
+        esp_rom_gpio_connect_out_signal(I2S_MCLK, SIG_GPIO_OUT_IDX, false, false);
+        gpio_set_direction(I2S_MCLK, GPIO_MODE_INPUT);
+        gpio_set_pull_mode(I2S_MCLK, GPIO_PULLUP_ONLY);
+    }
+}
+
 esp_err_t tr_audio_pause(bool pause)
 {
     ESP_RETURN_ON_FALSE(speaker && mics, ESP_ERR_INVALID_STATE, TAG, "not started");
@@ -167,10 +187,12 @@ esp_err_t tr_audio_pause(bool pause)
     }
     paused = pause;
     if (!pause) {
+        mclk_pin(true);
         return open_both();
     }
     esp_codec_dev_close(speaker);
     esp_codec_dev_close(mics);
+    mclk_pin(false);
     return ESP_OK;
 }
 
