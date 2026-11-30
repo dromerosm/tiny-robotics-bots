@@ -7,6 +7,8 @@
 #include <sys/time.h>
 #include <time.h>
 #include "esp_netif.h"
+#include "esp_netif_sntp.h"
+#include "esp_log.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
 #include "tr_board.h"
@@ -45,7 +47,7 @@ void status_init(void)
     tzset();
 }
 
-void status_get(status_t *s)
+void status_get(status_t *s, bool full)
 {
     memset(s, 0, sizeof(*s));
     tr_power_t p;
@@ -69,11 +71,13 @@ void status_get(status_t *s)
         }
     }
     s->uptime_s = (long)(esp_timer_get_time() / 1000000);
-    // The chip temperature, from tr_board's status lines.
-    static char text[1024];
-    tr_sensors_status(text, sizeof(text));
-    const char *t = strstr(text, "ESP32-S3: ");
-    s->chip_c = t ? strtof(t + 10, NULL) : NAN;
+    s->chip_c = NAN;
+    if (full) { // the chip temperature, from tr_board's status lines
+        static char text[1024];
+        tr_sensors_status(text, sizeof(text));
+        const char *t = strstr(text, "ESP32-S3: ");
+        s->chip_c = t ? strtof(t + 10, NULL) : NAN;
+    }
     const time_t now = time(NULL);
     s->clock_set = now > 1700000000; // after 2023: set from the BM8563
     struct tm lt;
@@ -84,7 +88,7 @@ void status_get(status_t *s)
 void status_line(char *text, size_t size)
 {
     status_t s;
-    status_get(&s);
+    status_get(&s, false);
     char wifi[16] = "no Wi-Fi", bat[8] = "";
     if (s.online) {
         snprintf(wifi, sizeof(wifi), "%d dBm", s.rssi);
@@ -93,4 +97,30 @@ void status_line(char *text, size_t size)
         snprintf(bat, sizeof(bat), "%d%%", s.percent);
     }
     snprintf(text, size, "%s   %s   %s", s.clock_set ? s.time : "--:--", wifi, bat);
+}
+
+static uint8_t to_bcd(int v)
+{
+    return (uint8_t)((v / 10) << 4 | v % 10);
+}
+
+// SNTP set the system clock: copy it into the BM8563 (it keeps UTC).
+static void on_sync(struct timeval *tv)
+{
+    struct tm t;
+    gmtime_r(&tv->tv_sec, &t);
+    const uint8_t v[7] = {to_bcd(t.tm_sec),       to_bcd(t.tm_min),   to_bcd(t.tm_hour),
+                          to_bcd(t.tm_mday),      (uint8_t)t.tm_wday, to_bcd(t.tm_mon + 1),
+                          to_bcd(t.tm_year % 100)};
+    for (int i = 0; i < 7; i++) {
+        tr_board_reg_write(0x51, (uint8_t)(0x02 + i), v[i]);
+    }
+    ESP_LOGI("status", "clock set from the network, and the BM8563 with it");
+}
+
+void status_sntp_start(void)
+{
+    esp_sntp_config_t cfg = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
+    cfg.sync_cb = on_sync;
+    esp_netif_sntp_init(&cfg);
 }

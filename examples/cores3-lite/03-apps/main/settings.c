@@ -3,7 +3,7 @@
 #include "esp_pm.h"
 #include "nvs.h"
 
-settings_t settings = {.brightness = 80, .volume = 50, .low_power = false};
+settings_t settings = {.brightness = 0, .volume = 50, .low_power = false}; // brightness 0: Auto
 
 esp_err_t settings_load(void)
 {
@@ -13,7 +13,7 @@ esp_err_t settings_load(void)
         return err; // first boot: the defaults stay
     }
     int32_t v;
-    if (nvs_get_i32(h, "bright", &v) == ESP_OK && v >= 10 && v <= 100) {
+    if (nvs_get_i32(h, "bright", &v) == ESP_OK && (v == 0 || (v >= 10 && v <= 100))) {
         settings.brightness = (int)v;
     }
     if (nvs_get_i32(h, "volume", &v) == ESP_OK && v >= 0 && v <= 100) {

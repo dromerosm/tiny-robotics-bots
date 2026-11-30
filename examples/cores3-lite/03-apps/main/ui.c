@@ -11,6 +11,9 @@
 #include "settings.h"
 #include "sound.h"
 #include "status.h"
+#include "sensors.h"
+#include "esp_pm.h"
+#include <math.h>
 #include "tr_board.h"
 #include "tr_ota.h"
 #include "img_converters.h"
@@ -97,8 +100,86 @@ static void menu_bar(void)
 {
     char text[48];
     status_line(text, sizeof(text));
+    status_t s;
+    status_get(&s, false);
     gfx_rect(0, 208, GFX_W, 32, C_BG);
-    gfx_text_center(GFX_W / 2, 216, 2, C_INK2, -1, text);
+    // Red when the battery is low and there is no USB.
+    gfx_text_center(GFX_W / 2, 216, 2, s.battery && s.percent < 15 && !s.usb ? C_RED : C_INK2, -1,
+                    text);
+}
+
+// ---- the body: light, motion and battery ----
+
+static int bright_now = 50; // what auto-brightness has set
+static bool low_battery;    // under 10 % with no USB: saving power
+static float last_g[3];     // the last accel reading
+static bool have_g;
+static int face_down_reads; // reads in a row with the screen facing down
+
+// Auto-brightness: 10 % in the dark to 100 % in daylight, on a log scale
+// (1 lux 17 %, 10 lux 36 %, 100 lux 60 %, 1000 lux 85 %).
+static int brightness_for(float lux)
+{
+    const int b = (int)lroundf(10.0f + 25.0f * log10f(lux + 1.0f));
+    return b < 10 ? 10 : b > 100 ? 100 : b;
+}
+
+static void apply_brightness(void)
+{
+    int b = settings.brightness ? settings.brightness : bright_now;
+    if (low_battery && b > 30) {
+        b = 30;
+    }
+    tr_lcd_brightness(b);
+}
+
+// One accel reading: true if the board moved since the last one.
+static bool moved(float g[3])
+{
+    if (!sensors_accel(g)) {
+        return false;
+    }
+    const float d = fabsf(g[0] - last_g[0]) + fabsf(g[1] - last_g[1]) + fabsf(g[2] - last_g[2]);
+    const bool m = have_g && d > 0.15f;
+    for (int i = 0; i < 3; i++) {
+        last_g[i] = g[i];
+    }
+    have_g = true;
+    return m;
+}
+
+// Every second with the screen on: the light; every 5 s: the battery.
+static void body_slow(int64_t now)
+{
+    static int64_t light_at, battery_at;
+    if (settings.brightness == 0 && now - light_at > 1000000) {
+        light_at = now;
+        const float lux = sensors_lux();
+        if (lux >= 0) {
+            const int target = brightness_for(lux);
+            const int step = target - bright_now;
+            bright_now += step > 10 ? 10 : step < -10 ? -10 : step; // no jumps
+            apply_brightness();
+        }
+    }
+    if (now - battery_at > 5000000) {
+        battery_at = now;
+        status_t s;
+        status_get(&s, false);
+        const bool low = s.battery && !s.usb && s.percent < 10;
+        if (low != low_battery) {
+            low_battery = low;
+            ESP_LOGI(TAG, "battery %d%%: %s", s.percent, low ? "saving power" : "normal");
+            if (low && !keep_awake) {
+                const esp_pm_config_t lp = {
+                    .max_freq_mhz = 80, .min_freq_mhz = 40, .light_sleep_enable = true};
+                esp_pm_configure(&lp);
+            } else if (!low) {
+                settings_apply_power();
+            }
+            apply_brightness();
+        }
+    }
 }
 
 static void draw_tile(int i, bool pressed)
@@ -205,12 +286,20 @@ static void ui_task(void *arg)
             touched_at = esp_timer_get_time();
         }
         if (!screen_on) {
-            if (now) { // wake up; this touch does nothing else
+            float g[3];
+            const bool picked_up = !now && moved(g) && g[2] > -0.6f; // moved, and not face down
+            if (now || picked_up) { // wake up; a waking touch does nothing else
                 tr_lcd_power(true);
+                apply_brightness();
                 gfx_flush_all(); // what was drawn while off was not sent
                 screen_on = true;
-                waking = true;
-                down = true;
+                waking = now;
+                down = now;
+                touched_at = esp_timer_get_time();
+                face_down_reads = 0;
+                if (picked_up) {
+                    ESP_LOGI(TAG, "picked up: screen on");
+                }
             } else {
                 vTaskDelay(pdMS_TO_TICKS(100)); // nothing to show: look less often
             }
@@ -254,6 +343,26 @@ static void ui_task(void *arg)
             pressed_tile = -1;
         }
         down = now;
+        // The body, every 100 ms: moving it in the hand keeps the screen on;
+        // face down for a second turns it off.
+        static int64_t motion_at;
+        const int64_t t_now = esp_timer_get_time();
+        if (t_now - motion_at > 100000) {
+            motion_at = t_now;
+            float g[3];
+            if (moved(g)) {
+                touched_at = t_now;
+            }
+            face_down_reads = have_g && last_g[2] < -0.75f ? face_down_reads + 1 : 0;
+            if (face_down_reads >= 10 && !keep_awake && !down) {
+                ESP_LOGI(TAG, "face down: screen off");
+                tr_lcd_power(false);
+                screen_on = false;
+                face_down_reads = 0;
+                continue;
+            }
+            body_slow(t_now);
+        }
         if (!down && !keep_awake &&
             esp_timer_get_time() - touched_at > UI_SCREEN_OFF_S * 1000000LL) {
             ESP_LOGI(TAG, "screen off");
@@ -341,7 +450,9 @@ esp_err_t ui_start(void)
         ESP_LOGE(TAG, "no screen: %s", esp_err_to_name(err));
         return err;
     }
-    tr_lcd_brightness(settings.brightness);
+    const float lux = sensors_lux();
+    bright_now = lux >= 0 ? brightness_for(lux) : 50;
+    apply_brightness();
     // Its stack in internal RAM: the apps save settings to NVS from this
     // task, and a flash write turns the cache (and with it PSRAM) off. With
     // the stack in PSRAM, Status crashed on the first + or - (assert in

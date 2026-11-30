@@ -15,6 +15,7 @@
 #include "settings.h"
 #include "sound.h"
 #include "status.h"
+#include "sensors.h"
 #include "talk.h"
 #include "tr_board.h"
 #include "tr_ota.h"
@@ -28,6 +29,7 @@ void app_main(void)
     settings_apply_power();
     tr_sensors_init();
     status_init();
+    sensors_start();
     ESP_ERROR_CHECK(photos_start());
     ESP_ERROR_CHECK(power_start());
     // GET /talk and POST /talk (token): the talk's state and tests (talk.c).
@@ -40,4 +42,5 @@ void app_main(void)
     }
     sound_start(); // the apps go on without sound if it fails
     ESP_ERROR_CHECK(ui_start());
+    status_sntp_start(); // the clock from the network once Wi-Fi is up
 }

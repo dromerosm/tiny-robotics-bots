@@ -22,6 +22,11 @@ typedef struct {
 
 // The system clock from the BM8563 (it keeps UTC), and the time zone.
 void status_init(void);
-void status_get(status_t *s);
+// full: also the chip temperature (it reads every sensor; the menu bar does
+// not need it).
+void status_get(status_t *s, bool full);
+// The clock from the network (SNTP, pool.ntp.org) once Wi-Fi is up, and
+// into the BM8563, so it stays right without Wi-Fi too.
+void status_sntp_start(void);
 // One short line for the menu: "18:42  -27 dBm  100%".
 void status_line(char *text, size_t size);

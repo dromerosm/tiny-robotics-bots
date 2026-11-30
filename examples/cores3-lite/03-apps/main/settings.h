@@ -5,7 +5,7 @@
 #include "esp_err.h"
 
 typedef struct {
-    int brightness; // backlight, 10 to 100 %
+    int brightness; // backlight, 10 to 100 %, or 0 for Auto (from the light sensor)
     int volume;     // speaker, 0 to 100 %
     bool low_power; // CPU 80 MHz and light sleep when idle
 } settings_t;
