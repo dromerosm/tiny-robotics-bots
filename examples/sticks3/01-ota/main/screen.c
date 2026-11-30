@@ -2,7 +2,7 @@
 // buffer and sends it in one go, four times a second while the screen is on.
 // Off, the panel sleeps and the backlight is dark.
 //
-// The text turns with the stick: the IMU says which way is down (stick.c),
+// The text turns with the stick: the IMU says which way is down (tr_stick),
 // and the drawing turns each pixel in the buffer. The panel setup never
 // changes. Upright, the text has 11 columns instead of 20.
 //
@@ -32,7 +32,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "sdkconfig.h"
-#include "stick.h"
+#include "tr_stick.h"
 
 static const char *TAG = "screen";
 

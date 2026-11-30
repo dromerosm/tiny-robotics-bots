@@ -6,11 +6,12 @@
 // tr_ota_start() the same way, so it can always take the next update. The
 // token is printed on the USB port at boot.
 //
-// stick.c is the board (power chip, battery, buttons), screen.c the screen
-// (status on KEY1, bubble level on KEY2), web.c the panel at /app.
+// tr_stick (components/tr_stick) is the board (power chip, battery, buttons,
+// IMU), screen.c the screen (status on KEY1, bubble level on KEY2), web.c
+// the panel at /app.
 #include "esp_err.h"
 #include "screen.h"
-#include "stick.h"
+#include "tr_stick.h"
 #include "tr_ota.h"
 #include "web.h"
 

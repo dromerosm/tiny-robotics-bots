@@ -17,7 +17,7 @@ The StickS3 on the home Wi-Fi, with updates over Wi-Fi and rollback, a status sc
 | `GET /api/state` | The same as JSON |
 | `GET /` | tr_ota's status as text, with a battery line |
 
-`stick.c` is the board: the M5PM1 power chip, the BMI270 IMU and the buttons. `screen.c` is the screen and `web.c` the panel. The M5PM1 registers, the screen settings and the start-up steps come from M5Stack's M5PM1 library, M5Unified and M5GFX (MIT license). The BMI270 setup is the same as tr_board's, with Bosch's config file (`bmi270_config.h`, BSD-3-Clause).
+[tr_stick](../../../components/tr_stick) is the board: the M5PM1 power chip, the BMI270 IMU and the buttons. It is shared with the other StickS3 apps. `screen.c` is the screen and `web.c` the panel. The M5PM1 registers, the screen settings and the start-up steps come from M5Stack's M5PM1 library, M5Unified and M5GFX (MIT license). The BMI270 setup is the same as tr_board's, with Bosch's config file (`bmi270_config.h`, BSD-3-Clause).
 
 Notes from the stick:
 

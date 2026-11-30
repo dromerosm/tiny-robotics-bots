@@ -12,7 +12,7 @@
 #include "esp_wifi.h"
 #include "screen.h"
 #include "sdkconfig.h"
-#include "stick.h"
+#include "tr_stick.h"
 #include "tr_ota.h"
 
 extern const char panel_start[] asm("_binary_panel_html_start");

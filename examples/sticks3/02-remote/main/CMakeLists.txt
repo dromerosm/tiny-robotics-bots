@@ -1,0 +1,6 @@
+# font5x7.h comes from tr_board, which is written for the CoreS3: only its
+# header is used, not the component.
+idf_component_register(SRCS "main.c" "remote.c" "screen.c"
+                       PRIV_INCLUDE_DIRS "../../../../components/tr_board"
+                       PRIV_REQUIRES tr_ota tr_stick tr_remote esp_driver_spi esp_driver_ledc
+                                     esp_lcd esp_wifi esp_timer esp_http_server)

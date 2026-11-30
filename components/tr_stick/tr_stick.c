@@ -1,11 +1,11 @@
 // The StickS3 board. One task owns the I2C bus: it reads the buttons every
-// 20 ms, the BMI270 every 100 ms and the M5PM1 every 2 s. Others read a copy
-// of the state.
+// 20 ms, the BMI270 every CONFIG_TR_STICK_IMU_MS (100 ms by default) and the
+// M5PM1 every 2 s. Others read a copy of the state.
 //
 // M5PM1 registers and the start-up steps come from M5Stack's M5PM1 library
 // and M5Unified (MIT license). The BMI270 setup is tr_board's (tr_sensors.c),
 // with Bosch's config file (bmi270_config.h, BSD-3-Clause).
-#include "stick.h"
+#include "tr_stick.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -17,6 +17,7 @@
 #include "esp_rom_sys.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "sdkconfig.h"
 
 static const char *TAG = "stick";
 
@@ -42,9 +43,9 @@ static const char *TAG = "stick";
 
 #define TICK_MS 20
 #define PM1_EVERY (2000 / TICK_MS)
-#define IMU_EVERY (100 / TICK_MS)
-// A new screen rotation must hold for this many IMU reads (0.5 s).
-#define TURN_READS 5
+#define IMU_EVERY (CONFIG_TR_STICK_IMU_MS / TICK_MS)
+// A new screen rotation must hold for 0.5 s of IMU reads.
+#define TURN_READS (500 / (IMU_EVERY * TICK_MS))
 
 static i2c_master_bus_handle_t bus;
 static i2c_master_dev_handle_t pm1, imu;

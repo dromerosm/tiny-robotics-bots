@@ -1,0 +1,21 @@
+CONFIG_IDF_TARGET="esp32s3"
+CONFIG_LOG_COLORS=y
+# StickS3: 8 MB of flash, two app slots for updates over Wi-Fi.
+CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+# A new app must mark itself valid, or the bootloader goes back to the old one.
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+# Its own name on the network: http://sticks3.local/
+CONFIG_TR_OTA_HOSTNAME="sticks3"
+# 8 MB of octal PSRAM (the CoreS3 has quad).
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_OCT=y
+# An IPv6 link-local address (tr_ota), so sticks3.local resolves at once on
+# macOS. Skip the duplicate check: with it the address never became valid.
+CONFIG_LWIP_IPV6_DUP_DETECT_ATTEMPTS=0
+# No console commands for mDNS: with only main in the build (COMPONENTS) the
+# console component is not there.
+CONFIG_MDNS_ENABLE_CONSOLE_CLI=n
+# The remote sends the tilt 50 times a second, so read the IMU every 20 ms.
+CONFIG_TR_STICK_IMU_MS=20

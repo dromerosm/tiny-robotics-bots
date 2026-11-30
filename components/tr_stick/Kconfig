@@ -1,0 +1,8 @@
+menu "tr_stick StickS3 board"
+    # How often the IMU is read. 100 ms is enough for the screen to turn
+    # with the stick; a remote control wants 20 ms.
+    config TR_STICK_IMU_MS
+        int "IMU read period (ms), a multiple of 20"
+        range 20 1000
+        default 100
+endmenu
