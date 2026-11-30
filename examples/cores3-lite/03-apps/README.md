@@ -16,6 +16,8 @@ The menu shows the time, the Wi-Fi signal and the battery at the bottom.
 - **Auto-brightness** (the default): every second the light sensor sets the backlight, 10 % in the dark to 100 % in daylight on a log scale (1 lux 17 %, 15 lux 40 %, 100 lux 60 %, 1000 lux 85 %), at most 10 points per step so it does not flicker. On our desk, 15 lux gave 40 % (2.8 V on DLDO1, in `GET /power`).
 - **Pick it up and the screen turns on.** While the screen is off, the accelerometer is read every 100 ms; a movement wakes it (not when it lies face down). Moving it in the hand also counts as a touch, so the screen stays on.
 - **Face down for a second and the screen turns off** (unless an app keeps it on).
+
+Picking it up, face down and auto-brightness (covering the light sensor dims the screen) were checked by hand on 2026-11-30.
 - **The clock comes from the network** (SNTP, `pool.ntp.org`) once Wi-Fi is up, and goes into the BM8563, so it stays right without Wi-Fi. On our board it was set 7 s after boot.
 - **Low battery:** under 15 % with no USB the battery shows in red (menu bar and Status). Under 10 % the board goes to low power and keeps the backlight at 30 % or less, until USB is plugged in. On 2026-11-30 the battery went from 65 % to 9 % in an afternoon of talks with no warning, and the board turned off.
 - **Port A's 5 V** is on only if a ToF4M answers at boot.
