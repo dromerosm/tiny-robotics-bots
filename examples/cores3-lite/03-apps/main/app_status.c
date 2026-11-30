@@ -4,9 +4,10 @@
 // settings at the bottom (kept in NVS): brightness (Auto, or 10 to 100 %),
 // volume and low power.
 //
-// Sensors: a bubble level from the accelerometer, the light in lux, the
-// distance (ToF4M on port A, if plugged in at boot), the compass (only if its
-// self-test passes), the temperatures (BMI270 / chip) and the battery. The
+// Sensors: a bubble level from the accelerometer (lying flat or standing),
+// pitch, roll, and pan from the gyroscope (tap the level to zero it), the
+// light in lux, the proximity sensor (how near something is to the camera
+// side, 0 to 2047), the temperatures (BMI270 / chip) and the battery. The
 // bubble moves on every pass of the ui task (about 45 times a second), the
 // values twice a second.
 #include <math.h>
@@ -113,9 +114,63 @@ static void rows(void)
 static float gf[3] = {0, 0, 1};
 static bool g_ok;
 
+// The axis gravity is on (0 x, 1 y, 2 z): z when the board lies flat, y
+// when it stands on its stand. The bubble moves with the other two, so the
+// level works in both positions.
+static int down_axis(void)
+{
+    const float ax = fabsf(gf[0]), ay = fabsf(gf[1]), az = fabsf(gf[2]);
+    return az >= ax && az >= ay ? 2 : ay >= ax ? 1 : 0;
+}
+
+// How far from level, in degrees, in the position it is in.
 static float tilt_deg(void)
 {
-    return atan2f(sqrtf(gf[0] * gf[0] + gf[1] * gf[1]), fabsf(gf[2])) * 57.29578f;
+    const int d = down_axis(), u = d == 0 ? 1 : 0, v = d == 2 ? 1 : 2;
+    return atan2f(sqrtf(gf[u] * gf[u] + gf[v] * gf[v]), fabsf(gf[d])) * 57.29578f;
+}
+
+// Pan: the turn around the vertical, from the gyroscope (the accelerometer
+// cannot see it: gravity does not change). Relative to when the page opened
+// or the level was tapped. The gyro's bias is learnt while the board is still,
+// so the angle drifts little.
+static float pan_deg, bias[3];
+static bool bias_ok;
+static int64_t gyro_at;
+
+static void pan_update(void)
+{
+    float w[3];
+    const int64_t now = esp_timer_get_time();
+    if (!sensors_gyro(w)) {
+        return;
+    }
+    const float dt = gyro_at ? (now - gyro_at) / 1e6f : 0;
+    gyro_at = now;
+    if (!bias_ok) {
+        for (int i = 0; i < 3; i++) {
+            bias[i] = w[i];
+        }
+        bias_ok = true;
+        return;
+    }
+    const float still = fabsf(w[0] - bias[0]) + fabsf(w[1] - bias[1]) + fabsf(w[2] - bias[2]);
+    if (still < 3.0f) { // still: learn the bias slowly
+        for (int i = 0; i < 3; i++) {
+            bias[i] += 0.02f * (w[i] - bias[i]);
+        }
+    }
+    // The rate around gravity: the gyro along the unit vector of the accel.
+    const float n = sqrtf(gf[0] * gf[0] + gf[1] * gf[1] + gf[2] * gf[2]);
+    if (n < 0.5f || dt > 0.2f) {
+        return;
+    }
+    const float rate =
+        ((w[0] - bias[0]) * gf[0] + (w[1] - bias[1]) * gf[1] + (w[2] - bias[2]) * gf[2]) / n;
+    if (fabsf(rate) > 0.5f) { // below that, it is noise
+        pan_deg += rate * dt;
+    }
+    pan_deg = fmodf(pan_deg + 540.0f, 360.0f) - 180.0f; // -180 to 180
 }
 
 // The level. Its rings and lines never change, so they are drawn once
@@ -175,9 +230,13 @@ static void draw_level(void)
     for (int i = 0; i < 3; i++) {
         gf[i] += 0.4f * (g[i] - gf[i]);
     }
+    pan_update();
     // 10 degrees of tilt moves the bubble to the edge; it goes to the high
-    // side, and turns green within 1 degree of flat.
-    float dx = -gf[0] / 0.17f * (LEVEL_R - 12), dy = gf[1] / 0.17f * (LEVEL_R - 12);
+    // side, and turns green within 1 degree of level. It moves with the two
+    // axes gravity is not on.
+    const int dn = down_axis(), u = dn == 0 ? 1 : 0, v = dn == 2 ? 1 : 2;
+    const float sg = gf[dn] < 0 ? -1.0f : 1.0f;
+    float dx = -sg * gf[u] / 0.17f * (LEVEL_R - 12), dy = sg * gf[v] / 0.17f * (LEVEL_R - 12);
     const float d = sqrtf(dx * dx + dy * dy);
     if (d > LEVEL_R - 12) {
         dx *= (LEVEL_R - 12) / d;
@@ -205,37 +264,35 @@ static void draw_values(void)
 {
     gfx_rect(VAL_X, UI_HEADER_H, GFX_W - VAL_X, GFX_H - UI_HEADER_H, C_BG);
     char line[32];
-    int y = UI_HEADER_H + 10;
+    int y = UI_HEADER_H + 6;
 #define LINE(...)                                                                                  \
     do {                                                                                           \
         snprintf(line, sizeof(line), __VA_ARGS__);                                                 \
         gfx_text(VAL_X, y, 2, C_INK, -1, line);                                                    \
-        y += 25;                                                                                   \
+        y += 22;                                                                                   \
     } while (0)
     if (g_ok) {
-        LINE("Tilt %.1f deg", tilt_deg());
+        // Pitch: nose up or down; roll: side to side (0 and 0 lying flat).
+        const float pitch = atan2f(-gf[0], sqrtf(gf[1] * gf[1] + gf[2] * gf[2])) * 57.29578f;
+        const float roll = atan2f(gf[1], gf[2]) * 57.29578f;
+        LINE("Pitch %+.1f deg", pitch);
+        LINE("Roll %+.1f deg", roll);
     } else {
-        LINE("Tilt: -");
+        LINE("Pitch: -");
+        LINE("Roll: -");
     }
+    LINE("Pan %+.0f deg", pan_deg);
     const float lux = sensors_lux();
     if (lux >= 0) {
         LINE("Light %.0f lux", lux);
     } else {
         LINE("Light: -");
     }
-    const int mm = sensors_distance();
-    if (mm == SENSORS_NONE) {
-        LINE("Distance: none");
-    } else if (mm >= 0) {
-        LINE("Distance %d mm", mm);
+    const int prox = sensors_proximity();
+    if (prox >= 0) {
+        LINE("Proximity %d", prox);
     } else {
-        LINE("Distance: %s", mm == -2 ? "close" : "far");
-    }
-    float heading;
-    if (sensors_heading(&heading)) {
-        LINE("Compass %.0f deg", heading);
-    } else {
-        LINE("Compass: off");
+        LINE("Proximity: %s", prox == -2 ? "bright" : "-");
     }
     const float t = sensors_imu_temp();
     LINE("Temp %.0f / %.0f C", isnan(t) ? 0.0f : t, isnan(chip_c) ? 0.0f : chip_c);
@@ -313,11 +370,20 @@ static void touch(ui_event_t e, int x, int y)
 {
     if (e == UI_SWIPE_LEFT || e == UI_SWIPE_RIGHT) {
         page = !page;
+        pan_deg = 0;
+        gyro_at = 0;
         sound_click();
         draw();
         return;
     }
-    if (page != 0 || y < ROW_Y) {
+    if (page == 1) {
+        if (e == UI_TAP && x < VAL_X) { // tap the level: pan back to 0
+            pan_deg = 0;
+            sound_click();
+        }
+        return;
+    }
+    if (y < ROW_Y) {
         return;
     }
     const int i = (y - ROW_Y) / ROW_H;

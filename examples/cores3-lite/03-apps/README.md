@@ -4,7 +4,7 @@ A small menu on the CoreS3 Lite's screen: four apps as icons in a 2 × 2 grid, w
 
 | App | What it does |
 | --- | --- |
-| **Status** | Two pages; swipe to change. **Status:** battery, power, Wi-Fi, IP, uptime, chip temperature and the time; below, three settings kept across restarts: brightness (Auto, or 10 to 100 %), volume, and low power (CPU at 80 MHz, light sleep when idle). **Sensors:** a bubble level from the accelerometer (green within 1 degree of flat), the light in lux, the distance (ToF4M on port A, if plugged in at boot), the compass (only if its self-test passes), the temperatures (BMI270 / chip) and the battery voltage |
+| **Status** | Two pages; swipe to change. **Status:** battery, power, Wi-Fi, IP, uptime, chip temperature and the time; below, three settings kept across restarts: brightness (Auto, or 10 to 100 %), volume, and low power (CPU at 80 MHz, light sleep when idle). **Sensors:** a bubble level from the accelerometer (lying flat or standing up; green within 1 degree of level), pitch and roll, pan from the gyroscope (tap the level to set it to 0), the light in lux, the proximity sensor, the temperatures (BMI270 / chip) and the battery voltage |
 | **Wi-Fi** | The networks around, strongest first: name, channel, signal bars, a lock when it has a password, and dBm. Tap Scan to look again (about 2.5 s) |
 | **Photocall** | **Slideshow:** the five photos, a new one every 5 s; tap or swipe for the next. **Photo booth:** the camera in a white frame on one of the photos, like a mirror. Swipe to change the photo, tap to take a picture: 3, 2, 1, shutter. The picture stays 2.5 s on the screen, and `http://cores3-lite.local/photo.jpg` serves it |
 | **Talk** | A spoken conversation, as StackChan's [12-talk](../../stackchan/12-talk): GPT-Live (`gpt-live-1`) through our Worker ([talk-key](../../../workers/talk-key)), which hands searches to `gpt-6-luna`. A face: grey eyes with no talk, pale blue while it connects, blue once it listens; the mouth opens with the voice, and it blinks. Tap to start, tap to end (it also ends after 5 minutes) |
@@ -22,8 +22,8 @@ Picking it up, face down and auto-brightness (covering the light sensor dims the
 The bubble of the level redraws only the place it left and the place it goes (`gfx_flush_rect`, about 1 KB per frame), from a copy of the rings drawn once. Measured on the board: 47 updates a second at 0.4 ms each, where redrawing the whole square gave 19 a second at 11.5 ms each.
 - **The clock comes from the network** (SNTP, `pool.ntp.org`) once Wi-Fi is up, and goes into the BM8563, so it stays right without Wi-Fi. On our board it was set 7 s after boot.
 - **Low battery:** under 15 % with no USB the battery shows in red (menu bar and Status). Under 10 % the board goes to low power and keeps the backlight at 30 % or less, until USB is plugged in. On 2026-11-30 the battery went from 65 % to 9 % in an afternoon of talks with no warning, and the board turned off.
-- **Port A's 5 V** is on only if a ToF4M answers at boot.
-- **The compass** is tested at boot (`tr_bmm150` self-test). On our unit the advanced test still fails (the magnets saturate it), so it stays hidden.
+- **Proximity** comes from the LTR553, next to the camera. It is set up as the datasheet measures its range (about 20 mm): 100 mA LED pulses at 60 kHz, 4 pulses, a reading every 50 ms, gain x16. The Sensors page shows the reading, from 0 to 2047 (higher is nearer). With nothing in front, our board reads about 15.
+- **No ToF4M and no compass for now.** Port A's 5 V stays off. The BMM150 compass is not used, because the Lite's magnets saturate it (its self-test fails on our unit). The `tr_bmm150` driver is still in `components/`.
 - The menu bar no longer reads every sensor every 5 s: only the battery and Wi-Fi. The chip temperature (which reads them all) is read only on the Status pages.
 
 **Screen off:** after 60 s with no touch the screen turns off (panel asleep, backlight off). A touch turns it on again, and that touch does nothing else, so it cannot open an app by mistake. The slideshow and the photo booth keep the screen on, since they are watched, not touched. While the screen is off the touch is read every 100 ms instead of 20, so the chip can sleep longer in low power mode.
@@ -106,7 +106,7 @@ The audio keeps up in real time (312 of 312 frames per 10 s); the canceller take
 | `gfx.c` | A 320 × 240 canvas in PSRAM, in the screen's byte order: rectangles, circles, arcs, thick lines, and text of any size with tr_board's 5x7 font. Whole rows go to the screen with `tr_lcd_blit` |
 | `ui.c` | The menu, the icons, and one task that reads the touch every 20 ms and turns presses into taps and swipes |
 | `app_status.c`, `app_wifi.c`, `app_photo.c` | The three apps |
-| `sensors.c` | Accel, light, distance and compass for the apps: one I2C transfer per read, on its own handles at 400 kHz |
+| `sensors.c` | Accel, gyro, light and proximity for the apps: one I2C transfer per read, on its own handles at 400 kHz |
 | `talk.c`, `app_talk.c` | The talk (from 12-talk) and its app |
 | `photos.c` | The `photos` partition (mapped into memory) and its endpoints |
 | `sound.c` | Clicks, beeps and the shutter, from their own task; the amplifier pauses after 2 s of silence |

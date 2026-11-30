@@ -5,20 +5,17 @@
 // - accel (BMI270, +-8 g as tr_board sets it): pick up to wake, face down to
 //   sleep, and the level on the Sensors page
 // - light (LTR553, lux with Lite-On's formula): auto-brightness
-// - distance (ToF4M on port A): only if one answers at boot; otherwise port
-//   A's 5 V boost stays off
-// - compass (BMM150 through tr_bmm150): only if its advanced self-test
-//   passes, which needs the Lite's magnets out
+// - proximity (the LTR553's infrared LED and sensor, next to the camera):
+//   the Sensors page. Port A's 5 V boost stays off, and the BMM150 compass
+//   is not used (the Lite's magnets saturate it).
 #include "sensors.h"
 #include <math.h>
 #include "driver/i2c_master.h"
 #include "esp_log.h"
-#include "tr_bmm150.h"
 #include "tr_board.h"
 
 static const char *TAG = "sensors";
 static i2c_master_dev_handle_t imu, als;
-static bool tof, compass;
 
 static esp_err_t rd(i2c_master_dev_handle_t d, uint8_t reg, uint8_t *b, size_t n)
 {
@@ -43,26 +40,17 @@ void sensors_start(void)
     add(bus, 0x69, &imu);
     add(bus, 0x23, &als);
 
-    // Port A: power it, look for the ToF4M, and keep the power only if it is there.
-    uint8_t found[8];
-    if (tr_port_power(true) == ESP_OK) {
-        const int n = tr_board_scan_port(2, 1, found, 8);
-        for (int i = 0; i < n; i++) {
-            tof |= found[i] == 0x29;
-        }
-        if (!tof) {
-            tr_port_power(false);
+    // Proximity, set up as Lite-On's datasheet measures its 20 mm range:
+    // 100 mA LED at 60 kHz and 100 % duty (PS_LED 0x82 = 0x7F), 4 pulses
+    // (PS_N_PULSES 0x83), a new reading every 50 ms (PS_MEAS_RATE 0x84), and
+    // active with x16 gain and the saturation flag (PS_CONTR 0x81 = 0x22).
+    const uint8_t ps[][2] = {{0x82, 0x7F}, {0x83, 0x04}, {0x84, 0x00}, {0x81, 0x22}};
+    for (int i = 0; i < 4 && als; i++) {
+        if (i2c_master_transmit(als, ps[i], 2, 50) != ESP_OK) {
+            ESP_LOGW(TAG, "proximity setup failed");
+            break;
         }
     }
-
-    // The compass, only if it can measure (the advanced self-test fails when
-    // a magnet saturates it).
-    bool normal = false, advanced = false;
-    if (tr_bmm150_init(bus) == ESP_OK && tr_bmm150_self_test(&normal, &advanced) == ESP_OK) {
-        compass = normal && advanced;
-    }
-    ESP_LOGI(TAG, "distance sensor: %s, compass: %s (self-test normal %d, advanced %d)",
-             tof ? "yes" : "no", compass ? "yes" : "no", normal, advanced);
 }
 
 bool sensors_accel(float g[3])
@@ -73,6 +61,19 @@ bool sensors_accel(float g[3])
     }
     for (int i = 0; i < 3; i++) {
         g[i] = (int16_t)(b[2 * i] | b[2 * i + 1] << 8) * 8.0f / 32768.0f;
+    }
+    return true;
+}
+
+bool sensors_gyro(float dps[3])
+{
+    // +-2000 deg/s as tr_board sets it: 16.4 LSB per deg/s.
+    uint8_t b[6];
+    if (rd(imu, 0x12, b, 6) != ESP_OK) {
+        return false;
+    }
+    for (int i = 0; i < 3; i++) {
+        dps[i] = (int16_t)(b[2 * i] | b[2 * i + 1] << 8) / 16.4f;
     }
     return true;
 }
@@ -108,34 +109,13 @@ float sensors_lux(void)
     return ratio < 0.85f ? (0.5926f * ch0 + 0.1185f * ch1) / k : 0;
 }
 
-int sensors_distance(void)
+int sensors_proximity(void)
 {
-    int mm = -1;
-    if (!tof || tr_tof_read(&mm) != ESP_OK) {
-        return SENSORS_NONE;
+    // PS_DATA 0x8D/0x8E: 11 bits, more is nearer; bit 7 of 0x8E is the
+    // saturation flag (strong sunlight).
+    uint8_t b[2];
+    if (rd(als, 0x8D, b, 2) != ESP_OK) {
+        return -1;
     }
-    return mm;
-}
-
-bool sensors_has_distance(void)
-{
-    return tof;
-}
-
-bool sensors_has_compass(void)
-{
-    return compass;
-}
-
-bool sensors_heading(float *degrees)
-{
-    tr_bmm150_data_t m;
-    if (!compass || tr_bmm150_read(&m) != ESP_OK || m.overflow) {
-        return false;
-    }
-    // With the board flat, face up: the angle of the horizontal field. Not
-    // tilt compensated, and not calibrated.
-    float h = atan2f(m.y, m.x) * 57.29578f;
-    *degrees = h < 0 ? h + 360.0f : h;
-    return true;
+    return b[1] & 0x80 ? -2 : (b[0] | b[1] << 8) & 0x7FF;
 }
