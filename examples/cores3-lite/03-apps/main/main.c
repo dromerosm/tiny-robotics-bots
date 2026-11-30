@@ -9,6 +9,7 @@
 // into the app or kept in git.
 #include "esp_log.h"
 #include "photos.h"
+#include "power.h"
 #include "settings.h"
 #include "sound.h"
 #include "status.h"
@@ -25,6 +26,7 @@ void app_main(void)
     tr_sensors_init();
     status_init();
     ESP_ERROR_CHECK(photos_start());
+    ESP_ERROR_CHECK(power_start());
     sound_start(); // the apps go on without sound if it fails
     ESP_ERROR_CHECK(ui_start());
 }

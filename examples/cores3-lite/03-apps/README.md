@@ -32,6 +32,7 @@ The board shows the photos straight from flash, with no JPEG decoding and no cop
 | `POST /photos?n=0` | Token needed. The 153600 bytes of photo n (0 to 4). The header is written last, so a cut upload leaves no broken photo |
 | `POST /photos?n=0&delete=1` | Token needed. Empties slot n |
 | `GET /photo.jpg` | The last booth picture, as a JPEG |
+| `GET /power` | The AXP2101's state, read-only: USB, battery, charger state and settings, TS pin, charge LED mode, the fault flags (battery temperature, safety timer, die temperature, over voltage), and the raw registers. From the AXP2101 datasheet V1.4 |
 
 ## Build and flash
 
@@ -63,6 +64,7 @@ That merged image erases NVS, so the update token changes; the board prints the 
 | `photos.c` | The `photos` partition (mapped into memory) and its endpoints |
 | `sound.c` | Clicks, beeps and the shutter, from their own task; the amplifier pauses after 2 s of silence |
 | `settings.c` | Brightness, volume and low power, in NVS |
+| `power.c` | `GET /power` |
 | `status.c` | The board's state for the screens. The system clock comes from the BM8563 (UTC), shown in Spanish time (CET/CEST) |
 
 While the camera runs, a power lock keeps the chip out of light sleep. The camera stops when you leave the booth.
