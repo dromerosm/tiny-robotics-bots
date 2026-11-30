@@ -34,3 +34,21 @@ void track_frame(void);
 void track_eyes(float *x, float *y);
 // One line for GET /face. Returns its length.
 int track_status(char *text, size_t size);
+// The camera test: frames per second straight from the camera, and the
+// brightness and contrast of a frame (0 to 255). Only while the camera
+// runs. Takes about 1 s. Writes one line for GET /cam, returns its length.
+int track_cam_test(char *text, size_t size);
+// Read a camera register (val < 0) or write it and read it back. Page 0 of
+// the GC0308. Returns the value, or -1 if the camera is off or the write
+// failed. To try settings without a new build; a restart of the camera
+// (a talk, sleep) loads the driver's values again.
+int track_cam_reg(int reg, int val);
+// To compare settings without a new build. The degrees from the center to
+// the edge of the frame for yaw and pitch (0 or less: no change), and the
+// delay fix on (1) or off (0, as before 2026-11-30; -1: no change). Kept until
+// a restart.
+void track_tune(float yaw, float pitch, int fix);
+// Turn the head this many degrees away, on axis 'y' (yaw) or 'p' (pitch), at
+// the next track_step(). Following then brings it back to the face. The
+// record has a "kick" line, then the moves.
+void track_kick(char axis, float degrees);

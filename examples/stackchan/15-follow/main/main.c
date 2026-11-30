@@ -27,8 +27,11 @@
 //   POST /face?blink=1          blink once (token needed)
 //   POST /face?follow=0|1       stop or start following faces (token needed)
 //   POST /face?view=face|status|track|radar   change the screen (token needed)
+//   POST /face?half=21,16.5&fix=1&kick=y15   compare follow settings (token needed)
 //   GET  /talk, POST /talk      see talk.c
 //   GET  /rec, POST /rec        see rec.c
+//   GET  /track.csv             the record of finds and head moves (events.c)
+//   GET  /cam, POST /cam        camera test and registers (see cam_get)
 //
 // Tap the left eye: the camera on the screen, 320 x 240, with a box on each
 // face the finder sees, green for the one the head follows, and the center
@@ -58,6 +61,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/idf_additions.h"
 #include "freertos/task.h"
+#include "events.h"
 #include "radar.h"
 #include "rec.h"
 #include "talk.h"
@@ -397,6 +401,21 @@ static esp_err_t face_post(httpd_req_t *req)
         if (httpd_query_key_value(query, "follow", value, sizeof(value)) == ESP_OK) {
             follow = value[0] != '0'; // the face task stops the camera if nobody needs it
         }
+        // To compare settings: half=21,16.5 (degrees from the center to the
+        // frame's edge, yaw and pitch), fix=0|1 (the delay fix), kick=y15 or
+        // p-10 (turn the head away; following brings it back).
+        char tune[16];
+        if (httpd_query_key_value(query, "half", tune, sizeof(tune)) == ESP_OK) {
+            float y = 0, p = 0;
+            sscanf(tune, "%f,%f", &y, &p);
+            track_tune(y, p, -1);
+        }
+        if (httpd_query_key_value(query, "fix", value, sizeof(value)) == ESP_OK) {
+            track_tune(0, 0, value[0] != '0');
+        }
+        if (httpd_query_key_value(query, "kick", value, sizeof(value)) == ESP_OK) {
+            track_kick(value[0], strtof(value + 1, NULL));
+        }
         if (httpd_query_key_value(query, "view", value, sizeof(value)) == ESP_OK) {
             for (int v = 0; v < VIEW_COUNT; v++) {
                 if (strcmp(value, view_names[v]) == 0) {
@@ -407,6 +426,44 @@ static esp_err_t face_post(httpd_req_t *req)
         }
     }
     return face_get(req);
+}
+
+// GET /cam: the camera test (frames per second, brightness) and the GC0308
+// registers that set the frame time and the exposure. POST /cam?reg=0x01&val=0x40
+// (token needed) writes one, to try a setting without a new build.
+static esp_err_t cam_get(httpd_req_t *req)
+{
+    static const uint8_t regs[] = {0x01, 0x02, 0x03, 0x04, 0x0f, 0x12, 0xd2, 0xd3, 0xe2, 0xe3,
+                                   0xe4, 0xe5, 0xe6, 0xe7, 0xe8, 0xe9, 0xea, 0xeb, 0xec, 0xfa};
+    static char text[512];
+    int at = track_cam_test(text, sizeof(text));
+    for (size_t i = 0; i < sizeof(regs) && at < (int)sizeof(text) - 16; i++) {
+        at += snprintf(text + at, sizeof(text) - at, "0x%02X=0x%02X%s", regs[i] & 0xFF,
+                       track_cam_reg(regs[i], -1) & 0xFF, i % 8 == 7 ? "\n" : " ");
+    }
+    snprintf(text + at, sizeof(text) - at, "\n");
+    httpd_resp_set_type(req, "text/plain; charset=utf-8");
+    return httpd_resp_sendstr(req, text);
+}
+
+static esp_err_t cam_post(httpd_req_t *req)
+{
+    if (!tr_ota_token_ok(req)) {
+        return ESP_OK;
+    }
+    char query[48], reg[8], val[8], text[32];
+    if (httpd_req_get_url_query_str(req, query, sizeof(query)) != ESP_OK ||
+        httpd_query_key_value(query, "reg", reg, sizeof(reg)) != ESP_OK ||
+        httpd_query_key_value(query, "val", val, sizeof(val)) != ESP_OK) {
+        httpd_resp_set_status(req, "400 Bad Request");
+        return httpd_resp_sendstr(req, "need reg and val\n");
+    }
+    const int r = (int)strtoul(reg, NULL, 0), v = (int)strtoul(val, NULL, 0);
+    ESP_LOGW("track", "camera: write 0x%02X=0x%02X", r & 0xFF, v & 0xFF);
+    const int got = track_cam_reg(r, v);
+    snprintf(text, sizeof(text), got < 0 ? "failed\n" : "0x%02X=0x%02X\n", r & 0xFF, got);
+    httpd_resp_set_type(req, "text/plain; charset=utf-8");
+    return httpd_resp_sendstr(req, text);
 }
 
 void app_main(void)
@@ -426,6 +483,15 @@ void app_main(void)
     const httpd_uri_t rec_p = {.uri = "/rec", .method = HTTP_POST, .handler = rec_post};
     ESP_ERROR_CHECK(tr_ota_add_uri(&rec_g));
     ESP_ERROR_CHECK(tr_ota_add_uri(&rec_p));
+    const httpd_uri_t csv = {.uri = "/track.csv", .method = HTTP_GET, .handler = events_csv};
+    ESP_ERROR_CHECK(tr_ota_add_uri(&csv));
+    const httpd_uri_t cam_g = {.uri = "/cam", .method = HTTP_GET, .handler = cam_get};
+    const httpd_uri_t cam_p = {.uri = "/cam", .method = HTTP_POST, .handler = cam_post};
+    ESP_ERROR_CHECK(tr_ota_add_uri(&cam_g));
+    ESP_ERROR_CHECK(tr_ota_add_uri(&cam_p));
+    if (events_start() != ESP_OK) {
+        ESP_LOGW("track", "no PSRAM for the record: GET /track.csv stays empty");
+    }
     port_sleep(false);
     tr_sleep_add_hook(port_sleep);
     if (track_init() == ESP_OK) {

@@ -36,7 +36,7 @@ a talk:    talk.c calls the quiet hook -> track_quiet(): finder stops, camera an
            model freed, servo power off -> the echo canceller works on core 1
 ```
 
-- **track.c** is 11-track's finder and head moves, without the record of finds and the glances. One task owns the camera and the model. It starts them when the face task wants to follow, and stops and frees them when `track_quiet()` asks.
+- **track.c** is 11-track's finder and head moves, without the glances, and with the changes from 2026-11-30 (see [What changed after it](#what-changed-after-it)). One task owns the camera and the model. It starts them when the face task wants to follow, and stops and frees them when `track_quiet()` asks.
 - **talk.c** calls a hook before each talk, test or recording. The hook is `track_quiet()`. It returns only when the camera is off and the servos have no power, so no motor is heard in the talk.
 - **The echo canceller** takes its memory once, at boot, and keeps it. It works only during a talk. With no talk, the "cleaned" sound is the average of both microphones as they are, and the recorder gets that.
 - **One microphone.** The echo canceller works on microphone a only. On both microphones it takes 136 KB of internal RAM, and on one 92 KB. Those 44 KB are what the camera and the model need.
@@ -109,7 +109,11 @@ Stand in front of the robot: the head turns to you. Tap the left eye to see what
 
 | Endpoint | What |
 | --- | --- |
-| `GET /face` | The view on the screen, the talk, the recording, following on or off, and the finder: faces, time per find, finds per second, and frames per second on the screen while the camera view is open |
+| `GET /track.csv` | The record of what following did (`events.c`, see below) |
+| `GET /cam` | The camera test: frames per second straight from the camera, brightness and contrast. Then the GC0308 registers for the frame time and the exposure |
+| `POST /cam?reg=0x01&val=0x40` | Write one GC0308 register (page 0), to try a setting without a new build. A restart of the camera (a talk, sleep) loads the driver's values again |
+| `GET /face` | The view on the screen, the talk, the recording, following on or off, and the finder: faces, time per find, frame age, wait for a frame, finds per second, the follow settings, and frames per second on the screen while the camera view is open |
+| `POST /face?half=21,16.5&fix=1&kick=y15` | To compare follow settings until a restart: degrees from the center to the frame's edge (yaw, pitch), the delay fix on or off, and a kick of the head (`y` or `p` and degrees) that following then undoes |
 | `POST /face?view=face\|status\|track\|radar` | Change the screen. `track` is the camera view, `radar` the distance sensor's |
 | `POST /face?follow=0\|1` | Stop or start following faces |
 | `POST /talk?volume=75` | Speaker volume, 0 to 100 |
@@ -148,14 +152,106 @@ Not checked yet:
 - A long run, and battery use in a talk. Awake it uses more than 14-record (191 mA against about 130 mA): the camera, the face model and the head moves.
 - Why asleep is 45 to 55 mA and not 11-track's 32 mA. The amplifier and the ES7210 only go to standby.
 
+## The record (GET /track.csv)
+
+As in [10-track](../10-track#the-record-get-trackcsv): the last 16384 events, in PSRAM. A restart clears it. 15-follow adds these. They help to find out why the head moves so much before it centers a face:
+
+- `age_ms` on each find: how old the frame was when the find ended, from the camera's own time stamp (taken when the frame starts).
+- `pose` lines: where both servos really are, read at each find with a face that does not move the head. A failed read (the servos have no power) takes 10 ms, so the reads stop until the next move.
+- `torque_off` and `power_off` when the head rests, `quiet` when a talk, a recording or sleep stops following, and `kick` for each `POST /face?kick=`.
+
+### First run, 2026-11-30
+
+About 70 s in front of the robot, with the camera view open. The robot searched and found the face. Then the person stayed still, moved left and right, and sat down and stood up.
+
+| | Value |
+| --- | --- |
+| Age of the frame at the end of a find | **291 ms** (median), 239 to 352 ms (10 % to 90 %). The find itself takes 100 to 125 ms |
+| Error once following, yaw | 0.04 (median), 0.22 (90 %) |
+| Error once following, pitch | 0.11 (median), 0.24 (90 %) |
+| Head moves | 81 yaw, 148 pitch |
+| A move, then one the other way within 0.7 s | 1 in yaw, **17 in pitch** |
+| Pitch while the torque is off | It does not move: the same reading at every find (8 rests, 2 to 41 reads each) |
+
+What it means:
+
+- **The head does not sink.** With the torque off the pitch servo holds its place, so gravity is not the cause.
+- **The frames are old.** A move lasts 150 ms, but the next finds still come from frames taken before or during that move. Each one adds its error again on top of where the head already is, so the steps add up. Going up, three moves in a row took the pitch from 54 to 65 degrees, and then it had to come back down to 62.
+- Yaw swings back much less in this run, but it has the same delay.
+
+### What changed after it
+
+| Change | Why |
+| --- | --- |
+| **A goal from where the head was when the camera took the frame.** The face task keeps the last 8 moves sent on each axis. For a frame taken before the last move ended, the goal is the head's place at that time (on a straight line between the move's start and end) plus the error. If the head stood still since, it is read from the servo, as before | So old frames no longer add a move that was already made |
+| **A brake.** A frame that sees the face in the dead zone, while the head still goes somewhere else, stops it where the face is. It can only cut a move short, never turn back | The first version could turn back, and yaw swung: 5.6 turns back a minute instead of 0.9 |
+| **18 and 12 degrees became 21 and 16.5.** That is 90 % of half the camera's view (about 47 by 37 degrees, see 10-track) | The old values were kept low on purpose so the head would stop short. With the goals above that is not needed |
+| **The newest frame.** With 3 frames and `CAMERA_GRAB_LATEST`, the camera driver keeps up to 2 ready frames and hands out the older one first. The finder now takes any newer one and gives the old one back | Each frame reached the finder one frame (50 ms) late |
+| **Servo power off only after a minute with no face.** Before, it went off after each search look. In the rests only the torque goes off | Power on takes 0.86 s, and the face task waits for it: the eyes froze and the first turn toward a new face came late. Before: about 11 power-ons a minute. Now: none in the first minute |
+
+Three runs with a person, the same steps each time. Only the time while the robot followed counts:
+
+| | Run 1 (before) | Run 2 | Run 3 (now) |
+| --- | --- | --- | --- |
+| Age of the frame at the end of a find (median) | 291 ms | 199 ms | 208 ms |
+| Face score (median) | 0.80 | 0.87 | 0.89 |
+| Pitch error, median / 90 % | 0.11 / 0.24 | 0.06 / 0.14 | 0.07 / 0.21 |
+| Pitch moves a minute | 128 | 43 | 85 |
+| Pitch turns back within 0.7 s, a minute | 14.7 | 7.9 | 11.6 |
+| Yaw error, median / 90 % | 0.04 / 0.21 | 0.08 / 0.23 | 0.10 / 0.35 |
+| Yaw turns back within 0.7 s, a minute | 0.9 | 5.6 | 2.5 |
+
+Run 2 had the brake that could turn back. In run 3 the person moved much more from side to side: 167 yaw moves a minute, against 70 and 91. How the person moves changes these numbers more than the settings do. Still, the frame age and the pitch error got better in both runs.
+
+We also tried a test where the person stays still and the robot turns its own head away (`POST /face?kick=`). It did not help: with the same settings, 24 kicks took from 34 to 1164 ms to settle. With only 4 kicks per setting, the settings could not be told apart.
+
+### Camera and speed, 2026-11-30
+
+`GET /cam` takes 21 frames in a row with no find and gives the camera's own frame rate, plus the brightness and contrast of a frame. On this robot the camera gives **19.9 frames a second** (one every 50 ms), even in a dim room. The camera is not the slow part. The time goes to:
+
+| Part | Time |
+| --- | --- |
+| Reading the frame out of the camera | about 50 ms |
+| Wait from the end of the frame to the finder (median) | about 25 ms (it was about 75 ms with the older frame) |
+| The find | 95 ms with no face, 105 to 120 ms with one |
+
+Espressif gives 36 ms for MSR and 6.6 ms for each MNP check, on a chip with octal PSRAM. The CoreS3 has quad PSRAM, and the model reads its weights from it. That is why the find is slower here.
+
+What we tried and did not keep:
+
+| Try | Result |
+| --- | --- |
+| Frames of 160 x 120 instead of 320 x 240. The first model (MSR) works at 160 x 120 anyway (the log says `MSR input 120 x 160 x 3`) | Find 78 ms instead of 94, and the camera's copy task 7 % of a core instead of 24 %. But the second model (MNP) checks each face cut from the frame, and in a small frame a face far away has too few pixels: the person had to come closer. Back to 320 x 240 |
+| 64-byte data cache lines (`CONFIG_ESP32S3_DATA_CACHE_LINE_64B`) | The frames came out grey and no face was found. The find looked faster (81 ms) only because a flat frame has nothing to check. Undone. The camera test now gives the contrast too: about 75 on a good frame |
+| Less horizontal blanking on the GC0308 (register 0x01 0x40, 0x0F 0x00, anti-flicker step 0xE3 0x9E for 50 Hz light) | 26.3 frames a second instead of 19.9, but frames only 10 ms younger, and the find did not change. More copying, and a risk of flicker. Not kept. `POST /cam?reg=&val=` can set it again to try |
+| The other face models in the package (ESPDet 224 and 416) | Slower, 130 and 444 ms by Espressif's numbers |
+| Flash in QIO mode | Not needed: the model copies its weights from flash to PSRAM when it loads, so the flash speed only counts for those 0.6 s |
+
+### Battery and talk, 2026-11-30
+
+The robot's own current readings, every 2 s, the median:
+
+| | Current |
+| --- | --- |
+| Following a face | 183 mA |
+| Following off, servos off | 119 mA |
+| Following off, servos on with no torque | 143 mA (the servo power costs 24 mA) |
+| Asleep | 16 mA (single readings, not the 20 s average used above, so not the same measure) |
+
+So keeping the servo power on for the first minute with no face costs 24 mA, only during that minute.
+
+A 15 s talk from `POST /talk?start=1`: the session opened in 4.3 s, 312 of 312 frames, 0 frames lost by the echo canceller, 5.2 to 7.7 ms per frame. Internal RAM: 49 to 50 KB free in the talk (biggest block 31 KB), 30 KB while following (biggest block 7 to 9 KB), 14 KB the lowest since boot (19 KB on 2026-11-11). Following came back by itself after the talk.
+
 ## Try next
 
+- Many more kicks per setting (about 20), to choose the gains with numbers.
+- After a minute with no face the servo power still goes off between search looks, and each look waits 0.86 s again. Look less often after that minute, or power the servos on in another task.
 - Follow with the eyes only during a talk. The camera would have to run next to the echo canceller: check the RAM first.
 - Free more internal RAM, and try the echo canceller on both microphones again.
 
 ## Note (2026-11-29)
 
-`tr_board` changed during the CoreS3 Lite work: the AXP2101 charging setup, a lock on the AW9523 pins, screen clipping and locking, audio that can retry a failed start, and `TR_TOF_TOO_CLOSE`. This example builds with it, but it is not tested on StackChan yet. See [tr_board](../../../components/tr_board/README.md#on-a-cores3-lite-2026-11-29).
+`tr_board` changed during the CoreS3 Lite work: the AXP2101 charging setup, a lock on the AW9523 pins, screen clipping and locking, audio that can retry a failed start, and `TR_TOF_TOO_CLOSE`. On 2026-11-30 this example ran with those changes on StackChan: following, a talk, sleep and waking all worked (see above). See [tr_board](../../../components/tr_board/README.md#on-a-cores3-lite-2026-11-29).
 
 2026-11-30: `tr_audio_pause()` now lets GPIO0 go while paused, so the CoreS3's green LED (LED2, next to RESET, wired to GPIO0, which is also the audio MCLK) is off when there is no sound, and MCLK comes back on resume. Tested on the CoreS3 Lite (03-apps); not yet on StackChan.
 

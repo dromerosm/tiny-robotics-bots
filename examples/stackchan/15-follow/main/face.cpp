@@ -2,6 +2,7 @@
 #include "face.h"
 
 #include <new>
+#include "esp_log.h"
 #include "human_face_detect.hpp"
 
 static HumanFaceDetect *detect;
@@ -12,7 +13,22 @@ esp_err_t face_start(void)
         // Load now (not lazily) so the first frame is not slow.
         detect = new (std::nothrow) HumanFaceDetect(HumanFaceDetect::MSRMNP_S8_V1, false);
     }
-    return detect ? ESP_OK : ESP_ERR_NO_MEM;
+    if (!detect) {
+        return ESP_ERR_NO_MEM;
+    }
+    // The size the first model (MSR) works at: each frame is resized to it.
+    static bool told;
+    dl::Model *msr = detect->get_raw_model(0);
+    if (!told && msr) {
+        told = true;
+        for (const auto &in : msr->get_inputs()) {
+            const auto &sh = in.second->shape;
+            ESP_LOGI("face", "MSR input %s: %d x %d x %d", in.first.c_str(),
+                     sh.size() > 1 ? sh[1] : 0, sh.size() > 2 ? sh[2] : 0,
+                     sh.size() > 3 ? sh[3] : 0);
+        }
+    }
+    return ESP_OK;
 }
 
 void face_stop(void)
