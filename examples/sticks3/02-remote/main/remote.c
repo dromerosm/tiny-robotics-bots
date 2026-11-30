@@ -23,10 +23,10 @@
 
 static const char *TAG = "remote";
 
-#define TICK_MS 20
-#define IDLE_EVERY 10      // ticks between "hold still" messages (5 a second)
+#define TICK_MS      20
+#define IDLE_EVERY   10     // ticks between "hold still" messages (5 a second)
 #define OFF_AFTER_MS 120000 // remote mode ends after this long without KEY1
-#define SMOOTH 0.3f        // low-pass on the accelerometer, per 20 ms
+#define SMOOTH       0.3f   // low-pass on the accelerometer, per 20 ms
 // Which end of the stick is the nose: +1 is board +y (with the screen as
 // tr_stick's turn 3), -1 the other end.
 #define NOSE 1
@@ -150,8 +150,10 @@ void remote_status(char *text, size_t size)
     remote_state_t r;
     remote_get(&r);
     snprintf(text, size, "remote: %s, roll %.1f, pitch %.1f, %lu sent, %lu failed, channel %d\n",
-             r.live ? "live" : r.on ? "on" : "off", r.roll, r.pitch, (unsigned long)r.sent,
-             (unsigned long)r.failed, r.channel);
+             r.live ? "live"
+             : r.on ? "on"
+                    : "off",
+             r.roll, r.pitch, (unsigned long)r.sent, (unsigned long)r.failed, r.channel);
 }
 
 // Only reads, so no token, like GET /.
@@ -161,9 +163,10 @@ static esp_err_t remote_get_http(httpd_req_t *req)
     remote_get(&r);
     char json[200];
     int n = snprintf(json, sizeof json,
-                     "{\"on\":%s,\"live\":%s,\"roll\":%.1f,\"pitch\":%.1f,\"sent\":%lu,\"failed\":%lu,\"channel\":%d}",
-                     r.on ? "true" : "false", r.live ? "true" : "false", r.roll, r.pitch, (unsigned long)r.sent,
-                     (unsigned long)r.failed, r.channel);
+                     "{\"on\":%s,\"live\":%s,\"roll\":%.1f,\"pitch\":%.1f,\"sent\":%lu,\"failed\":%"
+                     "lu,\"channel\":%d}",
+                     r.on ? "true" : "false", r.live ? "true" : "false", r.roll, r.pitch,
+                     (unsigned long)r.sent, (unsigned long)r.failed, r.channel);
     httpd_resp_set_type(req, "application/json");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     return httpd_resp_send(req, json, n);
@@ -171,7 +174,8 @@ static esp_err_t remote_get_http(httpd_req_t *req)
 
 esp_err_t remote_web_start(void)
 {
-    static const httpd_uri_t uri = {.uri = "/api/remote", .method = HTTP_GET, .handler = remote_get_http};
+    static const httpd_uri_t uri = {
+        .uri = "/api/remote", .method = HTTP_GET, .handler = remote_get_http};
     ESP_RETURN_ON_ERROR(tr_ota_add_status(remote_status), TAG, "status");
     return tr_ota_add_uri(&uri);
 }

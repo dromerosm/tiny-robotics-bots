@@ -36,19 +36,19 @@
 
 static const char *TAG = "screen";
 
-#define PIN_MOSI 39
-#define PIN_SCLK 40
-#define PIN_CS 41
-#define PIN_DC 45
-#define PIN_RST 21
-#define PIN_BL 38
-#define W 240
-#define H 135
-#define ON_MS 15000
-#define FRAME_MS 250
+#define PIN_MOSI        39
+#define PIN_SCLK        40
+#define PIN_CS          41
+#define PIN_DC          45
+#define PIN_RST         21
+#define PIN_BL          38
+#define W               240
+#define H               135
+#define ON_MS           15000
+#define FRAME_MS        250
 #define REMOTE_FRAME_MS 100
 // The remote's tilt square: half its side in pixels, and the angle at its edge.
-#define BOX_R 60
+#define BOX_R   60
 #define BOX_DEG 45.0f
 // tr_stick's turn 3: board +y (the nose) up, +x right.
 #define UPRIGHT 3
@@ -57,11 +57,11 @@ static const char *TAG = "screen";
 // RGB565 colors
 #define BLACK 0x0000
 #define WHITE 0xFFFF
-#define GREY 0x8410
+#define GREY  0x8410
 #define GREEN 0x2E8A
 #define AMBER 0xFD20
-#define RED 0xE8E4
-#define BLUE 0x3D9F
+#define RED   0xE8E4
+#define BLUE  0x3D9F
 
 static esp_lcd_panel_handle_t panel;
 static uint16_t *frame;
@@ -69,8 +69,8 @@ static SemaphoreHandle_t sent;
 static TaskHandle_t task;
 typedef enum { OFF, STATUS, REMOTE } view_t;
 static volatile view_t mode;
-static int rot;     // quarter turns, from stick_state_t.rotation
-static int lw, lh;  // the size the text sees: 240 x 135, or 135 x 240 upright
+static int rot;    // quarter turns, from stick_state_t.rotation
+static int lw, lh; // the size the text sees: 240 x 135, or 135 x 240 upright
 
 static bool on_sent(esp_lcd_panel_io_handle_t io, esp_lcd_panel_io_event_data_t *e, void *ctx)
 {
@@ -101,22 +101,22 @@ static inline void plot(int x, int y, uint16_t v)
     }
     int px, py;
     switch (rot) {
-    case 1:
-        px = W - 1 - y;
-        py = x;
-        break;
-    case 2:
-        px = W - 1 - x;
-        py = H - 1 - y;
-        break;
-    case 3:
-        px = y;
-        py = H - 1 - x;
-        break;
-    default:
-        px = x;
-        py = y;
-        break;
+        case 1:
+            px = W - 1 - y;
+            py = x;
+            break;
+        case 2:
+            px = W - 1 - x;
+            py = H - 1 - y;
+            break;
+        case 3:
+            px = y;
+            py = H - 1 - x;
+            break;
+        default:
+            px = x;
+            py = y;
+            break;
     }
     frame[py * W + px] = v;
 }
@@ -171,7 +171,8 @@ static void draw_status(void)
     esp_netif_ip_info_t ip = {0};
     esp_netif_t *sta = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
     wifi_ap_record_t ap;
-    if (sta && esp_netif_get_ip_info(sta, &ip) == ESP_OK && ip.ip.addr && esp_wifi_sta_get_ap_info(&ap) == ESP_OK) {
+    if (sta && esp_netif_get_ip_info(sta, &ip) == ESP_OK && ip.ip.addr &&
+        esp_wifi_sta_get_ap_info(&ap) == ESP_OK) {
         snprintf(line, sizeof line, IPSTR, IP2STR(&ip.ip));
         text(tall ? 2 : 4, y, WHITE, line);
         y += step;
@@ -187,8 +188,8 @@ static void draw_status(void)
     }
 
     if (s.ok) {
-        snprintf(line, sizeof line, tall ? "%d.%02dV %d%%" : "Battery %d.%02dV %d%%", s.battery_mv / 1000,
-                 s.battery_mv % 1000 / 10, s.battery_pct);
+        snprintf(line, sizeof line, tall ? "%d.%02dV %d%%" : "Battery %d.%02dV %d%%",
+                 s.battery_mv / 1000, s.battery_mv % 1000 / 10, s.battery_pct);
         text(4, y, s.battery_pct > 20 ? GREEN : s.battery_pct > 10 ? AMBER : RED, line);
         y += step;
         if (tall) {
@@ -198,7 +199,8 @@ static void draw_status(void)
                 text(4, y, WHITE, "charging");
             }
         } else {
-            snprintf(line, sizeof line, "%s%s", stick_source_name(s.source), s.charging ? ", charging" : "");
+            snprintf(line, sizeof line, "%s%s", stick_source_name(s.source),
+                     s.charging ? ", charging" : "");
             text(4, y, WHITE, line);
         }
     } else {
@@ -212,9 +214,11 @@ static void draw_status(void)
 
     int64_t up = esp_timer_get_time() / 1000000;
     if (tall) {
-        snprintf(line, sizeof line, "Up %d:%02d:%02d", (int)(up / 3600 % 100), (int)(up / 60 % 60), (int)(up % 60));
+        snprintf(line, sizeof line, "Up %d:%02d:%02d", (int)(up / 3600 % 100), (int)(up / 60 % 60),
+                 (int)(up % 60));
     } else {
-        snprintf(line, sizeof line, "Up %dh %02dm %02ds", (int)(up / 3600), (int)(up / 60 % 60), (int)(up % 60));
+        snprintf(line, sizeof line, "Up %dh %02dm %02ds", (int)(up / 3600), (int)(up / 60 % 60),
+                 (int)(up % 60));
     }
     text(4, y, GREY, line);
     y += step;
@@ -266,7 +270,8 @@ static void draw_remote(const remote_state_t *r)
     text(4, 180, WHITE, line);
     snprintf(line, sizeof line, "P %+4.0f", r->pitch);
     text(4, 199, WHITE, line);
-    snprintf(line, sizeof line, r->failed ? "err %lu" : "%lu", (unsigned long)(r->failed ? r->failed : r->sent));
+    snprintf(line, sizeof line, r->failed ? "err %lu" : "%lu",
+             (unsigned long)(r->failed ? r->failed : r->sent));
     text(4, 220, r->failed ? RED : GREY, line);
 }
 
@@ -394,7 +399,8 @@ esp_err_t screen_start(void)
         .lcd_cmd_bits = 8,
         .lcd_param_bits = 8,
     };
-    ESP_RETURN_ON_ERROR(esp_lcd_new_panel_io_spi((esp_lcd_spi_bus_handle_t)SPI3_HOST, &io_cfg, &io), TAG, "IO");
+    ESP_RETURN_ON_ERROR(esp_lcd_new_panel_io_spi((esp_lcd_spi_bus_handle_t)SPI3_HOST, &io_cfg, &io),
+                        TAG, "IO");
     const esp_lcd_panel_dev_config_t dev = {
         .reset_gpio_num = PIN_RST,
         .rgb_ele_order = LCD_RGB_ELEMENT_ORDER_RGB,

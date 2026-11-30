@@ -6,23 +6,28 @@
 #include <stdint.h>
 #include "esp_err.h"
 
-typedef enum { STICK_SRC_USB, STICK_SRC_5V_PORT, STICK_SRC_BATTERY, STICK_SRC_UNKNOWN } stick_source_t;
+typedef enum {
+    STICK_SRC_USB,
+    STICK_SRC_5V_PORT,
+    STICK_SRC_BATTERY,
+    STICK_SRC_UNKNOWN
+} stick_source_t;
 
 typedef struct {
-    bool ok;               // false if the M5PM1 did not answer
+    bool ok; // false if the M5PM1 did not answer
     int battery_mv;
-    int battery_pct;       // estimated from the voltage
-    int vin_mv;            // USB-C
+    int battery_pct; // estimated from the voltage
+    int vin_mv;      // USB-C
     stick_source_t source;
-    uint8_t src_bits;      // raw power source register, for checking
+    uint8_t src_bits; // raw power source register, for checking
     bool charging;
-    bool key_down[2];      // KEY1, KEY2
+    bool key_down[2]; // KEY1, KEY2
     uint32_t key_presses[2];
-    bool imu_ok;           // false if the BMI270 did not start
-    float accel[3];        // g, board axes (as M5Unified: x = chip y, y = -chip x)
-    float gyro[3];         // deg/s, same axes
-    float imu_temp;        // C, the BMI270's own temperature
-    int rotation;          // quarter turns of the screen text, from gravity (0 = the first layout)
+    bool imu_ok;    // false if the BMI270 did not start
+    float accel[3]; // g, board axes (as M5Unified: x = chip y, y = -chip x)
+    float gyro[3];  // deg/s, same axes
+    float imu_temp; // C, the BMI270's own temperature
+    int rotation;   // quarter turns of the screen text, from gravity (0 = the first layout)
 } stick_state_t;
 
 // Starts I2C, sets up the M5PM1 (screen power on, charging on, speaker off),

@@ -18,17 +18,17 @@
 #pragma once
 #include <stdint.h>
 
-#define TR_REMOTE_MAGIC 0x5254 // "TR", low byte first
-#define TR_REMOTE_VERSION 1
-#define TR_REMOTE_LIVE 0x01
+#define TR_REMOTE_MAGIC      0x5254 // "TR", low byte first
+#define TR_REMOTE_VERSION    1
+#define TR_REMOTE_LIVE       0x01
 #define TR_REMOTE_TIMEOUT_MS 300
-#define TR_REMOTE_MAX_CDEG 6000
+#define TR_REMOTE_MAX_CDEG   6000
 
 typedef struct __attribute__((packed)) {
-    uint16_t magic;     // TR_REMOTE_MAGIC
-    uint8_t version;    // TR_REMOTE_VERSION
-    uint8_t flags;      // TR_REMOTE_LIVE
-    uint16_t seq;       // +1 per message, to spot lost ones
+    uint16_t magic;  // TR_REMOTE_MAGIC
+    uint8_t version; // TR_REMOTE_VERSION
+    uint8_t flags;   // TR_REMOTE_LIVE
+    uint16_t seq;    // +1 per message, to spot lost ones
     int16_t roll_cdeg;
     int16_t pitch_cdeg;
 } tr_remote_msg_t;

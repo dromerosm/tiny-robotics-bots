@@ -21,8 +21,8 @@
 
 static const char *TAG = "stick";
 
-#define PIN_SDA 47
-#define PIN_SCL 48
+#define PIN_SDA  47
+#define PIN_SCL  48
 #define PIN_KEY1 11
 #define PIN_KEY2 12
 #define PM1_ADDR 0x6E
@@ -30,18 +30,18 @@ static const char *TAG = "stick";
 // M5PM1 registers
 // Bits: [0] USB, [1] 5V port, [2] battery. M5Unified reads it as bits; the
 // M5PM1 library's comment says a number, but the stick on USB reads 5.
-#define PM1_PWR_SRC 0x04
-#define PM1_PWR_CFG 0x06  // [0] charging on. Cleared after a reset or download mode
-#define PM1_I2C_CFG 0x09  // [3:0] I2C sleep timeout, 0 = never sleep
-#define PM1_GPIO_MODE 0x10
-#define PM1_GPIO_OUT 0x11
-#define PM1_GPIO_IN 0x12  // [0] charge status, low = charging
-#define PM1_GPIO_DRV 0x13
+#define PM1_PWR_SRC    0x04
+#define PM1_PWR_CFG    0x06 // [0] charging on. Cleared after a reset or download mode
+#define PM1_I2C_CFG    0x09 // [3:0] I2C sleep timeout, 0 = never sleep
+#define PM1_GPIO_MODE  0x10
+#define PM1_GPIO_OUT   0x11
+#define PM1_GPIO_IN    0x12 // [0] charge status, low = charging
+#define PM1_GPIO_DRV   0x13
 #define PM1_GPIO_FUNC0 0x16
-#define PM1_VBAT 0x22     // mV, 16 bits, low byte first
-#define PM1_VIN 0x24      // mV, 16 bits: 5 V needs more than 12
+#define PM1_VBAT       0x22 // mV, 16 bits, low byte first
+#define PM1_VIN        0x24 // mV, 16 bits: 5 V needs more than 12
 
-#define TICK_MS 20
+#define TICK_MS   20
 #define PM1_EVERY (2000 / TICK_MS)
 #define IMU_EVERY (CONFIG_TR_STICK_IMU_MS / TICK_MS)
 // A new screen rotation must hold for 0.5 s of IMU reads.
@@ -229,8 +229,8 @@ static int battery_pct(int mv)
     }
     for (int i = 1; i < n; i++) {
         if (mv <= curve[i][0]) {
-            return curve[i - 1][1] +
-                   (mv - curve[i - 1][0]) * (curve[i][1] - curve[i - 1][1]) / (curve[i][0] - curve[i - 1][0]);
+            return curve[i - 1][1] + (mv - curve[i - 1][0]) * (curve[i][1] - curve[i - 1][1]) /
+                                         (curve[i][0] - curve[i - 1][0]);
         }
     }
     return 100;
@@ -346,14 +346,14 @@ void stick_get(stick_state_t *out)
 const char *stick_source_name(stick_source_t s)
 {
     switch (s) {
-    case STICK_SRC_USB:
-        return "USB";
-    case STICK_SRC_5V_PORT:
-        return "5V port";
-    case STICK_SRC_BATTERY:
-        return "battery";
-    default:
-        return "unknown";
+        case STICK_SRC_USB:
+            return "USB";
+        case STICK_SRC_5V_PORT:
+            return "5V port";
+        case STICK_SRC_BATTERY:
+            return "battery";
+        default:
+            return "unknown";
     }
 }
 
@@ -365,6 +365,6 @@ void stick_status(char *text, size_t size)
         snprintf(text, size, "battery: no answer from the M5PM1\n");
         return;
     }
-    snprintf(text, size, "battery: %d mV (about %d%%), power from %s%s\n", s.battery_mv, s.battery_pct,
-             stick_source_name(s.source), s.charging ? ", charging" : "");
+    snprintf(text, size, "battery: %d mV (about %d%%), power from %s%s\n", s.battery_mv,
+             s.battery_pct, stick_source_name(s.source), s.charging ? ", charging" : "");
 }
