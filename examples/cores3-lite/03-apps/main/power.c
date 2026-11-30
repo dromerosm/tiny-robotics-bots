@@ -1,13 +1,19 @@
 // GET /power: the AXP2101's charger, battery and LED state, read-only, with
 // the raw registers. The meanings come from the AXP2101 datasheet V1.4
-// (6.13.2: REG 00, 01, 18, 48-4A, 50, 61-64, 69).
+// (6.13.2: REG 00, 01, 18, 48-4A, 50, 61-64, 69). POST /power?off=1 turns
+// the board off, as the Off button on the Status page does.
 #include "power.h"
 #include <stdio.h>
 #include "esp_check.h"
+#include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "tr_board.h"
 #include "tr_ota.h"
 
 #define AXP 0x34
+
+static const char *TAG = "power";
 
 static int reg(uint8_t r)
 {
@@ -85,8 +91,46 @@ static esp_err_t power_get(httpd_req_t *req)
     return httpd_resp_send(req, text, at);
 }
 
+void power_off(void)
+{
+    ESP_LOGI(TAG, "power off");
+    tr_lcd_brightness(0); // no flash while the rails go down
+    uint8_t v = 0;
+    if (tr_board_reg_read(AXP, 0x10, &v) == ESP_OK) {
+        tr_board_reg_write(AXP, 0x10, v | 0x01);
+    }
+    for (;;) {
+        vTaskDelay(portMAX_DELAY); // the power is gone in a moment
+    }
+}
+
+static void off_task(void *arg)
+{
+    vTaskDelay(pdMS_TO_TICKS(300)); // let the answer go out first
+    power_off();
+}
+
+static esp_err_t power_post(httpd_req_t *req)
+{
+    char q[16], v[4];
+    if (!tr_ota_token_ok(req)) {
+        return ESP_OK;
+    }
+    if (httpd_req_get_url_query_str(req, q, sizeof(q)) != ESP_OK ||
+        httpd_query_key_value(q, "off", v, sizeof(v)) != ESP_OK || v[0] != '1') {
+        tr_ota_send_error(req, "400 Bad Request", "off=1\n");
+        return ESP_OK;
+    }
+    httpd_resp_set_type(req, "text/plain");
+    httpd_resp_sendstr(req, "turning off\n");
+    xTaskCreate(off_task, "off", 3072, NULL, 5, NULL);
+    return ESP_OK;
+}
+
 esp_err_t power_start(void)
 {
-    static const httpd_uri_t uri = {.uri = "/power", .method = HTTP_GET, .handler = power_get};
-    return tr_ota_add_uri(&uri);
+    static const httpd_uri_t get = {.uri = "/power", .method = HTTP_GET, .handler = power_get};
+    static const httpd_uri_t post = {.uri = "/power", .method = HTTP_POST, .handler = power_post};
+    ESP_RETURN_ON_ERROR(tr_ota_add_uri(&get), TAG, "GET /power");
+    return tr_ota_add_uri(&post);
 }

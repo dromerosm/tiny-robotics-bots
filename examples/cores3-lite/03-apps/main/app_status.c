@@ -17,6 +17,7 @@
 #include "esp_timer.h"
 #include "gfx.h"
 #include "sensors.h"
+#include "power.h"
 #include "settings.h"
 #include "sound.h"
 #include "status.h"
@@ -36,8 +37,12 @@
 #define LEVEL_R 58
 #define VAL_X   140
 
-static int64_t drawn_at, slow_at;
-static int page; // 0 Status, 1 Sensors
+// The power icon on the Status page's header, and its confirm screen.
+#define OFF_X 250
+#define OFF_Y 28
+
+static int64_t drawn_at, slow_at, confirm_at; // confirm_at: 0 when not asking
+static int page;                              // 0 Status, 1 Sensors
 static float chip_c = NAN;
 
 static void dots(void)
@@ -49,6 +54,25 @@ static void dots(void)
 }
 
 // ---- the Status page ----
+
+static void power_icon(void)
+{
+    gfx_arc(OFF_X, OFF_Y, 11, 3, 125, 360, C_INK2); // a ring open at the top
+    gfx_arc(OFF_X, OFF_Y, 11, 3, 0, 55, C_INK2);
+    gfx_rect(OFF_X - 1, OFF_Y - 14, 3, 13, C_INK2);
+}
+
+// "Turn off?" with Cancel and Off. No answer in 5 s: Cancel.
+static void confirm(void)
+{
+    gfx_rect(0, UI_HEADER_H, GFX_W, GFX_H - UI_HEADER_H, C_BG);
+    gfx_text_center(GFX_W / 2, 84, 4, C_INK, -1, "Turn off?");
+    gfx_text_center(GFX_W / 2, 124, 2, C_INK2, -1, "The power button turns it on");
+    ui_button(20, 168, 130, 48, "Cancel", false);
+    gfx_rect(170, 168, 130, 48, C_RED);
+    gfx_text_center(235, 168 + 16, 2, C_WHITE, -1, "Off");
+    gfx_flush(UI_HEADER_H, GFX_H - UI_HEADER_H);
+}
 
 static void info(void)
 {
@@ -324,6 +348,9 @@ static void draw(void)
     gfx_fill(C_BG);
     ui_header(page ? "Sensors" : "Status");
     dots();
+    if (!page) {
+        power_icon();
+    }
     if (page) {
         sensors_page();
     } else {
@@ -343,6 +370,13 @@ static void enter(void)
 static void tick(void)
 {
     const int64_t now = esp_timer_get_time();
+    if (confirm_at) {
+        if (now - confirm_at > 5000000) {
+            confirm_at = 0;
+            draw();
+        }
+        return;
+    }
     if (page == 0 && now - drawn_at > 2000000) {
         drawn_at = now;
         info();
@@ -373,6 +407,21 @@ static int clamp(int v, int lo, int hi)
 
 static void touch(ui_event_t e, int x, int y)
 {
+    if (confirm_at) {
+        confirm_at = 0;
+        if (e == UI_TAP && ui_hit(x, y, 170, 168, 130, 48)) {
+            power_off();
+        }
+        sound_click();
+        draw(); // Cancel, or a tap anywhere else
+        return;
+    }
+    if (page == 0 && e == UI_TAP && ui_hit(x, y, OFF_X - 22, 6, 44, 44)) {
+        confirm_at = esp_timer_get_time();
+        sound_click();
+        confirm();
+        return;
+    }
     if (e == UI_SWIPE_LEFT || e == UI_SWIPE_RIGHT) {
         page = !page;
         pan_deg = 0;

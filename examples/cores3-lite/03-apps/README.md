@@ -21,6 +21,7 @@ Picking it up, face down and auto-brightness (covering the light sensor dims the
 
 The bubble of the level redraws only the place it left and the place it goes (`gfx_flush_rect`, about 1 KB per frame), from a copy of the rings drawn once. Measured on the board: 47 updates a second at 0.4 ms each, where redrawing the whole square gave 19 a second at 11.5 ms each.
 - **The clock comes from the network** (SNTP, `pool.ntp.org`) once Wi-Fi is up, and goes into the BM8563, so it stays right without Wi-Fi. On our board it was set 7 s after boot.
+- **Off button:** the power icon at the top right of the Status page asks "Turn off?". Off turns the backlight off, and then the AXP2101 cuts the power. Cancel, a tap anywhere else, or 5 s with no answer keeps it on. The power button turns the board on again. Checked by hand on 2026-11-30.
 - **Low battery:** under 15 % with no USB the battery shows in red (menu bar and Status). Under 10 % the board goes to low power and keeps the backlight at 30 % or less, until USB is plugged in. On 2026-11-30 the battery went from 65 % to 9 % in an afternoon of talks with no warning, and the board turned off.
 - **Proximity** comes from the LTR553, next to the camera. It is set up as the datasheet measures its range (about 20 mm): 100 mA LED pulses at 60 kHz, 4 pulses, a reading every 50 ms, gain x16. The Sensors page shows the reading, from 0 to 2047 (higher is nearer). With nothing in front, our board reads about 15.
 - **No ToF4M and no compass for now.** Port A's 5 V stays off. The BMM150 compass is not used, because the Lite's magnets saturate it (its self-test fails on our unit). The `tr_bmm150` driver is still in `components/`.
@@ -53,6 +54,7 @@ The board shows the photos straight from flash, with no JPEG decoding and no cop
 | `POST /photos?n=0&delete=1` | Token needed. Empties slot n |
 | `GET /photo.jpg` | The last booth picture, as a JPEG |
 | `GET /power` | The AXP2101's state, read-only: USB, battery, charger state and settings, TS pin, charge LED mode, the fault flags (battery temperature, safety timer, die temperature, over voltage), and the raw registers. From the AXP2101 datasheet V1.4 |
+| `POST /power?off=1` | Token needed. Turns the board off, as the Off button does |
 
 ## Build and flash
 
@@ -112,7 +114,7 @@ The audio keeps up in real time (312 of 312 frames per 10 s); the canceller take
 | `photos.c` | The `photos` partition (mapped into memory) and its endpoints |
 | `sound.c` | Clicks, beeps and the shutter, from their own task; the amplifier pauses after 2 s of silence |
 | `settings.c` | Brightness, volume and low power, in NVS |
-| `power.c` | `GET /power` |
+| `power.c` | `GET /power`, and turning the board off (the AXP2101 cuts the power: REG 10, bit 0) |
 | `status.c` | The board's state for the screens. The system clock comes from the BM8563 (UTC), shown in Spanish time (CET/CEST) |
 
 While the camera runs, a power lock keeps the chip out of light sleep. The camera stops when you leave the booth.
