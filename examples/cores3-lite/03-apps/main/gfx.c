@@ -2,6 +2,7 @@
 // over its bounding box, with integer maths only.
 #include "gfx.h"
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 #include "esp_heap_caps.h"
 #include "font5x7.h"
@@ -164,4 +165,40 @@ void gfx_flush(int y, int h)
     if (h > 0) {
         tr_lcd_blit(0, y, GFX_W, h, (const uint8_t *)(gfx + y * GFX_W));
     }
+}
+
+void gfx_flush_rect(int x, int y, int w, int h)
+{
+    static uint16_t *block; // the largest rectangle sent so far, in PSRAM
+    static size_t block_px;
+    if (x < 0) {
+        w += x;
+        x = 0;
+    }
+    if (y < 0) {
+        h += y;
+        y = 0;
+    }
+    if (x + w > GFX_W) {
+        w = GFX_W - x;
+    }
+    if (y + h > GFX_H) {
+        h = GFX_H - y;
+    }
+    if (w <= 0 || h <= 0) {
+        return;
+    }
+    if ((size_t)(w * h) > block_px) {
+        free(block);
+        block = heap_caps_malloc(w * h * sizeof(uint16_t), MALLOC_CAP_SPIRAM);
+        block_px = block ? (size_t)(w * h) : 0;
+        if (!block) {
+            gfx_flush(y, h); // no memory: whole rows instead
+            return;
+        }
+    }
+    for (int j = 0; j < h; j++) {
+        memcpy(block + j * w, gfx + (y + j) * GFX_W + x, w * sizeof(uint16_t));
+    }
+    tr_lcd_blit(x, y, w, h, (const uint8_t *)block);
 }

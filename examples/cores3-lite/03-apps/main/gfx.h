@@ -49,6 +49,9 @@ void gfx_text_center(int cx, int y, int scale, uint16_t fg, int bg, const char *
 
 // Send rows y to y + h - 1 of the canvas to the screen.
 void gfx_flush(int y, int h);
+// Send only the rectangle x, y, w, h (copied into one block first, so the
+// screen gets a single transfer). Much less than whole rows for small parts.
+void gfx_flush_rect(int x, int y, int w, int h);
 static inline void gfx_flush_all(void)
 {
     gfx_flush(0, GFX_H);

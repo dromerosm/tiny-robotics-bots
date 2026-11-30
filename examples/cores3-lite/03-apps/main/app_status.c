@@ -6,10 +6,13 @@
 //
 // Sensors: a bubble level from the accelerometer, the light in lux, the
 // distance (ToF4M on port A, if plugged in at boot), the compass (only if its
-// self-test passes), the temperatures (BMI270 / chip) and the battery,
-// refreshed 4 times a second.
+// self-test passes), the temperatures (BMI270 / chip) and the battery. The
+// bubble moves on every pass of the ui task (about 45 times a second), the
+// values twice a second.
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
+#include "esp_heap_caps.h"
 #include "esp_timer.h"
 #include "gfx.h"
 #include "sensors.h"
@@ -106,28 +109,101 @@ static void rows(void)
 
 // ---- the Sensors page ----
 
-static void sensors_page(void)
+// The accel, filtered a little so the bubble moves smoothly.
+static float gf[3] = {0, 0, 1};
+static bool g_ok;
+
+static float tilt_deg(void)
 {
-    gfx_rect(0, UI_HEADER_H, GFX_W, GFX_H - UI_HEADER_H, C_BG);
-    // The level: the bubble goes to the high side, and turns green when
-    // the board is within 1 degree of flat.
-    float g[3] = {0, 0, 1};
-    const bool ok = sensors_accel(g);
-    const float tilt = atan2f(sqrtf(g[0] * g[0] + g[1] * g[1]), fabsf(g[2])) * 57.29578f;
+    return atan2f(sqrtf(gf[0] * gf[0] + gf[1] * gf[1]), fabsf(gf[2])) * 57.29578f;
+}
+
+// The level. Its rings and lines never change, so they are drawn once
+// (draw_level_static) and kept in lvl_bg. Each frame then only touches the
+// place where the bubble was and where it is now: the background back from
+// lvl_bg, the bubble on top, and that small rectangle to the screen (about
+// 1 KB, not the 29 KB of the whole square). Measured: the whole square took
+// 11.5 ms a frame (19 frames a second).
+#define LVL_X0   (LEVEL_X - LEVEL_R - 2)
+#define LVL_Y0   (LEVEL_Y - LEVEL_R - 2)
+#define LVL_SIDE (2 * LEVEL_R + 5)
+#define BUBBLE_R 10
+static uint16_t *lvl_bg;
+static int bub_x = -1, bub_y = -1; // where the bubble is drawn now (-1: nowhere)
+static bool bub_green;
+
+static void draw_level_static(void)
+{
+    gfx_rect(LVL_X0, LVL_Y0, LVL_SIDE, LVL_SIDE, C_BG);
     gfx_ring(LEVEL_X, LEVEL_Y, LEVEL_R, 3, C_INK2);
     gfx_ring(LEVEL_X, LEVEL_Y, 14, 2, C_BAND);
     gfx_rect(LEVEL_X - LEVEL_R + 4, LEVEL_Y, 2 * LEVEL_R - 8, 1, C_BAND);
     gfx_rect(LEVEL_X, LEVEL_Y - LEVEL_R + 4, 1, 2 * LEVEL_R - 8, C_BAND);
-    if (ok) {
-        // 10 degrees of tilt moves the bubble to the edge.
-        float dx = -g[0] / 0.17f * (LEVEL_R - 12), dy = g[1] / 0.17f * (LEVEL_R - 12);
-        const float d = sqrtf(dx * dx + dy * dy);
-        if (d > LEVEL_R - 12) {
-            dx *= (LEVEL_R - 12) / d;
-            dy *= (LEVEL_R - 12) / d;
-        }
-        gfx_circle(LEVEL_X + (int)dx, LEVEL_Y + (int)dy, 10, tilt < 1.0f ? C_GREEN : C_BLUE);
+    if (!lvl_bg) {
+        lvl_bg = heap_caps_malloc(LVL_SIDE * LVL_SIDE * sizeof(uint16_t), MALLOC_CAP_SPIRAM);
     }
+    if (lvl_bg) {
+        for (int j = 0; j < LVL_SIDE; j++) {
+            memcpy(lvl_bg + j * LVL_SIDE, gfx + (LVL_Y0 + j) * GFX_W + LVL_X0,
+                   LVL_SIDE * sizeof(uint16_t));
+        }
+    }
+    bub_x = bub_y = -1;
+    gfx_flush_rect(LVL_X0, LVL_Y0, LVL_SIDE, LVL_SIDE);
+}
+
+// The background back where the bubble was (a box of BUBBLE_R around x, y).
+static void restore(int x, int y)
+{
+    if (!lvl_bg || x < 0) {
+        return;
+    }
+    for (int j = y - BUBBLE_R; j <= y + BUBBLE_R; j++) {
+        memcpy(gfx + j * GFX_W + x - BUBBLE_R,
+               lvl_bg + (j - LVL_Y0) * LVL_SIDE + (x - BUBBLE_R - LVL_X0),
+               (2 * BUBBLE_R + 1) * sizeof(uint16_t));
+    }
+}
+
+static void draw_level(void)
+{
+    float g[3];
+    g_ok = sensors_accel(g);
+    if (!g_ok) {
+        return;
+    }
+    for (int i = 0; i < 3; i++) {
+        gf[i] += 0.4f * (g[i] - gf[i]);
+    }
+    // 10 degrees of tilt moves the bubble to the edge; it goes to the high
+    // side, and turns green within 1 degree of flat.
+    float dx = -gf[0] / 0.17f * (LEVEL_R - 12), dy = gf[1] / 0.17f * (LEVEL_R - 12);
+    const float d = sqrtf(dx * dx + dy * dy);
+    if (d > LEVEL_R - 12) {
+        dx *= (LEVEL_R - 12) / d;
+        dy *= (LEVEL_R - 12) / d;
+    }
+    const int x = LEVEL_X + (int)lroundf(dx), y = LEVEL_Y + (int)lroundf(dy);
+    const bool green = tilt_deg() < 1.0f;
+    if (x == bub_x && y == bub_y && green == bub_green) {
+        return; // nothing moved
+    }
+    restore(bub_x, bub_y);
+    gfx_circle(x, y, BUBBLE_R, green ? C_GREEN : C_BLUE);
+    // Only the box that holds the old and the new bubble goes to the screen.
+    const int ox = bub_x < 0 ? x : bub_x, oy = bub_y < 0 ? y : bub_y;
+    const int x0 = (ox < x ? ox : x) - BUBBLE_R, y0 = (oy < y ? oy : y) - BUBBLE_R;
+    const int x1 = (ox > x ? ox : x) + BUBBLE_R, y1 = (oy > y ? oy : y) + BUBBLE_R;
+    gfx_flush_rect(x0, y0, x1 - x0 + 1, y1 - y0 + 1);
+    bub_x = x;
+    bub_y = y;
+    bub_green = green;
+}
+
+// The values, twice a second, in their own column.
+static void draw_values(void)
+{
+    gfx_rect(VAL_X, UI_HEADER_H, GFX_W - VAL_X, GFX_H - UI_HEADER_H, C_BG);
     char line[32];
     int y = UI_HEADER_H + 10;
 #define LINE(...)                                                                                  \
@@ -136,8 +212,8 @@ static void sensors_page(void)
         gfx_text(VAL_X, y, 2, C_INK, -1, line);                                                    \
         y += 25;                                                                                   \
     } while (0)
-    if (ok) {
-        LINE("Tilt %.1f deg", tilt);
+    if (g_ok) {
+        LINE("Tilt %.1f deg", tilt_deg());
     } else {
         LINE("Tilt: -");
     }
@@ -168,6 +244,15 @@ static void sensors_page(void)
         LINE("Battery %d.%02d V", p.millivolts / 1000, p.millivolts % 1000 / 10);
     }
 #undef LINE
+    gfx_flush_rect(VAL_X, UI_HEADER_H, GFX_W - VAL_X, GFX_H - UI_HEADER_H);
+}
+
+static void sensors_page(void)
+{
+    gfx_rect(0, UI_HEADER_H, GFX_W, GFX_H - UI_HEADER_H, C_BG);
+    draw_level_static();
+    draw_level();
+    draw_values();
 }
 
 // ---- the app ----
@@ -200,16 +285,22 @@ static void tick(void)
         drawn_at = now;
         info();
         gfx_flush(INFO_Y - 4, ROW_Y - INFO_Y);
-    } else if (page == 1 && now - drawn_at > 250000) {
-        drawn_at = now;
-        if (now - slow_at > 2000000) { // the chip temperature reads every sensor
-            slow_at = now;
-            status_t s;
-            status_get(&s, true);
-            chip_c = s.chip_c;
+    } else if (page == 1) {
+        static int64_t level_at, values_at;
+        if (now - level_at >= 15000) { // the bubble: on every pass of the ui task
+            level_at = now;
+            draw_level();
         }
-        sensors_page();
-        gfx_flush(UI_HEADER_H, GFX_H - UI_HEADER_H);
+        if (now - values_at >= 500000) { // the values: twice a second
+            values_at = now;
+            if (now - slow_at > 2000000) { // the chip temperature reads every sensor
+                slow_at = now;
+                status_t s;
+                status_get(&s, true);
+                chip_c = s.chip_c;
+            }
+            draw_values();
+        }
     }
 }
 

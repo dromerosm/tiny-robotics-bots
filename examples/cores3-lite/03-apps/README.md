@@ -18,6 +18,8 @@ The menu shows the time, the Wi-Fi signal and the battery at the bottom.
 - **Face down for a second and the screen turns off** (unless an app keeps it on).
 
 Picking it up, face down and auto-brightness (covering the light sensor dims the screen) were checked by hand on 2026-11-30.
+
+The bubble of the level redraws only the place it left and the place it goes (`gfx_flush_rect`, about 1 KB per frame), from a copy of the rings drawn once. Measured on the board: 47 updates a second at 0.4 ms each, where redrawing the whole square gave 19 a second at 11.5 ms each.
 - **The clock comes from the network** (SNTP, `pool.ntp.org`) once Wi-Fi is up, and goes into the BM8563, so it stays right without Wi-Fi. On our board it was set 7 s after boot.
 - **Low battery:** under 15 % with no USB the battery shows in red (menu bar and Status). Under 10 % the board goes to low power and keeps the backlight at 30 % or less, until USB is plugged in. On 2026-11-30 the battery went from 65 % to 9 % in an afternoon of talks with no warning, and the board turned off.
 - **Port A's 5 V** is on only if a ToF4M answers at boot.
