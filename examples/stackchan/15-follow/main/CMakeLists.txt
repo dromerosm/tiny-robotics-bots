@@ -1,5 +1,5 @@
-idf_component_register(SRCS "main.c" "talk.c" "rec.c" "track.c" "events.c" "radar.c" "face.cpp"
-                       PRIV_REQUIRES tr_ota tr_board tr_web esp_http_server esp_http_client esp_timer esp_wifi mbedtls)
+idf_component_register(SRCS "main.c" "talk.c" "rec.c" "track.c" "events.c" "radar.c" "remote.c" "face.cpp"
+                       PRIV_REQUIRES tr_ota tr_board tr_web tr_remote esp_http_server esp_http_client esp_timer esp_wifi mbedtls)
 
 # esp-sr tells esp-dl to build only the operations its own models need. The
 # face model needs others: add its list (see face-req.yml).

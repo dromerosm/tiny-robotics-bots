@@ -42,6 +42,11 @@
 // and the screen shows the distance the sensor on port A finds at each angle.
 // A tap closes it, and so does a talk or a recording.
 //
+// The StickS3 remote (remote.c, sticks3/02-remote): while the stick is in
+// remote mode, following stops and the head goes where the stick tilts, as
+// long as the stick's KEY1 is held. Not during a talk or a recording, and
+// not while the radar or the camera view is open.
+//
 // Tap the mouth on the screen: the status screen (tr_screen), one section per
 // page: battery, robot, network (with the update token), touch and motion,
 // and the room. PREV and NEXT change the section, X closes it.
@@ -64,6 +69,7 @@
 #include "events.h"
 #include "radar.h"
 #include "rec.h"
+#include "remote.h"
 #include "talk.h"
 #include "track.h"
 #include "tr_board.h"
@@ -200,14 +206,23 @@ static void face_task(void *arg)
         // open. When neither wants it any more, it stops and gives its
         // memory back.
         const bool quiet = talk_quiet() || rec_active();
-        // The radar moves the head itself: no camera and no finder then.
-        const bool camera = (follow && open != VIEW_RADAR) || open == VIEW_TRACK;
-        static bool camera_was;
+        // The radar and the remote move the head themselves: no camera and
+        // no finder then.
+        const bool remote =
+            remote_active(now) && !quiet && open != VIEW_RADAR && open != VIEW_TRACK;
+        const bool camera = (follow && open != VIEW_RADAR && !remote) || open == VIEW_TRACK;
+        static bool camera_was, remote_was;
         if (camera_was && !camera && !quiet) {
             track_quiet();
         }
         camera_was = camera;
         track_step(now, quiet || !camera, follow);
+        if (remote) {
+            remote_step(now);
+        } else if (remote_was && !camera && !quiet && open != VIEW_RADAR) {
+            tr_web_head_off(); // nobody follows: no torque and no servo power
+        }
+        remote_was = remote;
 
         // A tap is a touch that ends: act on where the finger was last.
         int x, y;
@@ -469,8 +484,12 @@ static esp_err_t cam_post(httpd_req_t *req)
 void app_main(void)
 {
     ESP_ERROR_CHECK(tr_ota_add_status(tr_board_status));
+    ESP_ERROR_CHECK(tr_ota_add_status(remote_status));
     ESP_ERROR_CHECK(tr_ota_start());
     ESP_ERROR_CHECK(tr_web_start());
+    if (remote_start() != ESP_OK) {
+        ESP_LOGW("remote", "no ESP-NOW: the StickS3 remote does not work");
+    }
     const httpd_uri_t get = {.uri = "/face", .method = HTTP_GET, .handler = face_get};
     const httpd_uri_t post = {.uri = "/face", .method = HTTP_POST, .handler = face_post};
     const httpd_uri_t talk_g = {.uri = "/talk", .method = HTTP_GET, .handler = talk_get};

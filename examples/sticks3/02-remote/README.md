@@ -2,7 +2,7 @@
 
 The StickS3 with mini apps on the side button: a status screen and a remote control for StackChan's head. In the remote, you tilt the stick and the head follows. The stick sends its tilt over ESP-NOW, so there is no server and no IP address to find. The robot only has to be on the same Wi-Fi channel.
 
-This is the stick's half. StackChan needs an app that listens for the messages (not written yet).
+StackChan listens in [15-follow](../../stackchan/15-follow) (`remote.c`).
 
 | | |
 | --- | --- |
@@ -64,4 +64,4 @@ curl -m 300 -H "X-Token: <token>" --data-binary @examples/sticks3/02-remote/buil
 
 It uses the same name (`sticks3`), partition table and token as 01-ota, so you can switch between the two over Wi-Fi. To go back, send `examples/sticks3/01-ota/build/ota.bin` the same way.
 
-Tested on the stick on 2026-11-30: it came back valid after the update, KEY2 stepped through the apps, KEY1 made the remote live, and about 440 messages went out with no errors. The robot side was not tested yet.
+Tested on the stick on 2026-11-30: it came back valid after the update, KEY2 stepped through the apps, KEY1 made the remote live, and about 440 messages went out with no errors. With StackChan on 15-follow, the head followed the stick, and 2000 messages came in with none lost.
