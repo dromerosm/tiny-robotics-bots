@@ -36,21 +36,31 @@ static void play(const tone_t *t)
     }
 }
 
+static volatile bool held;
+
+void sound_hold(bool hold)
+{
+    held = hold;
+    if (hold && queue) {
+        xQueueReset(queue);
+    }
+}
+
 static void sound_task(void *arg)
 {
-    bool paused = false;
     static int16_t quiet[CHUNK];
     for (;;) {
         tone_t t;
         if (xQueueReceive(queue, &t, pdMS_TO_TICKS(2000)) != pdTRUE) {
-            if (!paused && tr_audio_pause(true) == ESP_OK) {
-                paused = true;
+            if (!held) {
+                tr_audio_pause(true); // 2 s of silence: amplifier and MCLK off
             }
             continue;
         }
-        if (paused && tr_audio_pause(false) == ESP_OK) {
-            paused = false;
+        if (held) {
+            continue; // the Talk app owns the speaker
         }
+        tr_audio_pause(false); // both calls do nothing if already in that state
         tr_audio_volume(settings.volume);
         play(&t);
         tr_audio_write(quiet, CHUNK); // let the last chunk out
@@ -66,8 +76,10 @@ esp_err_t sound_start(void)
         return err;
     }
     queue = xQueueCreate(4, sizeof(tone_t));
-    return xTaskCreate(sound_task, "sound", 3072, NULL, 3, NULL) == pdPASS ? ESP_OK
-                                                                           : ESP_ERR_NO_MEM;
+    return xTaskCreateWithCaps(sound_task, "sound", 3072, NULL, 3, NULL, MALLOC_CAP_SPIRAM) ==
+                   pdPASS
+               ? ESP_OK
+               : ESP_ERR_NO_MEM;
 }
 
 static void send(int hz, int ms)

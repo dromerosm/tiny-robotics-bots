@@ -14,7 +14,7 @@ typedef struct {
     void (*leave)(void);                       // stop what it started
 } app_t;
 
-extern const app_t app_status, app_wifi, app_photo;
+extern const app_t app_status, app_wifi, app_photo, app_talk;
 
 // Start the screen and the ui task.
 esp_err_t ui_start(void);

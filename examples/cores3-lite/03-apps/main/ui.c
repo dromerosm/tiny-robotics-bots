@@ -12,14 +12,26 @@
 #include "sound.h"
 #include "status.h"
 #include "tr_board.h"
+#include "tr_ota.h"
+#include "img_converters.h"
+#include "freertos/queue.h"
 
 static const char *TAG = "ui";
-static const app_t *apps[] = {&app_status, &app_wifi, &app_photo};
+static const app_t *apps[] = {&app_status, &app_wifi, &app_photo, &app_talk};
 #define APPS (sizeof(apps) / sizeof(apps[0]))
 static const app_t *open_app; // NULL: the menu
 static bool go_home;
 static volatile bool keep_awake;
 static volatile int64_t touched_at; // last touch, or when keep_awake ended
+
+// Touches sent over the network (POST /ui), for tests: a press at (x, y)
+// held for a few frames, then a release at (x2, y2).
+typedef struct {
+    int x, y, x2, y2;
+} fake_t;
+static QueueHandle_t fakes;
+static fake_t fake;
+static int fake_frames; // > 0 while a fake touch is down
 
 // ---- icons, 64 x 64, drawn around their center ----
 
@@ -52,14 +64,32 @@ static void icon_photo(int cx, int cy)
     gfx_circle(cx + 20, cy - 7, 3, C_RED);
 }
 
-static void (*const icons[APPS])(int, int) = {icon_status, icon_wifi, icon_photo};
-static const char *const labels[APPS] = {"Status", "Wi-Fi", "Photocall"};
-#define TILE_W 96
-#define TILE_H 112
-#define TILE_Y 84
+static void icon_talk(int cx, int cy)
+{
+    // A speech bubble with three dots, its tail down to the left.
+    gfx_rect(cx - 22, cy - 22, 44, 36, C_INK);
+    gfx_rect(cx - 28, cy - 16, 56, 24, C_INK);
+    gfx_circle(cx - 22, cy - 16, 6, C_INK);
+    gfx_circle(cx + 22, cy - 16, 6, C_INK);
+    gfx_circle(cx - 22, cy + 8, 6, C_INK);
+    gfx_circle(cx + 22, cy + 8, 6, C_INK);
+    gfx_line(cx - 14, cy + 12, cx - 22, cy + 26, 7, C_INK);
+    for (int i = -1; i <= 1; i++) {
+        gfx_circle(cx + i * 14, cy - 4, 4, i ? C_WHITE : C_BLUE);
+    }
+}
+
+static void (*const icons[APPS])(int, int) = {icon_status, icon_wifi, icon_photo, icon_talk};
+// A 2 x 2 grid of icons, no labels.
+#define TILE_W 148
+#define TILE_H 66
 static int tile_x(int i)
 {
-    return 10 + i * (TILE_W + 8);
+    return 8 + (i % 2) * (TILE_W + 8);
+}
+static int tile_y(int i)
+{
+    return 72 + (i / 2) * (TILE_H + 2);
 }
 
 // The bottom line of the menu: time, Wi-Fi and battery.
@@ -73,10 +103,9 @@ static void menu_bar(void)
 
 static void draw_tile(int i, bool pressed)
 {
-    const int x = tile_x(i);
-    gfx_rect(x, TILE_Y, TILE_W, TILE_H, pressed ? C_BAND : C_BG);
-    icons[i](x + TILE_W / 2, TILE_Y + 42);
-    gfx_text_center(x + TILE_W / 2, TILE_Y + 88, 2, C_INK, -1, labels[i]);
+    const int x = tile_x(i), y = tile_y(i);
+    gfx_rect(x, y, TILE_W, TILE_H, pressed ? C_BAND : C_BG);
+    icons[i](x + TILE_W / 2, y + TILE_H / 2 - 2);
 }
 
 static void menu_draw(void)
@@ -96,7 +125,7 @@ static void menu_draw(void)
 static int menu_tile_at(int x, int y)
 {
     for (size_t i = 0; i < APPS; i++) {
-        if (ui_hit(x, y, tile_x(i), TILE_Y, TILE_W, TILE_H)) {
+        if (ui_hit(x, y, tile_x(i), tile_y(i), TILE_W, TILE_H)) {
             return (int)i;
         }
     }
@@ -136,7 +165,7 @@ void ui_keep_awake(bool on)
     touched_at = esp_timer_get_time(); // the 60 s start again when it ends
 }
 
-static void open(const app_t *app)
+static void show(const app_t *app)
 {
     if (open_app && open_app->leave) {
         open_app->leave();
@@ -161,7 +190,17 @@ static void ui_task(void *arg)
     menu_draw();
     for (;;) {
         int tx, ty;
-        const bool now = tr_touch_read(&tx, &ty);
+        bool now = tr_touch_read(&tx, &ty);
+        if (!now && fake_frames == 0 && fakes && xQueueReceive(fakes, &fake, 0) == pdTRUE) {
+            fake_frames = 6; // 120 ms down
+        }
+        if (!now && fake_frames > 0) {
+            // Down at (x, y), then moving to (x2, y2) on the last frames.
+            fake_frames--;
+            now = fake_frames > 0;
+            tx = fake_frames > 2 ? fake.x : fake.x2;
+            ty = fake_frames > 2 ? fake.y : fake.y2;
+        }
         if (now) {
             touched_at = esp_timer_get_time();
         }
@@ -189,7 +228,7 @@ static void ui_task(void *arg)
                 y0 = ty;
                 if (!open_app && (pressed_tile = menu_tile_at(tx, ty)) >= 0) {
                     draw_tile(pressed_tile, true);
-                    gfx_flush(TILE_Y, TILE_H);
+                    gfx_flush(tile_y(pressed_tile), TILE_H);
                 }
             }
             x = tx;
@@ -200,15 +239,15 @@ static void ui_task(void *arg)
             if (!open_app) {
                 if (pressed_tile >= 0) {
                     draw_tile(pressed_tile, false);
-                    gfx_flush(TILE_Y, TILE_H);
+                    gfx_flush(tile_y(pressed_tile), TILE_H);
                     if (!swipe && menu_tile_at(x, y) == pressed_tile) {
                         sound_click();
-                        open(apps[pressed_tile]);
+                        show(apps[pressed_tile]);
                     }
                 }
             } else if (!swipe && x0 < 64 && y0 < UI_HEADER_H) {
                 sound_click();
-                open(NULL);
+                show(NULL);
             } else if (open_app->touch) {
                 open_app->touch(swipe ? (dx < 0 ? UI_SWIPE_LEFT : UI_SWIPE_RIGHT) : UI_TAP, x0, y0);
             }
@@ -224,7 +263,7 @@ static void ui_task(void *arg)
         }
         if (go_home) {
             go_home = false;
-            open(NULL);
+            show(NULL);
         }
         if (open_app) {
             if (open_app->tick) {
@@ -239,8 +278,61 @@ static void ui_task(void *arg)
     }
 }
 
+// POST /ui?tap=160,120 or ?swipe=left|right (token): a touch, as a finger.
+static esp_err_t ui_post(httpd_req_t *req)
+{
+    if (!tr_ota_token_ok(req)) {
+        return ESP_OK;
+    }
+    char q[40], v[16];
+    fake_t f = {0};
+    if (httpd_req_get_url_query_str(req, q, sizeof(q)) != ESP_OK) {
+        q[0] = 0;
+    }
+    if (httpd_query_key_value(q, "tap", v, sizeof(v)) == ESP_OK &&
+        sscanf(v, "%d,%d", &f.x, &f.y) == 2) {
+        f.x2 = f.x;
+        f.y2 = f.y;
+    } else if (httpd_query_key_value(q, "swipe", v, sizeof(v)) == ESP_OK) {
+        const bool left = v[0] == 'l';
+        f = (fake_t){left ? 250 : 70, 140, left ? 70 : 250, 140};
+    } else {
+        tr_ota_send_error(req, "400 Bad Request", "tap=x,y or swipe=left|right\n");
+        return ESP_OK;
+    }
+    xQueueSend(fakes, &f, 0);
+    httpd_resp_set_type(req, "text/plain");
+    return httpd_resp_sendstr(req, "ok\n");
+}
+
+// GET /screen.jpg: what the apps last drew (the canvas; the camera window
+// and the photos go straight to the screen, so they may differ).
+static esp_err_t screen_get(httpd_req_t *req)
+{
+    uint8_t *jpg = NULL;
+    size_t len = 0;
+    if (!fmt2jpg((uint8_t *)gfx, GFX_W * GFX_H * 2, GFX_W, GFX_H, PIXFORMAT_RGB565, 85, &jpg,
+                 &len)) {
+        tr_ota_send_error(req, "500 Internal Server Error", "JPEG failed\n");
+        return ESP_OK;
+    }
+    httpd_resp_set_type(req, "image/jpeg");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    const esp_err_t err = httpd_resp_send(req, (const char *)jpg, len);
+    free(jpg);
+    return err;
+}
+
 esp_err_t ui_start(void)
 {
+    fakes = xQueueCreate(4, sizeof(fake_t));
+    static const httpd_uri_t uris[] = {
+        {.uri = "/ui", .method = HTTP_POST, .handler = ui_post},
+        {.uri = "/screen.jpg", .method = HTTP_GET, .handler = screen_get},
+    };
+    for (size_t i = 0; i < sizeof(uris) / sizeof(uris[0]); i++) {
+        tr_ota_add_uri(&uris[i]);
+    }
     esp_err_t err = gfx_init();
     if (err == ESP_OK) {
         err = tr_lcd_init();
@@ -250,5 +342,9 @@ esp_err_t ui_start(void)
         return err;
     }
     tr_lcd_brightness(settings.brightness);
+    // Its stack in internal RAM: the apps save settings to NVS from this
+    // task, and a flash write turns the cache (and with it PSRAM) off. With
+    // the stack in PSRAM, Status crashed on the first + or - (assert in
+    // spi_flash_disable_interrupts_caches_and_other_cpu).
     return xTaskCreate(ui_task, "ui", 6144, NULL, 4, NULL) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM;
 }

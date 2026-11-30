@@ -1,12 +1,13 @@
 # 03-apps
 
-A small menu on the CoreS3 Lite's screen, with three apps. Touch to open one; the blue arrow at the top left goes back. The look is the one of M5Stack's factory demo (colors from `m5stack/cores3-lite/ui-kit.md`), with our own icons, drawn in code.
+A small menu on the CoreS3 Lite's screen: four apps as icons in a 2 × 2 grid, with no labels. Touch to open one; the blue arrow at the top left goes back. The look is the one of M5Stack's factory demo (colors from `m5stack/cores3-lite/ui-kit.md`), with our own icons, drawn in code.
 
 | App | What it does |
 | --- | --- |
 | **Status** | Battery, power, Wi-Fi, IP, uptime, chip temperature and the time. Below, three settings kept across restarts: brightness and volume (− and +), and low power (CPU at 80 MHz, light sleep when idle) |
 | **Wi-Fi** | The networks around, strongest first: name, channel, signal bars, a lock when it has a password, and dBm. Tap Scan to look again (about 2.5 s) |
 | **Photocall** | **Slideshow:** the five photos, a new one every 5 s; tap or swipe for the next. **Photo booth:** the camera in a white frame on one of the photos, like a mirror. Swipe to change the photo, tap to take a picture: 3, 2, 1, shutter. The picture stays 2.5 s on the screen, and `http://cores3-lite.local/photo.jpg` serves it |
+| **Talk** | A spoken conversation, as StackChan's [12-talk](../../stackchan/12-talk): GPT-Live (`gpt-live-1`) through our Worker ([talk-key](../../../workers/talk-key)), which hands searches to `gpt-6-luna`. A face: grey eyes with no talk, pale blue while it connects, blue once it listens; the mouth opens with the voice, and it blinks. Tap to start, tap to end (it also ends after 5 minutes) |
 
 The menu shows the time, the Wi-Fi signal and the battery at the bottom.
 
@@ -58,6 +59,31 @@ esptool --port /dev/cu.usbmodem101 write-flash 0 out/cores3-lite-03-apps-esp32s3
 
 That merged image erases NVS, so the update token changes; the board prints the new one on the USB port. The app slots are the same as in tr_ota's table, so 01-ota and 02-check can still be sent over Wi-Fi.
 
+## Talk
+
+`talk.c` is a copy of 12-talk's (full duplex, esp-sr's echo canceller on both microphones, the WebSocket to the Worker), plus `talk_suspend()` and `talk_resume()`: here the audio and the echo canceller run only while the Talk app is open, so the other apps keep the speaker, and GPIO0's green LED stays off. It is a copy, not a shared component, because StackChan was not to be changed at the time; moving it into a component (`tr_talk`) for both is a step for later. It needs `TALK_URL` and `TALK_TOKEN` in the `WIFI_ENV` file, as 12-talk. The Worker speaks as StackChan.
+
+What we changed for the Lite, all checked on the board on 2026-11-30:
+
+| Change | Why | Result |
+| --- | --- | --- |
+| Full speed while the app is open (240 MHz, no light sleep), even with low power on | The power lock only asks for the configured maximum, 80 MHz in low power, and the talk felt slow | The log shows `CPU_MAX: 240 ... Light sleep: DISABLED` when Talk opens |
+| No Wi-Fi power save while the app is open | In modem sleep the radio waits for the router's next beacon | Answers start 1.1 s (direct) and 1.7 s (through `gpt-6-luna`) after your last words; StackChan: 0.5 to 1.3 s |
+| Microphones at 24 dB, not 30 | The speaker is close to them; at 30 dB they clipped | Echo removed: 20 to 31 dB at 30 dB, 47 to 53 dB at 24 dB (sweep of volume 30 to 60 and gain 18, 24 and 30 dB); 49.8 dB at volume 50 |
+| The speaker at the Status volume (50 by default), not 12-talk's fixed 60 | Fewer current peaks, and it is your choice | |
+| The face: only the eyes on a change, only the mouth's strip at 10 frames a second | The whole face 15 times a second used enough PSRAM time that the canceller fell behind | AEC overruns: 50 in 31 s of talk before, 0 in 71 s after |
+| Internal RAM: the stacks of the send and session tasks and of the sound task in PSRAM, Wi-Fi code out of IRAM, 6 fixed Wi-Fi receive buffers | After the canceller only 9 KB was left, and opening a talk reset the board | 194 KB free at rest (was 160), 53 KB after the canceller, 38 KB at the lowest during a talk. With under 40 KB, Talk says "Not enough memory" instead of resetting |
+| `talk.c` built with `-O2`, as 12-talk; the rest with `-Os` | | |
+
+The audio keeps up in real time (312 of 312 frames per 10 s); the canceller takes about 12 ms of each 32 ms frame. `GET /talk` shows the state, the counts and the answer delay; `POST /talk?test=lanes` measures the delay of each input with a tone, `?test=aec` the echo removed, and `?volume=` and `?gain=` (03-apps) set the speaker and the microphones. Talking drains the 200 mAh battery fast (from 65 % to 9 % in one afternoon of tests); with a nearly empty battery the board turns off under load.
+
+## Tests over the network
+
+| Endpoint | |
+| --- | --- |
+| `POST /ui?tap=160,120` or `?swipe=left\|right` | Token needed. A touch, as a finger, for tests |
+| `GET /screen.jpg` | What the apps last drew. The camera window and the slideshow go straight to the screen, so they may be missing |
+
 ## How it is made
 
 | File | |
@@ -65,6 +91,7 @@ That merged image erases NVS, so the update token changes; the board prints the 
 | `gfx.c` | A 320 × 240 canvas in PSRAM, in the screen's byte order: rectangles, circles, arcs, thick lines, and text of any size with tr_board's 5x7 font. Whole rows go to the screen with `tr_lcd_blit` |
 | `ui.c` | The menu, the icons, and one task that reads the touch every 20 ms and turns presses into taps and swipes |
 | `app_status.c`, `app_wifi.c`, `app_photo.c` | The three apps |
+| `talk.c`, `app_talk.c` | The talk (from 12-talk) and its app |
 | `photos.c` | The `photos` partition (mapped into memory) and its endpoints |
 | `sound.c` | Clicks, beeps and the shutter, from their own task; the amplifier pauses after 2 s of silence |
 | `settings.c` | Brightness, volume and low power, in NVS |

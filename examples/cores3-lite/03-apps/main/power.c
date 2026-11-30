@@ -18,13 +18,14 @@ static int reg(uint8_t r)
 static esp_err_t power_get(httpd_req_t *req)
 {
     static const uint8_t regs[] = {0x00, 0x01, 0x18, 0x48, 0x49, 0x4A, 0x50,
-                                   0x61, 0x62, 0x63, 0x64, 0x69, 0xA4};
+                                   0x61, 0x62, 0x63, 0x64, 0x69, 0xA4, 0x23};
     int v[sizeof(regs)];
     for (size_t i = 0; i < sizeof(regs); i++) {
         v[i] = reg(regs[i]);
     }
     const int s1 = v[0], s2 = v[1], chg = v[2], i48 = v[3], i49 = v[4], i4a = v[5], ts = v[6];
     const int ipre = v[7], icc = v[8], iterm = v[9], cv = v[10], led = v[11], soc = v[12];
+    const int uvp = v[13];
     if (s1 < 0 || s2 < 0) {
         tr_ota_send_error(req, "503 Service Unavailable", "no answer from the AXP2101\n");
         return ESP_OK;
@@ -54,6 +55,7 @@ static esp_err_t power_get(httpd_req_t *req)
         "charge voltage: %s, current %d mA, pre-charge %d mA, end at %d mA%s\n"
         "TS pin: %s, current source %s\n"
         "LED: %s, enabled: %s, register output: %s\n"
+        "power-off on DC-DC under voltage (REG 23 bits 0-4): %s, on over voltage: %s\n"
         "faults (IRQ status, 1 = happened):\n"
         "  battery temperature: over in charge %d, under in charge %d, over in work %d, under in "
         "work %d\n"
@@ -69,9 +71,10 @@ static esp_err_t power_get(httpd_req_t *req)
                   : "battery temperature input (can stop the charger)",
         (const char *[]){"off", "on with the TS ADC", "on while measuring",
                          "always on"}[(ts >> 2) & 3],
-        ledmode[(led >> 1) & 3], led & 1 ? "yes" : "no", ledout[(led >> 4) & 3], (i48 >> 3) & 1,
-        (i48 >> 2) & 1, (i48 >> 1) & 1, i48 & 1, (i4a >> 1) & 1, (i4a >> 2) & 1, i4a & 1,
-        (i49 >> 5) & 1, (i49 >> 4) & 1, (i49 >> 7) & 1, (i49 >> 6) & 1, (i4a >> 3) & 1,
+        ledmode[(led >> 1) & 3], led & 1 ? "yes" : "no", ledout[(led >> 4) & 3],
+        uvp & 0x1F ? "ON (a dip turns the board off)" : "off", uvp & 0x20 ? "on" : "off",
+        (i48 >> 3) & 1, (i48 >> 2) & 1, (i48 >> 1) & 1, i48 & 1, (i4a >> 1) & 1, (i4a >> 2) & 1,
+        i4a & 1, (i49 >> 5) & 1, (i49 >> 4) & 1, (i49 >> 7) & 1, (i49 >> 6) & 1, (i4a >> 3) & 1,
         (i4a >> 4) & 1);
     for (size_t i = 0; i < sizeof(regs) && at < (int)sizeof(text) - 12; i++) {
         at += snprintf(text + at, sizeof(text) - at, " %02X=%02X", regs[i], v[i] < 0 ? 0 : v[i]);

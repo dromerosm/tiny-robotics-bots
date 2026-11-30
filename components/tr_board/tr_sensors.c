@@ -146,6 +146,14 @@ esp_err_t tr_sensors_init(void)
         // first (0x64 = 3: 4.2 V; some chips read a reserved 0), then the TS
         // pin as a plain input (0x50 bit 4). Left as a battery thermistor
         // input, it sees the 5 V bus as a cold battery and never charges.
+        // No power-off when a DC-DC rail dips below 85 % (REG 23 bits 0-4, on
+        // after power-up), as M5Unified sets the CoreS3. With them on, the
+        // speaker's current peaks on a small battery turned the whole board
+        // off. The over-voltage power-off (bit 5) stays on.
+        uint8_t uvp;
+        if (rd(POWER, 0x23, &uvp, 1) == ESP_OK && (uvp & 0x1F)) {
+            wr(POWER, 0x23, uvp & ~0x1F);
+        }
         uint8_t ts;
         if (wr(POWER, 0x64, 0x03) == ESP_OK && rd(POWER, 0x50, &ts, 1) == ESP_OK && !(ts & 0x10)) {
             wr(POWER, 0x50, ts | 0x10);
