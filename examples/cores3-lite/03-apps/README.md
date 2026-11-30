@@ -1,0 +1,60 @@
+# 03-apps
+
+A small menu on the CoreS3 Lite's screen, with three apps. Touch to open one; the blue arrow at the top left goes back. The look is the one of M5Stack's factory demo (colors from `m5stack/cores3-lite/ui-kit.md`), with our own icons, drawn in code.
+
+| App | What it does |
+| --- | --- |
+| **Status** | Battery, power, Wi-Fi, IP, uptime, chip temperature and the time. Below, three settings kept across restarts: brightness and volume (− and +), and low power (CPU at 80 MHz, light sleep when idle) |
+| **Wi-Fi** | The networks around, strongest first: name, channel, signal bars, a lock when it has a password, and dBm. Tap Scan to look again (about 2.5 s) |
+| **Photocall** | **Slideshow:** the five photos, a new one every 5 s; tap or swipe for the next. **Photo booth:** the camera in a white frame on one of the photos, like a mirror. Swipe to change the photo, tap to take a picture: 3, 2, 1, shutter. The picture stays 2.5 s on the screen, and `http://cores3-lite.local/photo.jpg` serves it |
+
+The menu shows the time, the Wi-Fi signal and the battery at the bottom.
+
+## The photos
+
+The photos are never built into the app or kept in git. They live in a flash partition of their own (`photos`, 1 MB, see `partitions.csv`), and `photos.sh` sends them over Wi-Fi:
+
+```bash
+examples/cores3-lite/03-apps/photos.sh path/to/photos
+```
+
+It takes the first five pictures in the folder (JPG, HEIC, PNG...), turns each one the right way up, crops it to fill 320 × 240 with no stretching, and makes RGB565 in the screen's byte order. The board then shows them straight from flash, with no JPEG decoding and no copy. The script leaves a PNG of each one in `photocall-out/`, next to the folder, to check by eye. It needs the update token (`CORES3_LITE_OTA_TOKEN`, or `~/.secrets/cores3-lite.env`).
+
+| Endpoint | |
+| --- | --- |
+| `GET /photos` | The five slots, and whether there is a booth picture |
+| `POST /photos?n=0` | Token needed. The 153600 bytes of photo n (0 to 4). The header is written last, so a cut upload leaves no broken photo |
+| `POST /photos?n=0&delete=1` | Token needed. Empties slot n |
+| `GET /photo.jpg` | The last booth picture, as a JPEG |
+
+## Build and flash
+
+```bash
+WIFI_ENV=path/to/wifi.env scripts/build.sh examples/cores3-lite/03-apps
+```
+
+**The first time, over USB:** this example has its own partition table (the `photos` partition), and a partition table only changes over USB. The merged image erases NVS, so the update token changes; the board prints the new one on the USB port.
+
+```bash
+esptool --port /dev/cu.usbmodem101 write-flash 0 out/cores3-lite-03-apps-esp32s3.bin
+```
+
+After that, updates go over Wi-Fi as usual. The app slots are the same as in `components/tr_ota/partitions.csv`, so 01-ota and 02-check can still be sent over Wi-Fi, and the photos stay.
+
+```bash
+curl -m 300 -H "X-Token: <token>" --data-binary @examples/cores3-lite/03-apps/build/apps.bin http://cores3-lite.local/update
+```
+
+## How it is made
+
+| File | |
+| --- | --- |
+| `gfx.c` | A 320 × 240 canvas in PSRAM, in the screen's byte order: rectangles, circles, arcs, thick lines, and text of any size with tr_board's 5x7 font. Whole rows go to the screen with `tr_lcd_blit` |
+| `ui.c` | The menu, the icons, and one task that reads the touch every 20 ms and turns presses into taps and swipes |
+| `app_status.c`, `app_wifi.c`, `app_photo.c` | The three apps |
+| `photos.c` | The `photos` partition (mapped into memory) and its endpoints |
+| `sound.c` | Clicks, beeps and the shutter, from their own task; the amplifier pauses after 2 s of silence |
+| `settings.c` | Brightness, volume and low power, in NVS |
+| `status.c` | The board's state for the screens. The system clock comes from the BM8563 (UTC), shown in Spanish time (CET/CEST) |
+
+While the camera runs, a power lock keeps the chip out of light sleep. The camera stops when you leave the booth.

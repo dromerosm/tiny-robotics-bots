@@ -73,6 +73,7 @@ Examples are numbered per robot, from simplest to most advanced. Start with `01`
 | --- | --- | --- | --- |
 | 01 | [ota](examples/cores3-lite/01-ota) | Join the home Wi-Fi and update over the air, with rollback | Not tried |
 | 02 | [check](examples/cores3-lite/02-check) | Check every part of the board with the shared StackChan code, on a page of its own, with tests for the screen, microphones, speaker, clock, power key and light | Not tried |
+| 03 | [apps](examples/cores3-lite/03-apps) | A menu on the screen with three apps: status and settings, Wi-Fi scan, and Photocall (a slideshow and a photo booth with the camera). Photos in their own flash partition, sent over Wi-Fi | Not tried |
 
 ### Shared components
 

@@ -1,0 +1,53 @@
+// settings: see settings.h.
+#include "settings.h"
+#include "esp_pm.h"
+#include "nvs.h"
+
+settings_t settings = {.brightness = 80, .volume = 50, .low_power = false};
+
+esp_err_t settings_load(void)
+{
+    nvs_handle_t h;
+    esp_err_t err = nvs_open("apps", NVS_READONLY, &h);
+    if (err != ESP_OK) {
+        return err; // first boot: the defaults stay
+    }
+    int32_t v;
+    if (nvs_get_i32(h, "bright", &v) == ESP_OK && v >= 10 && v <= 100) {
+        settings.brightness = (int)v;
+    }
+    if (nvs_get_i32(h, "volume", &v) == ESP_OK && v >= 0 && v <= 100) {
+        settings.volume = (int)v;
+    }
+    uint8_t b;
+    if (nvs_get_u8(h, "low", &b) == ESP_OK) {
+        settings.low_power = b;
+    }
+    nvs_close(h);
+    return ESP_OK;
+}
+
+esp_err_t settings_save(void)
+{
+    nvs_handle_t h;
+    esp_err_t err = nvs_open("apps", NVS_READWRITE, &h);
+    if (err != ESP_OK) {
+        return err;
+    }
+    nvs_set_i32(h, "bright", settings.brightness);
+    nvs_set_i32(h, "volume", settings.volume);
+    nvs_set_u8(h, "low", settings.low_power);
+    err = nvs_commit(h);
+    nvs_close(h);
+    return err;
+}
+
+esp_err_t settings_apply_power(void)
+{
+    const esp_pm_config_t cfg = {
+        .max_freq_mhz = settings.low_power ? 80 : 240,
+        .min_freq_mhz = settings.low_power ? 40 : 240,
+        .light_sleep_enable = settings.low_power,
+    };
+    return esp_pm_configure(&cfg);
+}
