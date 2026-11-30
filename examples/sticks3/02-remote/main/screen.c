@@ -1,28 +1,38 @@
-// The screen of the remote. It is on while remote mode is on, and shows
-// whether the robot follows (KEY1 held), the stick's tilt as a dot in a
-// square, the angles and how many messages went out.
+// The screen of the StickS3 apps. KEY2 steps through them: status, remote
+// control, then off. KEY1 opens the status when the screen is off; in the
+// remote it is the "move" button (remote.c reads it).
 //
-// The drawing and the panel setup are the same as in 01-ota's screen.c
-// (panel settings from M5Stack's M5GFX, tr_board's 5x7 font at twice its
-// size). The view is always upright, with the stick's nose at the top.
+// A task draws the whole frame (240 x 135, 63 KB) in one buffer and sends it
+// in one go. Off, the panel sleeps and the backlight is dark. The status
+// turns with the stick (the IMU says which way is down, tr_stick); the remote
+// is always upright, with the stick's nose at the top.
+//
+// The status is the same as in 01-ota. Panel settings (offsets, colors
+// inverted, backlight on G38) come from M5Stack's M5GFX. The font is
+// tr_board's 5x7, drawn at twice its size.
 #include "screen.h"
-#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include "driver/ledc.h"
 #include "driver/spi_master.h"
+#include "esp_app_desc.h"
 #include "esp_check.h"
 #include "esp_heap_caps.h"
 #include "esp_lcd_panel_io.h"
 #include "esp_lcd_panel_ops.h"
 #include "esp_lcd_panel_st7789.h"
 #include "esp_log.h"
+#include "esp_netif.h"
+#include "esp_timer.h"
+#include "esp_wifi.h"
+#include <math.h>
 #include "font5x7.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "remote.h"
-#include "tr_remote.h"
+#include "sdkconfig.h"
+#include "tr_stick.h"
 
 static const char *TAG = "screen";
 
@@ -34,9 +44,10 @@ static const char *TAG = "screen";
 #define PIN_BL 38
 #define W 240
 #define H 135
-#define FRAME_MS 100
-#define CHECK_MS 200 // how often an off screen looks at remote mode
-// The tilt square: half its side in pixels, and the angle at its edge.
+#define ON_MS 15000
+#define FRAME_MS 250
+#define REMOTE_FRAME_MS 100
+// The remote's tilt square: half its side in pixels, and the angle at its edge.
 #define BOX_R 60
 #define BOX_DEG 45.0f
 // tr_stick's turn 3: board +y (the nose) up, +x right.
@@ -56,7 +67,9 @@ static esp_lcd_panel_handle_t panel;
 static uint16_t *frame;
 static SemaphoreHandle_t sent;
 static TaskHandle_t task;
-static int rot;     // quarter turns, as stick_state_t.rotation
+typedef enum { OFF, STATUS, REMOTE } view_t;
+static volatile view_t mode;
+static int rot;     // quarter turns, from stick_state_t.rotation
 static int lw, lh;  // the size the text sees: 240 x 135, or 135 x 240 upright
 
 static bool on_sent(esp_lcd_panel_io_handle_t io, esp_lcd_panel_io_event_data_t *e, void *ctx)
@@ -141,6 +154,74 @@ static void turn(int rotation)
     lh = rot & 1 ? W : H;
 }
 
+static void draw_status(void)
+{
+    char line[40];
+    stick_state_t s;
+    stick_get(&s);
+    turn(s.rotation);
+    const bool tall = rot & 1;
+    fill(BLACK);
+    int y = 2;
+    const int step = 19;
+    // Upright: 11 to 12 characters a line, so shorter words.
+    text(4, y, BLUE, tall ? CONFIG_TR_OTA_HOSTNAME : CONFIG_TR_OTA_HOSTNAME ".local");
+    y += step;
+
+    esp_netif_ip_info_t ip = {0};
+    esp_netif_t *sta = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+    wifi_ap_record_t ap;
+    if (sta && esp_netif_get_ip_info(sta, &ip) == ESP_OK && ip.ip.addr && esp_wifi_sta_get_ap_info(&ap) == ESP_OK) {
+        snprintf(line, sizeof line, IPSTR, IP2STR(&ip.ip));
+        text(tall ? 2 : 4, y, WHITE, line);
+        y += step;
+        snprintf(line, sizeof line, tall ? "%d dBm" : "Wi-Fi %d dBm", ap.rssi);
+        text(4, y, ap.rssi > -70 ? GREEN : AMBER, line);
+    } else {
+        text(4, y, RED, "no Wi-Fi");
+        y += step;
+    }
+    y += step;
+    if (tall) {
+        y += step / 2;
+    }
+
+    if (s.ok) {
+        snprintf(line, sizeof line, tall ? "%d.%02dV %d%%" : "Battery %d.%02dV %d%%", s.battery_mv / 1000,
+                 s.battery_mv % 1000 / 10, s.battery_pct);
+        text(4, y, s.battery_pct > 20 ? GREEN : s.battery_pct > 10 ? AMBER : RED, line);
+        y += step;
+        if (tall) {
+            text(4, y, WHITE, stick_source_name(s.source));
+            if (s.charging) {
+                y += step;
+                text(4, y, WHITE, "charging");
+            }
+        } else {
+            snprintf(line, sizeof line, "%s%s", stick_source_name(s.source), s.charging ? ", charging" : "");
+            text(4, y, WHITE, line);
+        }
+    } else {
+        text(4, y, RED, tall ? "no power" : "no power chip");
+        y += step;
+    }
+    y += step;
+    if (tall) {
+        y = lh - 2 * step - 2; // the last two lines at the bottom
+    }
+
+    int64_t up = esp_timer_get_time() / 1000000;
+    if (tall) {
+        snprintf(line, sizeof line, "Up %d:%02d:%02d", (int)(up / 3600 % 100), (int)(up / 60 % 60), (int)(up % 60));
+    } else {
+        snprintf(line, sizeof line, "Up %dh %02dm %02ds", (int)(up / 3600), (int)(up / 60 % 60), (int)(up % 60));
+    }
+    text(4, y, GREY, line);
+    y += step;
+    snprintf(line, sizeof line, tall ? "%.10s" : "%.19s", esp_app_get_description()->version);
+    text(4, y, GREY, line);
+}
+
 static void draw_remote(const remote_state_t *r)
 {
     turn(UPRIGHT);
@@ -207,32 +288,66 @@ static void power(bool wake)
     }
 }
 
+static int64_t timeout_ms(view_t v)
+{
+    return v == STATUS ? ON_MS : 0; // the remote ends by itself
+}
+
 static void screen_task(void *arg)
 {
-    bool lit = false;
+    int64_t until = 0;
     for (;;) {
+        // Woken by a key (bit 0 KEY1, bit 1 KEY2), or for the next frame.
+        uint32_t keys = 0;
+        const view_t was = mode;
+        TickType_t wait = was == REMOTE   ? pdMS_TO_TICKS(REMOTE_FRAME_MS)
+                          : was == STATUS ? pdMS_TO_TICKS(FRAME_MS)
+                                          : portMAX_DELAY;
+        xTaskNotifyWait(0, UINT32_MAX, &keys, wait);
+        const int64_t now = esp_timer_get_time() / 1000;
         remote_state_t r;
         remote_get(&r);
-        if (!r.on) {
-            if (lit) {
-                power(false);
-                lit = false;
+
+        view_t want = was;
+        if (keys & 2) {
+            want = was == OFF ? STATUS : was == STATUS ? REMOTE : OFF;
+        } else if (keys & 1 && was == OFF) {
+            want = STATUS;
+        } else if (keys & 1 && was == STATUS) {
+            want = OFF;
+        } else if (was == STATUS && now >= until) {
+            want = OFF;
+        } else if (was == REMOTE && !r.on) {
+            want = OFF; // 2 min without KEY1
+        }
+        if (want != was) {
+            if (was == REMOTE || want == REMOTE) {
+                remote_enable(want == REMOTE);
             }
-            vTaskDelay(pdMS_TO_TICKS(CHECK_MS));
+            mode = want;
+            until = now + timeout_ms(want);
+        }
+        if (mode == OFF) {
+            if (was != OFF) {
+                power(false);
+            }
             continue;
         }
-        const bool woke = !lit;
+        const bool woke = was == OFF;
         if (woke) {
             power(true);
-            lit = true;
         }
-        draw_remote(&r);
+        if (mode == REMOTE) {
+            remote_get(&r);
+            draw_remote(&r);
+        } else {
+            draw_status();
+        }
         esp_lcd_panel_draw_bitmap(panel, 0, 0, W, H, frame);
         xSemaphoreTake(sent, pdMS_TO_TICKS(200));
         if (woke) {
             backlight(true); // after the first frame, so the old picture never shows
         }
-        vTaskDelay(pdMS_TO_TICKS(FRAME_MS));
     }
 }
 
@@ -298,7 +413,18 @@ esp_err_t screen_start(void)
     power(false);
 
     xTaskCreate(screen_task, "screen", 3072, NULL, 4, &task);
-    ESP_LOGI(TAG, "ready, off until remote mode");
+    ESP_LOGI(TAG, "ready: KEY2 steps through status and remote");
     return ESP_OK;
 }
 
+void screen_key(int key)
+{
+    if (task && (key == 0 || key == 1)) {
+        xTaskNotify(task, 1u << key, eSetBits);
+    }
+}
+
+const char *screen_mode(void)
+{
+    return mode == STATUS ? "status" : mode == REMOTE ? "remote" : "off";
+}

@@ -1,7 +1,8 @@
 // The remote. A task reads the tilt from tr_stick every 20 ms, smooths it and,
 // in remote mode, sends it to the broadcast address over ESP-NOW: 50 times a
 // second while KEY1 is held, 5 times a second (flag clear: hold still) while
-// it is up. Remote mode ends with KEY2 or after 2 min without KEY1.
+// it is up. The screen turns remote mode on and off (KEY2); it also ends by
+// itself after 2 min without KEY1.
 //
 // ESP-NOW goes out on the channel the Wi-Fi is on, so a robot on the same
 // home network gets it and keeps its Wi-Fi.
@@ -33,7 +34,7 @@ static const char *TAG = "remote";
 static const uint8_t BROADCAST[6] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
 static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 static remote_state_t state;
-static volatile bool toggle;
+static int64_t last_key; // ms, the last time KEY1 was down or the remote turned on
 
 static int16_t cdeg(float deg)
 {
@@ -49,26 +50,25 @@ static int16_t cdeg(float deg)
 static void remote_task(void *arg)
 {
     float ax = 0, ay = 0, az = 1;
-    bool on = false;
     uint16_t seq = 0;
-    int64_t last_key = 0;
     TickType_t wake = xTaskGetTickCount();
     for (uint32_t tick = 0;; tick++) {
         vTaskDelayUntil(&wake, pdMS_TO_TICKS(TICK_MS));
         stick_state_t s;
         stick_get(&s);
         const int64_t now = esp_timer_get_time() / 1000;
-        if (toggle) {
-            toggle = false;
-            on = !on;
-            last_key = now;
-            ESP_LOGI(TAG, "remote %s", on ? "on" : "off");
-        }
+        bool timed_out = false;
+        portENTER_CRITICAL(&lock);
+        bool on = state.on;
         const bool live = on && s.imu_ok && s.key_down[0];
         if (live) {
             last_key = now;
         } else if (on && now - last_key > OFF_AFTER_MS) {
-            on = false;
+            on = state.on = false;
+            timed_out = true;
+        }
+        portEXIT_CRITICAL(&lock);
+        if (timed_out) {
             ESP_LOGI(TAG, "remote off: 2 min without KEY1");
         }
 
@@ -99,7 +99,6 @@ static void remote_task(void *arg)
         }
 
         portENTER_CRITICAL(&lock);
-        state.on = on;
         state.live = live;
         state.roll = roll;
         state.pitch = pitch;
@@ -126,15 +125,17 @@ esp_err_t remote_start(void)
     memcpy(peer.peer_addr, BROADCAST, sizeof BROADCAST);
     ESP_RETURN_ON_ERROR(esp_now_add_peer(&peer), TAG, "broadcast peer");
     xTaskCreate(remote_task, "remote", 3072, NULL, 6, NULL);
-    ESP_LOGI(TAG, "ready: KEY2 turns the remote on, hold KEY1 to move");
+    ESP_LOGI(TAG, "ready");
     return ESP_OK;
 }
 
-void remote_key(int key)
+void remote_enable(bool on)
 {
-    if (key == 1) {
-        toggle = true;
-    }
+    portENTER_CRITICAL(&lock);
+    state.on = on;
+    last_key = esp_timer_get_time() / 1000;
+    portEXIT_CRITICAL(&lock);
+    ESP_LOGI(TAG, "remote %s", on ? "on" : "off");
 }
 
 void remote_get(remote_state_t *out)

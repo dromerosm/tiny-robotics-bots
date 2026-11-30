@@ -3,4 +3,4 @@
 idf_component_register(SRCS "main.c" "remote.c" "screen.c"
                        PRIV_INCLUDE_DIRS "../../../../components/tr_board"
                        PRIV_REQUIRES tr_ota tr_stick tr_remote esp_driver_spi esp_driver_ledc
-                                     esp_lcd esp_wifi esp_timer esp_http_server)
+                                     esp_lcd esp_wifi esp_netif esp_timer esp_app_format esp_http_server)

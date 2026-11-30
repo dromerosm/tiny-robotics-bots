@@ -1,6 +1,6 @@
 # 02-remote
 
-The StickS3 as a remote control for StackChan's head. You tilt the stick and the head follows. The stick sends its tilt over ESP-NOW, so there is no server and no IP address to find. The robot only has to be on the same Wi-Fi channel.
+The StickS3 with mini apps on the side button: a status screen and a remote control for StackChan's head. In the remote, you tilt the stick and the head follows. The stick sends its tilt over ESP-NOW, so there is no server and no IP address to find. The robot only has to be on the same Wi-Fi channel.
 
 This is the stick's half. StackChan needs an app that listens for the messages (not written yet).
 
@@ -11,15 +11,27 @@ This is the stick's half. StackChan needs an app that listens for the messages (
 | **Emulator** | No: the emulator has no ESP-NOW and no power chip |
 | **Hardware used** | BMI270 (IMU), KEY1 and KEY2, ST7789P3 screen, M5PM1 (power), Wi-Fi |
 
-## How to use it
+## Mini apps
 
-1. Press **KEY2** (the side button). The screen turns on, upright, and says "hold KEY1".
+Each press of **KEY2** (the side button) goes to the next app:
+
+| | |
+| --- | --- |
+| Status | Name, IP, Wi-Fi signal, battery, power, uptime and firmware, as in 01-ota. It turns off after 15 s |
+| Remote | Moves StackChan's head (see below). It turns off after 2 min without KEY1 |
+| Off | The screen sleeps |
+
+With the screen off, **KEY1** (the blue button) also opens the status, and a second press closes it.
+
+## The remote
+
+1. Press KEY2 until the screen turns upright and says "hold KEY1".
 2. Hold the stick like a remote, screen up. The nose is the end away from the blue button.
-3. Hold **KEY1** (the blue button). The screen says "live" and the robot follows:
+3. Hold **KEY1**. The screen says "live" and the robot follows:
    - nose up or down: the head looks up or down
    - turn your wrist right or left: the head turns right or left
 4. Let go of KEY1 and the head stays where it is.
-5. Press KEY2 again to leave. Remote mode also ends after 2 min without KEY1.
+5. Press KEY2 to leave.
 
 On the screen, a dot shows the tilt in a square that goes to 45 degrees. The dot rolls to the low side, like a marble. Under it are the roll (R), the pitch (P) and the number of messages sent.
 
@@ -52,4 +64,4 @@ curl -m 300 -H "X-Token: <token>" --data-binary @examples/sticks3/02-remote/buil
 
 It uses the same name (`sticks3`), partition table and token as 01-ota, so you can switch between the two over Wi-Fi. To go back, send `examples/sticks3/01-ota/build/ota.bin` the same way.
 
-Tested on the stick on 2026-11-30: it came back valid after the update, KEY2 and KEY1 worked, and about 440 messages went out with no errors. The robot side was not tested yet.
+Tested on the stick on 2026-11-30: it came back valid after the update, KEY2 stepped through the apps, KEY1 made the remote live, and about 440 messages went out with no errors. The robot side was not tested yet.
