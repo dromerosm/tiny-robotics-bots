@@ -1,0 +1,19 @@
+menu "tr_remote pairing"
+    # The stick and the robot talk only to each other, encrypted, when all
+    # four are set. The defaults come from environment variables, so no key
+    # is in git: scripts/build.sh passes them from the file in WIFI_ENV (see
+    # sticks3/02-remote/README.md). With them empty, the remote sends to the
+    # broadcast address without encryption, and the robot takes any remote.
+    config TR_REMOTE_PMK
+        string "Primary key, 32 hex digits (the same on both)"
+        default "$(REMOTE_PMK)"
+    config TR_REMOTE_LMK
+        string "Key of the pair, 32 hex digits (the same on both)"
+        default "$(REMOTE_LMK)"
+    config TR_REMOTE_ROBOT_MAC
+        string "Wi-Fi MAC address of the robot (aa:bb:cc:dd:ee:ff)"
+        default "$(REMOTE_ROBOT_MAC)"
+    config TR_REMOTE_STICK_MAC
+        string "Wi-Fi MAC address of the stick (aa:bb:cc:dd:ee:ff)"
+        default "$(REMOTE_STICK_MAC)"
+endmenu

@@ -1,2 +1,4 @@
-# Header only: the message a remote control sends to a robot over ESP-NOW.
-idf_component_register(INCLUDE_DIRS "include")
+# The message a remote control sends to a robot over ESP-NOW, and the pairing.
+idf_component_register(SRCS "tr_remote.c"
+                       INCLUDE_DIRS "include"
+                       PRIV_REQUIRES esp_wifi)

@@ -12,6 +12,10 @@ typedef struct {
     float pitch;     // degrees, nose up is positive
     uint32_t sent;   // messages handed to the radio
     uint32_t failed; // esp_now_send() errors
+    bool paired;     // sent only to the robot, encrypted (tr_remote)
+    uint32_t acked;  // paired: messages the robot confirmed
+    uint32_t missed; // paired: messages the robot did not confirm
+    bool link;       // paired: the robot confirmed a message in the last 0.5 s
     int channel;     // Wi-Fi channel the messages go out on (0 = unknown)
 } remote_state_t;
 

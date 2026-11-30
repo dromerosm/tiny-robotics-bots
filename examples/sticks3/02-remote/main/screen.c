@@ -270,9 +270,15 @@ static void draw_remote(const remote_state_t *r)
     text(4, 180, WHITE, line);
     snprintf(line, sizeof line, "P %+4.0f", r->pitch);
     text(4, 199, WHITE, line);
-    snprintf(line, sizeof line, r->failed ? "err %lu" : "%lu",
-             (unsigned long)(r->failed ? r->failed : r->sent));
-    text(4, 220, r->failed ? RED : GREY, line);
+    // Paired: whether the robot confirms the messages. Not paired: how many
+    // went out (nobody confirms a broadcast).
+    if (r->paired) {
+        text(4, 220, r->link ? GREEN : RED, r->link ? "robot ok" : "no robot");
+    } else {
+        snprintf(line, sizeof line, r->failed ? "err %lu" : "%lu",
+                 (unsigned long)(r->failed ? r->failed : r->sent));
+        text(4, 220, r->failed ? RED : GREY, line);
+    }
 }
 
 static void backlight(bool lit)

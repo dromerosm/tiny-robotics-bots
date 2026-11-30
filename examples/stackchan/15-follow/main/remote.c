@@ -2,6 +2,9 @@
 // the broadcast address over ESP-NOW (tr_remote.h): 50 times a second while
 // its KEY1 is held ("live"), 5 times a second while it is up (hold still).
 //
+// Paired (tr_remote): the stick is an encrypted peer, and messages from any
+// other address are dropped ("other" on GET /). Not paired: any remote.
+//
 // The ESP-NOW callback runs in the Wi-Fi task, so it only checks the message
 // and keeps the newest one. The face task moves the servos (remote_step), at
 // its own 15 frames a second, the same way the radar does.
@@ -36,7 +39,7 @@ static const char *TAG = "remote";
 static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 static tr_remote_msg_t last;
 static int64_t last_at = -1, live_at = -1;
-static uint32_t received, lost, bad;
+static uint32_t received, lost, bad, other;
 static uint16_t next_seq;
 static bool have_seq;
 static float sent_yaw = NAN, sent_pitch = NAN;
@@ -44,6 +47,12 @@ static float sent_yaw = NAN, sent_pitch = NAN;
 static void on_recv(const esp_now_recv_info_t *info, const uint8_t *data, int len)
 {
     tr_remote_msg_t m;
+    if (!tr_remote_from_peer(info->src_addr)) {
+        portENTER_CRITICAL(&lock);
+        other++;
+        portEXIT_CRITICAL(&lock);
+        return;
+    }
     if (len != sizeof m) {
         portENTER_CRITICAL(&lock);
         bad++;
@@ -74,6 +83,8 @@ static void on_recv(const esp_now_recv_info_t *info, const uint8_t *data, int le
 esp_err_t remote_start(void)
 {
     ESP_RETURN_ON_ERROR(esp_now_init(), TAG, "ESP-NOW");
+    uint8_t stick[6];
+    ESP_RETURN_ON_ERROR(tr_remote_setup(true, stick), TAG, "pairing");
     ESP_RETURN_ON_ERROR(esp_now_register_recv_cb(on_recv), TAG, "receive");
     ESP_LOGI(TAG, "listening for the StickS3 remote");
     return ESP_OK;
@@ -127,7 +138,7 @@ void remote_step(int64_t now)
 void remote_status(char *text, size_t size)
 {
     portENTER_CRITICAL(&lock);
-    const uint32_t r = received, l = lost, b = bad;
+    const uint32_t r = received, l = lost, b = bad, o = other;
     const int64_t at = last_at, live = live_at;
     portEXIT_CRITICAL(&lock);
     const int64_t now = esp_timer_get_time();
@@ -135,6 +146,7 @@ void remote_status(char *text, size_t size)
                         : live >= 0 && now - live < TR_REMOTE_TIMEOUT_MS * 1000LL ? "live"
                         : now - at < ACTIVE_US                                    ? "on, holding"
                                                                                   : "off";
-    snprintf(text, size, "remote: %s, %lu received, %lu lost, %lu bad\n", state, (unsigned long)r,
-             (unsigned long)l, (unsigned long)b);
+    snprintf(text, size, "remote: %s, %s, %lu received, %lu lost, %lu bad, %lu from others\n",
+             state, tr_remote_paired() ? "paired, encrypted" : "not paired", (unsigned long)r,
+             (unsigned long)l, (unsigned long)b, (unsigned long)o);
 }

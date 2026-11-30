@@ -39,11 +39,27 @@ On the screen, a dot shows the tilt in a square that goes to 45 degrees. The dot
 
 The message is in [tr_remote](../../../components/tr_remote/include/tr_remote.h), so the robot side can use the same header. It is 10 bytes: a magic number, a version, a "live" flag, a sequence number, and roll and pitch in hundredths of a degree (up to ±60 degrees).
 
-- It goes to the broadcast address, on the channel the Wi-Fi is on. Both the stick and StackChan stay on the home network.
+- It goes out on the channel the Wi-Fi is on. Both the stick and StackChan stay on the home network.
 - While KEY1 is held it sends 50 messages a second with the "live" flag. While KEY1 is up it sends 5 a second without the flag, which means "hold still".
 - It sends angles, not servo positions. Each robot maps them to its own joints and limits.
 - The robot must stop following when nothing comes for 300 ms (`TR_REMOTE_TIMEOUT_MS`).
-- The messages are not encrypted or signed yet. Anyone nearby with an ESP32 could send the same messages.
+
+## Pairing
+
+The stick and StackChan are paired: the stick sends only to StackChan, encrypted, and StackChan takes messages only from the stick. Pairing uses ESP-NOW's own encryption, with two 16-byte keys (a primary key and a key for the pair) and the Wi-Fi MAC address of each side. They are set at build time (see [tr_remote's Kconfig](../../../components/tr_remote/Kconfig)), from these lines in the env file:
+
+```
+REMOTE_PMK=<32 hex digits>
+REMOTE_LMK=<32 hex digits>
+REMOTE_ROBOT_MAC=aa:bb:cc:dd:ee:ff
+REMOTE_STICK_MAC=aa:bb:cc:dd:ee:ff
+```
+
+Both firmwares need the same four values. Make the keys with `openssl rand -hex 16`, and keep them out of git, like the Wi-Fi password. Without them, the build still works, but not paired: the stick sends to the broadcast address without encryption, and the robot takes any remote.
+
+Paired, StackChan confirms each message, so the remote's screen says **robot ok** (green) or **no robot** (red).
+
+We checked on the robot that it drops other messages: a test firmware on the stick sent 171 messages without encryption to StackChan, with the stick's own address. StackChan took none of them. ESP-NOW drops them before our code sees them. (The robot's radio still confirms each one, so a confirmation alone does not prove the robot took it.)
 
 The IMU is read every 20 ms (`CONFIG_TR_STICK_IMU_MS=20`, 100 ms in 01-ota) and smoothed with a simple low-pass filter. The angles come from the accelerometer only, so turning the stick flat on a table (yaw) does nothing.
 
@@ -52,16 +68,17 @@ The IMU is read every 20 ms (`CONFIG_TR_STICK_IMU_MS=20`, 100 ms in 01-ota) and 
 | | |
 | --- | --- |
 | `GET /` | tr_ota's status, with a battery line and a remote line |
-| `GET /api/remote` | `on`, `live`, `roll`, `pitch`, `sent`, `failed`, `channel` as JSON |
+| `GET /api/remote` | `on`, `live`, `roll`, `pitch`, `sent`, `failed`, `channel`, `paired`, `acked`, `missed`, `link` as JSON |
 | `POST /update` | A new app, with the token, as in 01-ota |
 
 ## Build and flash
 
 ```bash
-WIFI_ENV=path/to/wifi.env scripts/build.sh examples/sticks3/02-remote
+cat path/to/wifi.env path/to/remote.env > /tmp/pair.env   # Wi-Fi + the pairing lines
+WIFI_ENV=/tmp/pair.env scripts/build.sh examples/sticks3/02-remote
 curl -m 300 -H "X-Token: <token>" --data-binary @examples/sticks3/02-remote/build/remote.bin http://sticks3.local/update
 ```
 
 It uses the same name (`sticks3`), partition table and token as 01-ota, so you can switch between the two over Wi-Fi. To go back, send `examples/sticks3/01-ota/build/ota.bin` the same way.
 
-Tested on the stick on 2026-11-30: it came back valid after the update, KEY2 stepped through the apps, KEY1 made the remote live, and about 440 messages went out with no errors. With StackChan on 15-follow, the head followed the stick, and 2000 messages came in with none lost.
+Tested on the stick on 2026-11-30: it came back valid after the update, KEY2 stepped through the apps, KEY1 made the remote live, and about 440 messages went out with no errors. With StackChan on 15-follow, the head followed the stick, and 2000 messages came in with none lost. Paired and encrypted, 1242 messages came in with none lost.

@@ -5,7 +5,10 @@
 // itself after 2 min without KEY1.
 //
 // ESP-NOW goes out on the channel the Wi-Fi is on, so a robot on the same
-// home network gets it and keeps its Wi-Fi.
+// home network gets it and keeps its Wi-Fi. Paired (tr_remote), it goes only
+// to the robot, encrypted, and the robot confirms each message: the screen
+// shows whether it hears the stick. Not paired, it goes to the broadcast
+// address.
 #include "remote.h"
 #include <math.h>
 #include <stdio.h>
@@ -31,7 +34,10 @@ static const char *TAG = "remote";
 // tr_stick's turn 3), -1 the other end.
 #define NOSE 1
 
-static const uint8_t BROADCAST[6] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
+#define LINK_US 500000 // the link is up if the robot confirmed a message this recently
+
+static uint8_t dest[6];
+static int64_t last_ack = -1;
 static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 static remote_state_t state;
 static int64_t last_key; // ms, the last time KEY1 was down or the remote turned on
@@ -95,7 +101,7 @@ static void remote_task(void *arg)
                 .roll_cdeg = cdeg(roll),
                 .pitch_cdeg = cdeg(pitch),
             };
-            err = esp_now_send(BROADCAST, (const uint8_t *)&msg, sizeof msg);
+            err = esp_now_send(dest, (const uint8_t *)&msg, sizeof msg);
         }
 
         portENTER_CRITICAL(&lock);
@@ -103,6 +109,7 @@ static void remote_task(void *arg)
         state.roll = roll;
         state.pitch = pitch;
         state.channel = ch;
+        state.link = state.paired && last_ack >= 0 && now * 1000 - last_ack < LINK_US;
         if (send) {
             if (err == ESP_OK) {
                 state.sent++;
@@ -114,16 +121,29 @@ static void remote_task(void *arg)
     }
 }
 
+// In the Wi-Fi task, after each message. Only a message to one address gets
+// a confirmation; to the broadcast address it is always "success".
+static void on_sent(const esp_now_send_info_t *info, esp_now_send_status_t status)
+{
+    const int64_t now = esp_timer_get_time();
+    portENTER_CRITICAL(&lock);
+    if (state.paired) {
+        if (status == ESP_NOW_SEND_SUCCESS) {
+            state.acked++;
+            last_ack = now;
+        } else {
+            state.missed++;
+        }
+    }
+    portEXIT_CRITICAL(&lock);
+}
+
 esp_err_t remote_start(void)
 {
     ESP_RETURN_ON_ERROR(esp_now_init(), TAG, "ESP-NOW");
-    esp_now_peer_info_t peer = {
-        .channel = 0, // the channel the Wi-Fi is on now
-        .ifidx = WIFI_IF_STA,
-        .encrypt = false,
-    };
-    memcpy(peer.peer_addr, BROADCAST, sizeof BROADCAST);
-    ESP_RETURN_ON_ERROR(esp_now_add_peer(&peer), TAG, "broadcast peer");
+    ESP_RETURN_ON_ERROR(tr_remote_setup(false, dest), TAG, "pairing");
+    state.paired = tr_remote_paired();
+    ESP_RETURN_ON_ERROR(esp_now_register_send_cb(on_sent), TAG, "send callback");
     xTaskCreate(remote_task, "remote", 3072, NULL, 6, NULL);
     ESP_LOGI(TAG, "ready");
     return ESP_OK;
@@ -149,11 +169,14 @@ void remote_status(char *text, size_t size)
 {
     remote_state_t r;
     remote_get(&r);
-    snprintf(text, size, "remote: %s, roll %.1f, pitch %.1f, %lu sent, %lu failed, channel %d\n",
+    snprintf(text, size,
+             "remote: %s, %s, roll %.1f, pitch %.1f, %lu sent, %lu failed, %lu confirmed, %lu not, "
+             "channel %d\n",
              r.live ? "live"
              : r.on ? "on"
                     : "off",
-             r.roll, r.pitch, (unsigned long)r.sent, (unsigned long)r.failed, r.channel);
+             r.paired ? "paired, encrypted" : "not paired", r.roll, r.pitch, (unsigned long)r.sent,
+             (unsigned long)r.failed, (unsigned long)r.acked, (unsigned long)r.missed, r.channel);
 }
 
 // Only reads, so no token, like GET /.
@@ -161,12 +184,14 @@ static esp_err_t remote_get_http(httpd_req_t *req)
 {
     remote_state_t r;
     remote_get(&r);
-    char json[200];
+    char json[300];
     int n = snprintf(json, sizeof json,
                      "{\"on\":%s,\"live\":%s,\"roll\":%.1f,\"pitch\":%.1f,\"sent\":%lu,\"failed\":%"
-                     "lu,\"channel\":%d}",
+                     "lu,\"channel\":%d,\"paired\":%s,\"acked\":%lu,\"missed\":%lu,\"link\":%s}",
                      r.on ? "true" : "false", r.live ? "true" : "false", r.roll, r.pitch,
-                     (unsigned long)r.sent, (unsigned long)r.failed, r.channel);
+                     (unsigned long)r.sent, (unsigned long)r.failed, r.channel,
+                     r.paired ? "true" : "false", (unsigned long)r.acked, (unsigned long)r.missed,
+                     r.link ? "true" : "false");
     httpd_resp_set_type(req, "application/json");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     return httpd_resp_send(req, json, n);
