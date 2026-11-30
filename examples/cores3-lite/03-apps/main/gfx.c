@@ -5,7 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "esp_heap_caps.h"
-#include "font5x7.h"
+#include "font_inter.h"
 #include "tr_board.h"
 
 uint16_t *gfx;
@@ -120,30 +120,69 @@ void gfx_line(int x0, int y0, int x1, int y1, int t, uint16_t c)
     }
 }
 
+// Text: Inter, antialiased (font_inter.h, made by fonts/make_fonts.py).
+static const font_t *font_for(int scale)
+{
+    return scale >= 6 ? &inter_6 : scale >= 4 ? &inter_4 : scale >= 2 ? &inter_2 : &inter_1;
+}
+
+static const font_glyph_t *glyph_for(const font_t *f, char ch)
+{
+    const char *at = strchr(f->chars, ch);
+    if (!at || !ch) {
+        at = strchr(f->chars, '?');
+    }
+    return at ? &f->glyphs[at - f->chars] : NULL;
+}
+
 int gfx_text_width(int scale, const char *text)
 {
-    const int n = (int)strlen(text);
-    return n ? n * 6 * scale - scale : 0;
+    const font_t *f = font_for(scale);
+    int w = 0;
+    for (const char *p = text; *p; p++) {
+        const font_glyph_t *g = glyph_for(f, *p);
+        w += g ? g->advance : 0;
+    }
+    return w;
+}
+
+// Mixes fg into the canvas pixel by a / 15. Both in the screen's byte order.
+static inline uint16_t blend(uint16_t bg, int fr, int fg_, int fb, int a)
+{
+    const uint16_t v = (uint16_t)(bg >> 8 | bg << 8);
+    const int r = (v >> 11) + ((fr - (v >> 11)) * a + 7) / 15;
+    const int g = (v >> 5 & 63) + ((fg_ - (v >> 5 & 63)) * a + 7) / 15;
+    const int b = (v & 31) + ((fb - (v & 31)) * a + 7) / 15;
+    const uint16_t out = (uint16_t)(r << 11 | g << 5 | b);
+    return (uint16_t)(out >> 8 | out << 8);
 }
 
 int gfx_text(int x, int y, int scale, uint16_t fg, int bg, const char *text)
 {
-    for (const char *p = text; *p; p++, x += 6 * scale) {
-        unsigned char ch = (unsigned char)*p;
-        if (ch < FONT_FIRST || ch > FONT_LAST) {
-            ch = '?';
+    const font_t *f = font_for(scale);
+    const uint16_t v = (uint16_t)(fg >> 8 | fg << 8);
+    const int fr = v >> 11, fgr = v >> 5 & 63, fb = v & 31;
+    for (const char *p = text; *p; p++) {
+        const font_glyph_t *g = glyph_for(f, *p);
+        if (!g) {
+            continue;
         }
         if (bg >= 0) {
-            gfx_rect(x, y, 6 * scale, 8 * scale, (uint16_t)bg);
+            gfx_rect(x, y, g->advance, 8 * scale, (uint16_t)bg);
         }
-        const uint8_t *glyph = &font5x7[(ch - FONT_FIRST) * 5];
-        for (int col = 0; col < 5; col++) {
-            for (int row = 0; row < 8; row++) {
-                if (glyph[col] >> row & 1) {
-                    gfx_rect(x + col * scale, y + row * scale, scale, scale, fg);
+        const uint8_t *d = f->data + g->offset;
+        const int gx = x + g->dx, gy = y + f->baseline + g->dy;
+        for (int j = 0, i = 0; j < g->h; j++) {
+            for (int k = 0; k < g->w; k++, i++) {
+                const int a = i & 1 ? d[i >> 1] & 15 : d[i >> 1] >> 4;
+                const int px = gx + k, py = gy + j;
+                if (a && (unsigned)px < GFX_W && (unsigned)py < GFX_H) {
+                    uint16_t *c = &gfx[py * GFX_W + px];
+                    *c = a == 15 ? fg : blend(*c, fr, fgr, fb, a);
                 }
             }
         }
+        x += g->advance;
     }
     return x;
 }

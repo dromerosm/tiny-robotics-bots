@@ -40,8 +40,10 @@ void gfx_ring(int cx, int cy, int r, int t, uint16_t c);
 void gfx_arc(int cx, int cy, int r, int t, int from, int to, uint16_t c);
 void gfx_line(int x0, int y0, int x1, int y1, int t, uint16_t c); // round ends
 
-// Text with the 5x7 font. Each character is 6 x 8 cells of scale pixels.
-// bg = -1: no background.
+// Text in Inter, antialiased, at scale 1, 2, 4 or 6 (11, 17, 34 and 52 px;
+// scale 6 has only capitals and digits). y is the top of a text box 8 * scale
+// high, as with the old 5x7 font. bg = -1: no background. Returns the x after
+// the text.
 int gfx_text(int x, int y, int scale, uint16_t fg, int bg, const char *text);
 int gfx_text_width(int scale, const char *text);
 // Centered on cx.

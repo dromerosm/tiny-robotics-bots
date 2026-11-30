@@ -103,7 +103,8 @@ The audio keeps up in real time (312 of 312 frames per 10 s); the canceller take
 
 | File | |
 | --- | --- |
-| `gfx.c` | A 320 × 240 canvas in PSRAM, in the screen's byte order: rectangles, circles, arcs, thick lines, and text of any size with tr_board's 5x7 font. Whole rows go to the screen with `tr_lcd_blit` |
+| `gfx.c` | A 320 × 240 canvas in PSRAM, in the screen's byte order: rectangles, circles, arcs, thick lines, and antialiased text in Inter. Whole rows go to the screen with `tr_lcd_blit` |
+| `font_inter.h` | Inter as 4-bit bitmaps, one font per text scale: 11, 17, 34 and 52 px (the biggest has only capitals and digits), about 58 KB. Digits are tabular, so numbers do not move. Made by `fonts/make_fonts.py` from Inter 4.001; Inter is under the SIL Open Font License (`fonts/OFL.txt`) |
 | `ui.c` | The menu, the icons, and one task that reads the touch every 20 ms and turns presses into taps and swipes |
 | `app_status.c`, `app_wifi.c`, `app_photo.c` | The three apps |
 | `sensors.c` | Accel, gyro, light and proximity for the apps: one I2C transfer per read, on its own handles at 400 kHz |

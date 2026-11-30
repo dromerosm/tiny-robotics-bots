@@ -88,9 +88,14 @@ static void row(int i, const char *name, const char *value, bool toggle)
     if (toggle) {
         ui_button(MINUS_X, y + 2, PLUS_X + BTN_W - MINUS_X, ROW_H - 4, value, false);
     } else {
-        ui_button(MINUS_X, y + 2, BTN_W, ROW_H - 4, "-", false);
+        // Minus and plus as bars: in Inter they are too thin for a button.
+        const int cy = y + ROW_H / 2;
+        ui_button(MINUS_X, y + 2, BTN_W, ROW_H - 4, "", false);
+        gfx_rect(MINUS_X + BTN_W / 2 - 7, cy - 1, 14, 3, C_WHITE);
         gfx_text_center((MINUS_X + BTN_W + PLUS_X) / 2, y + 6, 2, C_INK, -1, value);
-        ui_button(PLUS_X, y + 2, BTN_W, ROW_H - 4, "+", false);
+        ui_button(PLUS_X, y + 2, BTN_W, ROW_H - 4, "", false);
+        gfx_rect(PLUS_X + BTN_W / 2 - 7, cy - 1, 14, 3, C_WHITE);
+        gfx_rect(PLUS_X + BTN_W / 2 - 1, cy - 7, 3, 14, C_WHITE);
     }
 }
 
