@@ -194,6 +194,7 @@ static void enter(void)
 
 static void leave(void)
 {
+    ui_keep_awake(false);
     if (mode == BOOTH || mode == COUNTDOWN || mode == REVIEW) {
         camera_off();
     }
@@ -247,10 +248,12 @@ static void touch(ui_event_t e, int x, int y)
             if (ui_hit(x, y, BTN_X, SLIDE_Y, BTN_W, BTN_H)) {
                 sound_click();
                 mode = SLIDE;
+                ui_keep_awake(true); // watched, not touched
                 draw_slide();
             } else if (ui_hit(x, y, BTN_X, BOOTH_Y, BTN_W, BTN_H)) {
                 sound_click();
                 mode = BOOTH;
+                ui_keep_awake(true);
                 camera_on();
                 draw_booth();
             }

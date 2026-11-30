@@ -30,3 +30,9 @@ bool ui_hit(int x, int y, int bx, int by, int bw, int bh);
 
 // Back to the menu (also what the back arrow does).
 void ui_home(void);
+
+// The screen turns off after UI_SCREEN_OFF_S seconds with no touch, and a
+// touch turns it on (that touch does nothing else). An app that is watched
+// without touching (the slideshow, the photo booth) keeps it on meanwhile.
+#define UI_SCREEN_OFF_S 60
+void ui_keep_awake(bool on);

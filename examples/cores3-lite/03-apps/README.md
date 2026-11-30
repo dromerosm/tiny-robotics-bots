@@ -10,6 +10,10 @@ A small menu on the CoreS3 Lite's screen, with three apps. Touch to open one; th
 
 The menu shows the time, the Wi-Fi signal and the battery at the bottom.
 
+**Screen off:** after 60 s with no touch the screen turns off (panel asleep, backlight off). A touch turns it on again, and that touch does nothing else, so it cannot open an app by mistake. The slideshow and the photo booth keep the screen on, since they are watched, not touched. While the screen is off the touch is read every 100 ms instead of 20, so the chip can sleep longer in low power mode.
+
+**Low power** (in Status) sets the CPU between 40 and 80 MHz, with light sleep when no task has work; Wi-Fi stays connected in modem sleep. It does not touch the screen. The AXP2101 has no battery current reading, so we have not measured what it saves.
+
 ## The photos
 
 The photos are never built into the app or kept in git. They live in a flash partition of their own (`photos`, 1 MB, see `partitions.csv`), and `photos.sh` sends them over Wi-Fi:

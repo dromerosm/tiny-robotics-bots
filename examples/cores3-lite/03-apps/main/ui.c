@@ -18,6 +18,8 @@ static const app_t *apps[] = {&app_status, &app_wifi, &app_photo};
 #define APPS (sizeof(apps) / sizeof(apps[0]))
 static const app_t *open_app; // NULL: the menu
 static bool go_home;
+static volatile bool keep_awake;
+static volatile int64_t touched_at; // last touch, or when keep_awake ended
 
 // ---- icons, 64 x 64, drawn around their center ----
 
@@ -128,6 +130,12 @@ void ui_home(void)
     go_home = true;
 }
 
+void ui_keep_awake(bool on)
+{
+    keep_awake = on;
+    touched_at = esp_timer_get_time(); // the 60 s start again when it ends
+}
+
 static void open(const app_t *app)
 {
     if (open_app && open_app->leave) {
@@ -146,13 +154,35 @@ static void open(const app_t *app)
 
 static void ui_task(void *arg)
 {
-    bool down = false;
+    bool down = false, screen_on = true, waking = false;
     int x0 = 0, y0 = 0, x = 0, y = 0, pressed_tile = -1;
     int64_t bar_at = 0;
+    touched_at = esp_timer_get_time();
     menu_draw();
     for (;;) {
         int tx, ty;
         const bool now = tr_touch_read(&tx, &ty);
+        if (now) {
+            touched_at = esp_timer_get_time();
+        }
+        if (!screen_on) {
+            if (now) { // wake up; this touch does nothing else
+                tr_lcd_power(true);
+                gfx_flush_all(); // what was drawn while off was not sent
+                screen_on = true;
+                waking = true;
+                down = true;
+            } else {
+                vTaskDelay(pdMS_TO_TICKS(100)); // nothing to show: look less often
+            }
+            continue;
+        }
+        if (waking) { // the waking touch: wait for the finger to go up
+            waking = now;
+            down = now;
+            vTaskDelay(pdMS_TO_TICKS(20));
+            continue;
+        }
         if (now) {
             if (!down) { // finger down
                 x0 = tx;
@@ -185,6 +215,13 @@ static void ui_task(void *arg)
             pressed_tile = -1;
         }
         down = now;
+        if (!down && !keep_awake &&
+            esp_timer_get_time() - touched_at > UI_SCREEN_OFF_S * 1000000LL) {
+            ESP_LOGI(TAG, "screen off");
+            tr_lcd_power(false);
+            screen_on = false;
+            continue;
+        }
         if (go_home) {
             go_home = false;
             open(NULL);
