@@ -17,13 +17,17 @@
 #include "esp_check.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_flash.h"
 #include "esp_partition.h"
 #include "img_converters.h"
 #include "tr_ota.h"
 
 static const char *TAG = "photos";
-#define SLOT  0x26000
-#define MAGIC 0x31544850 // "PHT1"
+#define SLOT 0x26000
+// Where partitions.csv puts it: just after ota_1.
+#define PHOTOS_OFFSET 0xa00000
+#define PHOTOS_SIZE   0x100000
+#define MAGIC         0x31544850 // "PHT1"
 
 typedef struct {
     uint32_t magic;
@@ -167,7 +171,19 @@ esp_err_t photos_start(void)
     shot = heap_caps_malloc(PHOTO_BYTES, MALLOC_CAP_SPIRAM);
     part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, 0x40, "photos");
     if (!part) {
-        ESP_LOGW(TAG, "no photos partition: flash 03-apps over USB once (new partition table)");
+        // A board flashed with tr_ota's table (01-ota, 02-check, then this app
+        // over Wi-Fi) has no photos partition, but the flash after ota_1 is
+        // free. Declare the same partition there, so no USB flash is needed.
+        const esp_err_t err =
+            esp_partition_register_external(esp_flash_default_chip, PHOTOS_OFFSET, PHOTOS_SIZE,
+                                            "photos", ESP_PARTITION_TYPE_DATA, 0x40, &part);
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "no photos partition: %s", esp_err_to_name(err));
+            part = NULL;
+        }
+    }
+    if (!part) {
+        map = NULL;
     } else if (esp_partition_mmap(part, 0, part->size, ESP_PARTITION_MMAP_DATA, (const void **)&map,
                                   &map_handle) != ESP_OK) {
         ESP_LOGW(TAG, "could not map the photos partition");

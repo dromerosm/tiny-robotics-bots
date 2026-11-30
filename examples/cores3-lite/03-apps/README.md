@@ -33,17 +33,19 @@ It takes the first five pictures in the folder (JPG, HEIC, PNG...), turns each o
 WIFI_ENV=path/to/wifi.env scripts/build.sh examples/cores3-lite/03-apps
 ```
 
-**The first time, over USB:** this example has its own partition table (the `photos` partition), and a partition table only changes over USB. The merged image erases NVS, so the update token changes; the board prints the new one on the USB port.
+Send it over Wi-Fi as the other examples:
+
+```bash
+curl -m 300 -H "X-Token: <token>" --data-binary @examples/cores3-lite/03-apps/build/apps.bin http://cores3-lite.local/update
+```
+
+The `photos` partition is in this example's `partitions.csv`, but a board that came from 01-ota or 02-check still has tr_ota's table, and a partition table only changes over USB. So when the table has no `photos`, the app declares the same partition at run time, at the same place (`esp_partition_register_external` on the main flash, from 0xA00000, just after ota_1, where tr_ota's table leaves the flash free). No USB flash is needed, and the photos stay where they are if the board later gets this table over USB:
 
 ```bash
 esptool --port /dev/cu.usbmodem101 write-flash 0 out/cores3-lite-03-apps-esp32s3.bin
 ```
 
-After that, updates go over Wi-Fi as usual. The app slots are the same as in `components/tr_ota/partitions.csv`, so 01-ota and 02-check can still be sent over Wi-Fi, and the photos stay.
-
-```bash
-curl -m 300 -H "X-Token: <token>" --data-binary @examples/cores3-lite/03-apps/build/apps.bin http://cores3-lite.local/update
-```
+That merged image erases NVS, so the update token changes; the board prints the new one on the USB port. The app slots are the same as in tr_ota's table, so 01-ota and 02-check can still be sent over Wi-Fi.
 
 ## How it is made
 
