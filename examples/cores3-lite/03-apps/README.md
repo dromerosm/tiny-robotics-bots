@@ -18,7 +18,13 @@ The photos are never built into the app or kept in git. They live in a flash par
 examples/cores3-lite/03-apps/photos.sh path/to/photos
 ```
 
-It takes the first five pictures in the folder (JPG, HEIC, PNG...), turns each one the right way up, crops it to fill 320 × 240 with no stretching, and makes RGB565 in the screen's byte order. The board then shows them straight from flash, with no JPEG decoding and no copy. The script leaves a PNG of each one in `photocall-out/`, next to the folder, to check by eye. It needs the update token (`CORES3_LITE_OTA_TOKEN`, or `~/.secrets/cores3-lite.env`).
+It takes the first five pictures in the folder (JPG, HEIC, PNG...) and makes each one 320 × 240:
+
+- **People first.** `frame.swift` finds the faces with macOS Vision and takes the largest 4:3 window around the people, with room for hair and shoulders, a little above the middle. When they do not fit (two heads one above the other in a tall photo), they are shown whole, as large as the screen allows, on a blurred copy of the photo. A photo with no face is cropped in the middle (or, if it is tall, shown whole on a blurred copy).
+- **Color.** iPhone photos are Display P3, and the screen is close to sRGB, so the colors are turned into sRGB. After the big shrink (4032 to 320 pixels) the photo gets a little sharpening and a little more vibrance.
+- **No bands.** RGB565 keeps only 5, 6 and 5 bits, so the conversion uses 4 × 4 ordered dithering (Bayer): skies and skin stay smooth. The board does no work for it.
+
+The board shows the photos straight from flash, with no JPEG decoding and no copy. The script leaves a PNG of each one in `photocall-out/`, next to the folder, made from the RGB565 data, so it is what the screen will show. It needs the update token (`CORES3_LITE_OTA_TOKEN`, or `~/.secrets/cores3-lite.env`). On our five photos (2026-11-30) it found two faces in each and took about 8 s for all of them.
 
 | Endpoint | |
 | --- | --- |
