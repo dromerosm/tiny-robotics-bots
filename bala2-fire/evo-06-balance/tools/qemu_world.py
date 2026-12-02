@@ -15,10 +15,10 @@ world. It stands between the tool and the firmware:
 
     BALA2_KEY=<key> python3 qemu_world.py --robot 127.0.0.1:8099 --world rooms
     BALA2_HOST=127.0.0.1:8142 python3 explorer.py scan
+    python3 explorer_test.py --robot 127.0.0.1:8142      the whole test
 
 The firmware takes commands only with its key. It prints the key on the
 QEMU console at boot ("key ..."). Put it in BALA2_KEY for this script.
-    python3 explorer_test.py --robot 127.0.0.1:8142      the whole test
 
 The worlds and the sensor's cone are those of sim_robot.py. `--drift` and
 `--scale` give the robot's own numbers an error, as on the real floor: the
