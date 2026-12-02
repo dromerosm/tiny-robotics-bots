@@ -24,12 +24,29 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0 # the history, to see what changed
       - name: Tool versions match tools.env
         run: |
           . ./tools.env
           for wf in .github/workflows/ci.yml .github/workflows/release.yml; do
             grep -qF "container: $IDF_IMAGE" "$wf" || { echo "::error file=$wf::container image must be $IDF_IMAGE"; exit 1; }
           done
+      # The evos this change touches (scripts/changed-evos.sh): a small change
+      # builds only its own evo, a docs change none, a shared change all of them.
+      - name: List the evos to build
+        id: list
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event_name == 'push' && github.event.before || '' }}
+        run: |
+          echo "examples=$(scripts/changed-evos.sh "$BASE" | jq -R -s -c 'split("\n") | map(select(length > 0))')" >> "$GITHUB_OUTPUT"
+          if [ -z "$BASE" ] || [ "$BASE" = 0000000000000000000000000000000000000000 ] ||
+             ! git cat-file -e "$BASE^{commit}" 2>/dev/null ||
+             git diff --name-only "$BASE...HEAD" | grep -qE '^(parts/|tools\.env$|scripts/build-parts\.sh$|\.github/workflows/ci\.yml$)'; then
+            echo "parts=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "parts=false" >> "$GITHUB_OUTPUT"
+          fi
+          cat "$GITHUB_OUTPUT"
       - name: Format
         run: |
           pip install --quiet clang-format==18.1.8
@@ -38,18 +55,19 @@ jobs:
         run: scripts/test-host.sh
       # The virtual parts (Rust): host tests, then the WebAssembly build.
       # rustup is on the runner; the version comes from tools.env.
+      # Only when the parts (or the tools that build them) change, or on a
+      # manual run.
       - name: Parts
+        if: steps.list.outputs.parts == 'true'
         run: |
           . ./tools.env
           rustup toolchain install "$RUST_VERSION" --profile minimal --target wasm32-unknown-unknown
           scripts/build-parts.sh
-      - name: List examples
-        id: list
-        run: echo "examples=$(scripts/list-examples.sh | jq -R -s -c 'split("\n") | map(select(length > 0))')" >> "$GITHUB_OUTPUT"
 
   build:
     name: Build ${{ matrix.example }}
     needs: checks
+    if: needs.checks.outputs.examples != '[]'
     runs-on: ubuntu-latest
     container: espressif/idf:v6.1@sha256:81893c71bb5e570088901f21def8684c25cd2a9020281bd01b843a7655edb18c
     strategy:
@@ -75,25 +93,41 @@ jobs:
           path: out/*.bin
           if-no-files-found: error
 
+  # A required check: it always runs, so a failed build cannot pass as
+  # "skipped". With no evo to build, it passes at once.
   smoke:
     name: Run in esp-emu
-    needs: build
+    needs: [checks, build]
+    if: always()
     runs-on: ubuntu-latest
     steps:
+      - name: The checks and the builds passed
+        env:
+          CHECKS: ${{ needs.checks.result }}
+          BUILD: ${{ needs.build.result }}
+        run: |
+          echo "checks: $CHECKS, build: $BUILD"
+          [ "$CHECKS" = success ] && { [ "$BUILD" = success ] || [ "$BUILD" = skipped ]; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.checks.outputs.examples != '[]'
         with:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.checks.outputs.examples != '[]'
         with:
           pattern: firmware-*
           path: out
           merge-multiple: true
       - name: Install esp-emu
+        if: needs.checks.outputs.examples != '[]'
         run: scripts/install-esp-emu.sh
       - name: Smoke tests
+        if: needs.checks.outputs.examples != '[]'
+        env:
+          EXAMPLES: ${{ needs.checks.outputs.examples }}
         run: |
           status=0
-          for example in $(scripts/list-examples.sh); do
+          for example in $(echo "$EXAMPLES" | jq -r '.[]'); do
             scripts/smoke.sh "$example" || status=1
           done
           exit $status
