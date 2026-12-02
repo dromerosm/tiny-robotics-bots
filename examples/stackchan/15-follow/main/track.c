@@ -36,7 +36,7 @@ static const char *TAG = "track";
 #define IDLE_PAUSE_US (20 * 1000 * 1000) // after a move from the page
 #define FOLLOW_DEAD   0.15f              // no move while the face is this close to the center
 // Degrees from the center to the edge of the frame. The camera sees about 47
-// degrees across and 37 up and down (10-track, from the GC0308's data), so
+// degrees across and 37 up and down (11-track, from the GC0308's data), so
 // half is 23.5 and 18.5. We use 90 % of that, as that view is a guess too.
 #define FOLLOW_YAW   21.0f
 #define FOLLOW_PITCH 16.5f

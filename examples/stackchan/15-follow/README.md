@@ -155,7 +155,7 @@ Not checked yet:
 
 ## The record (GET /track.csv)
 
-As in [10-track](../10-track#the-record-get-trackcsv): the last 16384 events, in PSRAM. A restart clears it. 15-follow adds these. They help to find out why the head moves so much before it centers a face:
+As in [11-track](../11-track#the-record-get-trackcsv): the last 16384 events, in PSRAM. A restart clears it. 15-follow adds these. They help to find out why the head moves so much before it centers a face:
 
 - `age_ms` on each find: how old the frame was when the find ended, from the camera's own time stamp (taken when the frame starts).
 - `pose` lines: where both servos really are, read at each find with a face that does not move the head. A failed read (the servos have no power) takes 10 ms, so the reads stop until the next move.
@@ -186,7 +186,7 @@ What it means:
 | --- | --- |
 | **A goal from where the head was when the camera took the frame.** The face task keeps the last 8 moves sent on each axis. For a frame taken before the last move ended, the goal is the head's place at that time (on a straight line between the move's start and end) plus the error. If the head stood still since, it is read from the servo, as before | So old frames no longer add a move that was already made |
 | **A brake.** A frame that sees the face in the dead zone, while the head still goes somewhere else, stops it where the face is. It can only cut a move short, never turn back | The first version could turn back, and yaw swung: 5.6 turns back a minute instead of 0.9 |
-| **18 and 12 degrees became 21 and 16.5.** That is 90 % of half the camera's view (about 47 by 37 degrees, see 10-track) | The old values were kept low on purpose so the head would stop short. With the goals above that is not needed |
+| **18 and 12 degrees became 21 and 16.5.** That is 90 % of half the camera's view (about 47 by 37 degrees, see 11-track) | The old values were kept low on purpose so the head would stop short. With the goals above that is not needed |
 | **The newest frame.** With 3 frames and `CAMERA_GRAB_LATEST`, the camera driver keeps up to 2 ready frames and hands out the older one first. The finder now takes any newer one and gives the old one back | Each frame reached the finder one frame (50 ms) late |
 | **Servo power off only after a minute with no face.** Before, it went off after each search look. In the rests only the torque goes off | Power on takes 0.86 s, and the face task waits for it: the eyes froze and the first turn toward a new face came late. Before: about 11 power-ons a minute. Now: none in the first minute |
 

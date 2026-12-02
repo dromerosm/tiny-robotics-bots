@@ -1,5 +1,5 @@
-// 11-track: 10-track with less power use. 10-track stays as it was, in case
-// this one has a problem.
+// 11-track: follow a face. 10-track, the first version, was merged into this
+// one (it is in the git history).
 //
 // The head follows the biggest face it sees (the eyes and mouth lead it), and
 // with no face it looks around for one. What changed from 10-track:
