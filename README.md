@@ -166,11 +166,11 @@ On every push and pull request, CI:
 
 1. checks C formatting (`clang-format` 18.1.8),
 2. runs the host unit tests,
-3. tests the virtual parts and builds them to WebAssembly,
+3. tests the virtual parts and builds them to WebAssembly, and checks the QEMU WebAssembly build for BALA2 Fire (cached until its recipe changes),
 4. builds every evo with the pinned ESP-IDF image,
 5. runs each evo that has a `smoke.env` in `esp-emu` and checks its output (it skips the chips esp-emu does not support).
 
-Tagged releases (`v*`) publish every firmware image (`<device>-evo-NN-<function>-<chip>.bin`), the virtual parts (`.wasm`), [LICENSE](LICENSE), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and SHA-256 checksums on the [Releases](https://github.com/dromerosm/tiny-robotics-bots/releases) page.
+Tagged releases (`v*`) publish every firmware image (`<device>-evo-NN-<function>-<chip>.bin`), the virtual parts (`.wasm`), QEMU for the browser (`qemu-esp32-wasm.tar.gz`), [LICENSE](LICENSE), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and SHA-256 checksums on the [Releases](https://github.com/dromerosm/tiny-robotics-bots/releases) page.
 
 ## Contributing
 

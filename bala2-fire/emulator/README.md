@@ -17,6 +17,7 @@ Only the scripts live in git. Everything they create goes to `.work/`, which is 
 ./build-native.sh      # build native QEMU (Linux, in Docker), as a baseline
 ./run-native.sh        # run hello_world in native QEMU
 ./build-wasm.sh        # build QEMU as WebAssembly (about 10 minutes the first time)
+./package-release.sh   # pack it into .work/release/qemu-esp32-wasm.tar.gz, as a release does
 ./run-wasm-node.sh     # run hello_world in the WebAssembly QEMU, under Node
 ```
 
@@ -80,7 +81,9 @@ QEMU properties (with `qom-get` and `qom-set`, over QMP or the monitor): on `/ma
 
 ## In the browser
 
-The website copies the files from `.work/wasm/` to its `/emulator/qemu/` folder, with the license and a source note.
+`build-wasm.sh` writes the build to `.work/wasm/`. `package-release.sh` packs it into one file, `qemu-esp32-wasm.tar.gz`, with the ESP32 ROMs, QEMU's license (`COPYING`) and `SOURCE.txt` (the exact source commit and the build recipe).
+
+Each release of this repo ships that file, listed in `SHA256SUMS`. CI builds it too, with a cache that only rebuilds when `versions.env` or `build-wasm.sh` changes. The website takes the file from a release and serves it at `/emulator/qemu/`, so it never builds QEMU itself.
 
 The page needs cross-origin isolation, because QEMU uses threads. It sends `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`. It works in recent Chrome, Edge, Firefox and Safari.
 
@@ -88,7 +91,7 @@ We first used `COEP: credentialless`, but Safari does not support it. Safari ign
 
 ## Versions
 
-Pinned in `versions.env`. The QEMU source is our public fork [dromerosm/eink-qemu](https://github.com/dromerosm/eink-qemu) of [eink-qemu](https://github.com/serialx/eink-qemu), at a fixed commit of branch `bala2-fire-devices`. It is upstream QEMU 11.1.2 with Espressif's ESP32 models and Kohei Tokunaga's WebAssembly backend ([qemu-wasm](https://github.com/ktock/qemu-wasm)), plus our changes above. QEMU is GPLv2: the site serves the license, the exact source link and a list of our changes in `/emulator/qemu/`. A new commit must be pushed to the fork before the site serves a build of it.
+Pinned in `versions.env`. The QEMU source is our public fork [dromerosm/eink-qemu](https://github.com/dromerosm/eink-qemu) of [eink-qemu](https://github.com/serialx/eink-qemu), at a fixed commit of branch `bala2-fire-devices`. It is upstream QEMU 11.1.2 with Espressif's ESP32 models and Kohei Tokunaga's WebAssembly backend ([qemu-wasm](https://github.com/ktock/qemu-wasm)), plus our changes above. QEMU is GPLv2: the release file carries the license, the exact source link and a list of our changes (`SOURCE.txt`), and the site serves them in `/emulator/qemu/`. Push a new commit to the fork before a release builds it.
 
 To work on the fork, change `.work/src/qemu` (a checkout of the fork) and build it as it is with `QEMU_LOCAL=1 ./build-native.sh` or `QEMU_LOCAL=1 ./build-wasm.sh`. Without `QEMU_LOCAL`, the scripts check out the pinned commit and overwrite that tree.
 
