@@ -44,6 +44,9 @@ static void add_var(const char *name, volatile float *f, volatile int *i, float 
         vars[var_count] = (var_t){name, f, i, min, max, 0, true};
         vars[var_count].start = var_get(&vars[var_count]);
         var_count++;
+    } else {
+        // Raise MON_VARS: without this line the variable is silently missing
+        printf("mon: no room for %s (MON_VARS %d)\n", name, MON_VARS);
     }
 }
 
