@@ -37,7 +37,8 @@ QEMU for the classic ESP32, compiled to WebAssembly
 This archive holds QEMU, compiled to WebAssembly. The ESP32 emulator on
 https://robotics.diegoromero.es/emulator/ runs it.
 QEMU is free software under the GNU General Public License, version 2.
-The license is in COPYING, next to this file.
+The license text is in COPYING in this archive (the website serves it
+as LICENSE.txt, next to this file).
 
 Source code
 -----------
