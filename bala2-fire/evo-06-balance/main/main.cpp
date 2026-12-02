@@ -1030,6 +1030,7 @@ static void control_task(void *arg)
             if (lying && !busy) {
                 up_on = true;
                 up_kicks = up_swings = 0;
+                stop_request = false; // a "stop" from before (sent while it lay) does not count
                 mon_say("up: getting up\n");
             } else {
                 mon_say("up: only lying down, and not while it moves\n");
