@@ -43,6 +43,7 @@ face task:   track_step():  a face?      -> follow it (as in 15)
   - **Dark:** below 0.5 lux. On the first evening the sensor read 1 lux, and the camera still saw no false movement, so 3 lux (the first guess) was too strict.
   - **The light changed:** 1.5 times more or less than the last read, and at least 5 lux apart.
   - **Near:** proximity 150 above the lowest reading seen since boot (the reading with nothing in front).
+- **The camera view is a mirror.** Tap the left eye, as in 15. The picture is flipped left to right, so when you move right, you move right on the screen. Only the screen gets the flipped picture. The face finder and the movement use the frame as the camera gives it.
 - **Servo power.** As in 15, it goes off after a minute with no face. Here a turn toward movement counts too.
 
 ## Build

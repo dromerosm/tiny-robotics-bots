@@ -873,6 +873,21 @@ static void draw_exit_mark(camera_fb_t *fb)
     }
 }
 
+// Flip the frame left to right, so the camera view works like a mirror: you
+// move right, your picture moves right. Only for the screen; the finder and
+// the movement already used the frame as the camera gives it.
+static void mirror(camera_fb_t *fb)
+{
+    for (size_t y = 0; y < fb->height; y++) {
+        uint16_t *row = (uint16_t *)(fb->buf + y * fb->width * 2);
+        for (size_t l = 0, r = fb->width - 1; l < r; l++, r--) {
+            const uint16_t tmp = row[l];
+            row[l] = row[r];
+            row[r] = tmp;
+        }
+    }
+}
+
 void track_show(bool on)
 {
     if (!finder || on == show) {
@@ -915,7 +930,8 @@ void track_frame(void)
         draw_box(f.fb, &dead, CENTER_FG);
         draw_box(f.fb, &cross_h, CENTER_FG);
         draw_box(f.fb, &cross_v, CENTER_FG);
-        draw_exit_mark(f.fb);
+        mirror(f.fb);
+        draw_exit_mark(f.fb); // after the flip, so the X stays at the top right
         tr_lcd_blit(0, 0, f.fb->width, f.fb->height, f.fb->buf);
         esp_camera_fb_return(f.fb);
         // How many frames reach the screen, over 2 s, for GET /face.
