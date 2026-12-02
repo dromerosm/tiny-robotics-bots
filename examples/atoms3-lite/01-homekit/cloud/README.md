@@ -37,11 +37,14 @@ npx wrangler@4.135.0 dev
 
 ## Deploy
 
+`wrangler.jsonc` in git has placeholders. Copy it to `wrangler.local.jsonc` (git ignores it), put your own values there, and pass it with `-c`:
+
 ```bash
-npx wrangler@4.135.0 d1 create home-energy        # put its id in wrangler.jsonc
-npx wrangler@4.135.0 d1 migrations apply home-energy --remote
-npx wrangler@4.135.0 secret put INGEST_TOKEN
-npx wrangler@4.135.0 deploy
+cp wrangler.jsonc wrangler.local.jsonc            # then edit it
+npx wrangler@4.135.0 d1 create home-energy        # put its id in wrangler.local.jsonc
+npx wrangler@4.135.0 d1 migrations apply home-energy --remote -c wrangler.local.jsonc
+npx wrangler@4.135.0 secret put INGEST_TOKEN -c wrangler.local.jsonc
+npx wrangler@4.135.0 deploy -c wrangler.local.jsonc
 ```
 
 Then add a Cloudflare Access application for your domain, with a bypass for `/ingest`. Put your team URL in `ACCESS_TEAM` and its AUD tag in `ACCESS_AUD`. If you make the application again, its AUD changes, and `/api/*` answers 403 until you update it.
