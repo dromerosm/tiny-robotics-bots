@@ -56,7 +56,6 @@ static int16_t cdeg(float deg)
 static void remote_task(void *arg)
 {
     float ax = 0, ay = 0, az = 1;
-    uint16_t seq = 0;
     TickType_t wake = xTaskGetTickCount();
     for (uint32_t tick = 0;; tick++) {
         vTaskDelayUntil(&wake, pdMS_TO_TICKS(TICK_MS));
@@ -93,14 +92,12 @@ static void remote_task(void *arg)
         bool send = on && (live || tick % IDLE_EVERY == 0);
         esp_err_t err = ESP_OK;
         if (send) {
-            const tr_remote_msg_t msg = {
-                .magic = TR_REMOTE_MAGIC,
-                .version = TR_REMOTE_VERSION,
+            tr_remote_msg_t msg = {
                 .flags = live ? TR_REMOTE_LIVE : 0,
-                .seq = seq++,
                 .roll_cdeg = cdeg(roll),
                 .pitch_cdeg = cdeg(pitch),
             };
+            tr_remote_stamp(&msg); // magic, version, epoch and seq, against replays
             err = esp_now_send(dest, (const uint8_t *)&msg, sizeof msg);
         }
 

@@ -37,7 +37,10 @@ On the screen, a dot shows the tilt in a square that goes to 45 degrees. The dot
 
 ## What it sends
 
-The message is in [tr_remote](../../components/tr_remote/include/tr_remote.h), so the robot side can use the same header. It is 10 bytes: a magic number, a version, a "live" flag, a sequence number, and roll and pitch in hundredths of a degree (up to ±60 degrees).
+The message is in [tr_remote](../../components/tr_remote/include/tr_remote.h), so the robot side can use the same header. It is 14 bytes: a magic number, a version (2), a "live" flag, a sequence number, roll and pitch in hundredths of a degree (up to ±60 degrees), and an epoch.
+
+- `tr_remote_stamp()` fills the magic number, the version, the epoch and the sequence number. The epoch grows at each boot, and is saved in flash. The pair (epoch, sequence) only grows, so the robot can drop a frame that someone recorded and sends again (see [tr_remote](../../components/tr_remote/include/tr_remote.h)).
+- A stick with version 1 and a robot with version 2 do not talk. Flash the stick and StackChan (15-follow) together.
 
 - It goes out on the channel the Wi-Fi is on. Both the stick and StackChan stay on the home network.
 - While KEY1 is held it sends 50 messages a second with the "live" flag. While KEY1 is up it sends 5 a second without the flag, which means "hold still".

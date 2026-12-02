@@ -39,7 +39,7 @@ static const char *TAG = "remote";
 static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 static tr_remote_msg_t last;
 static int64_t last_at = -1, live_at = -1;
-static uint32_t received, lost, bad, other;
+static uint32_t received, lost, bad, other, replayed;
 static uint16_t next_seq;
 static bool have_seq;
 static float sent_yaw = NAN, sent_pitch = NAN;
@@ -60,22 +60,32 @@ static void on_recv(const esp_now_recv_info_t *info, const uint8_t *data, int le
         return;
     }
     memcpy(&m, data, sizeof m);
+    if (m.magic != TR_REMOTE_MAGIC || m.version != TR_REMOTE_VERSION) {
+        portENTER_CRITICAL(&lock);
+        bad++;
+        portEXIT_CRITICAL(&lock);
+        return;
+    }
+    // A frame recorded and sent again is dropped. Outside the lock: it may
+    // queue a flash write.
+    if (!tr_remote_fresh(&m)) {
+        portENTER_CRITICAL(&lock);
+        replayed++;
+        portEXIT_CRITICAL(&lock);
+        return;
+    }
     const int64_t now = esp_timer_get_time();
     portENTER_CRITICAL(&lock);
-    if (m.magic != TR_REMOTE_MAGIC || m.version != TR_REMOTE_VERSION) {
-        bad++;
-    } else {
-        if (have_seq && m.seq != next_seq) {
-            lost += (uint16_t)(m.seq - next_seq);
-        }
-        next_seq = m.seq + 1;
-        have_seq = true;
-        received++;
-        last = m;
-        last_at = now;
-        if (m.flags & TR_REMOTE_LIVE) {
-            live_at = now;
-        }
+    if (have_seq && m.seq != next_seq) {
+        lost += (uint16_t)(m.seq - next_seq);
+    }
+    next_seq = m.seq + 1;
+    have_seq = true;
+    received++;
+    last = m;
+    last_at = now;
+    if (m.flags & TR_REMOTE_LIVE) {
+        live_at = now;
     }
     portEXIT_CRITICAL(&lock);
 }
@@ -138,7 +148,7 @@ void remote_step(int64_t now)
 void remote_status(char *text, size_t size)
 {
     portENTER_CRITICAL(&lock);
-    const uint32_t r = received, l = lost, b = bad, o = other;
+    const uint32_t r = received, l = lost, b = bad, o = other, rp = replayed;
     const int64_t at = last_at, live = live_at;
     portEXIT_CRITICAL(&lock);
     const int64_t now = esp_timer_get_time();
@@ -146,7 +156,8 @@ void remote_status(char *text, size_t size)
                         : live >= 0 && now - live < TR_REMOTE_TIMEOUT_MS * 1000LL ? "live"
                         : now - at < ACTIVE_US                                    ? "on, holding"
                                                                                   : "off";
-    snprintf(text, size, "remote: %s, %s, %lu received, %lu lost, %lu bad, %lu from others\n",
+    snprintf(text, size,
+             "remote: %s, %s, %lu received, %lu lost, %lu bad, %lu replayed, %lu from others\n",
              state, tr_remote_paired() ? "paired, encrypted" : "not paired", (unsigned long)r,
-             (unsigned long)l, (unsigned long)b, (unsigned long)o);
+             (unsigned long)l, (unsigned long)b, (unsigned long)rp, (unsigned long)o);
 }
