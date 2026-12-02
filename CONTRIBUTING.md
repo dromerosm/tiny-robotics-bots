@@ -1,17 +1,17 @@
 # Contributing
 
-Thanks for your interest in Tiny Robotics examples. Fixes, improvements and new examples are welcome.
+Thanks for your interest in Tiny Robotics. Fixes, improvements and new evos are welcome.
 
 ## Ways to help
 
 - **Report a problem:** open an issue with the *Bug report* template.
-- **Suggest an example:** open an issue with the *Example request* template.
-- **Send a fix or an example:** open a pull request.
+- **Suggest an evo:** open an issue with the *Evo request* template.
+- **Send a fix or an evo:** open a pull request.
 
 ## Pull requests
 
 1. Fork the repository and create a branch from `main`.
-2. Follow the [example guidelines](docs/writing-examples.md).
+2. Follow [how to write an evo](docs/writing-evos.md).
 3. Run the checks locally:
    ```bash
    scripts/format.sh

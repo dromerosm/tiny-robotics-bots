@@ -1,0 +1,38 @@
+# StackChan
+
+A small desktop robot with a face on a screen and a head on two servos. Its controller is the StackChan Core (ESP32-S3, the same chips as a CoreS3). [M5Stack docs](https://docs.m5stack.com/en/StackChan)
+
+- Notes on the controller: [docs/stackchan-core.md](docs/stackchan-core.md)
+- Run firmware without the robot: [emulator/](emulator/README.md) (esp-emu, ESP32-S3)
+
+## Evos
+
+Each evo is one ESP-IDF project. It builds with `scripts/build.sh stackchan/<evo>`. The number goes up as the robot learns more. Gaps are numbers we no longer use.
+
+| Evo | What it does | Status | Shared code |
+| --- | --- | --- | --- |
+| [evo-01-hello](evo-01-hello) | Boots, prints chip details and a heartbeat, answers commands on the serial port | emulator-only | none |
+| [evo-02-console](evo-02-console) | A command line on the serial port, with ESP-IDF's `console` | emulator-only | none |
+| [evo-03-tasks](evo-03-tasks) | Three FreeRTOS tasks: read a sensor (simulated), filter, react | emulator-only | none |
+| [evo-04-face-emu](evo-04-face-emu) | A face and head moves on the emulator's virtual screen and servos | emulator-only | tr_emu |
+| [evo-05-ota](evo-05-ota) | Joins the home Wi-Fi and takes updates over the air, with rollback | tested on robot | tr_ota, tr_board, tr_web |
+| [evo-06-status](evo-06-status) | The robot's status on the real screen, and sleep when nobody uses it | tested on robot | tr_ota, tr_board, tr_web |
+| [evo-07-head-web](evo-07-head-web) | Moves the head from a web page the robot serves, or with `curl` | tested on robot | tr_ota, tr_board, tr_web |
+| [evo-08-face](evo-08-face) | The face on the real screen, a head that looks around, audio and camera views | tested on robot | tr_ota, tr_board, tr_web |
+| [evo-09-wifi-scan](evo-09-wifi-scan) | evo-08 without microphones and camera, plus a list of Wi-Fi networks | tested on robot | tr_ota, tr_board, tr_web |
+| 10 | Merged into evo-11 | retired | |
+| [evo-11-face-track](evo-11-face-track) | The head follows the biggest face, and searches the room when there is none | tested on robot | tr_ota, tr_board, tr_web |
+| [evo-12-talk](evo-12-talk) | A spoken talk with GPT-Live, full duplex, with echo cancelling | tested on robot | tr_ota, tr_board, tr_web |
+| 13 | Removed (home project) | retired | |
+| [evo-14-record](evo-14-record) | evo-12 plus a mode that records the room to R2 | tested on robot | tr_ota, tr_board, tr_web |
+| [evo-15-follow-talk](evo-15-follow-talk) | Follows your face, then stops to talk or record. Takes head moves from the StickS3 | **on the robot now** | tr_ota, tr_board, tr_web, tr_remote |
+| [evo-16-servo-console](evo-16-servo-console) | The head servos from the serial console, with the real driver | tested on robot | tr_ota, tr_board |
+| 17 | Removed (home project) | retired | |
+
+Status:
+- **emulator-only:** runs in the emulator. Not tried on the robot.
+- **tested on robot:** checked on our robot, as its README says.
+- **on the robot now:** what the robot runs today (checked on 2026-12-02).
+- **retired:** no longer here. The code is in the git history.
+
+The shared code is in [components/](../components). [workers/talk-key](../workers/talk-key) serves evo-12 to evo-15, and [workers/rec](../workers/rec) serves evo-14 and evo-15.

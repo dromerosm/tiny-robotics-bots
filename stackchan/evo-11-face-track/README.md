@@ -6,7 +6,7 @@ Tap the left eye to check it: the screen shows what the camera sees, with a gree
 
 Everything else stays as in 09: the face, the Wi-Fi list on the right eye, the status screen on the mouth, sleep after a minute with no touch on battery ([tr_board](../../components/tr_board#sleep)), updates over Wi-Fi ([tr_ota](../../components/tr_ota)) and the page at `http://stackchan.local/app` ([tr_web](../../components/tr_web)).
 
-This is the second version. The first one, 10-track, did the same with more battery. It was merged into this one on 2026-12-02, and its code is still in the git history. [Less battery](#less-battery-2026-11-02) lists what changed. Measurements below that do not say 11 were made with 10-track; the code they measure did not change.
+This is the second version. The first one, 10-track, did the same with more battery. It was merged into this one on 2026-12-02, and its code is still in the git history. [Less battery](#less-battery-2026-11-02) lists what changed. Measurements below that do not say 11 come from 10-track. The parts they measure did not change.
 
 | | |
 | --- | --- |
