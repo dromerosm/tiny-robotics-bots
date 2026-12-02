@@ -8,7 +8,7 @@
 //   GET  /sensors                       touch, motion, clock, power chip, temperature
 //   POST /tof?zone=8                    how wide the distance sensor looks, 4 to 16 (token needed)
 //   GET  /leds, POST /leds?color=ff8800&side=left|right|all   side LEDs (token needed)
-//   GET  /camera.jpg                    one camera frame, JPEG (CONFIG_TR_WEB_CAMERA)
+//   GET  /camera.jpg                    one camera frame, JPEG (CONFIG_TR_WEB_CAMERA, token needed)
 //   GET  /sleep                         awake or asleep, and the battery use
 //   POST /sleep?now=1|wake=1|after=60   sleep now, wake now, or the seconds before sleep (token
 //   needed) GET  /app                           a page with all of the above
@@ -299,6 +299,10 @@ static esp_err_t leds_post(httpd_req_t *req)
 // GET /camera.jpg: one frame from the camera, as JPEG. Starts the camera the first time.
 static esp_err_t camera_get(httpd_req_t *req)
 {
+    // A picture of the room is private: only someone with the token sees it.
+    if (!tr_ota_token_ok(req)) {
+        return ESP_OK; // it has sent the 403 answer
+    }
     if (tr_cam_start() != ESP_OK) {
         return send_error(req, "503 Service Unavailable", "no camera\n");
     }

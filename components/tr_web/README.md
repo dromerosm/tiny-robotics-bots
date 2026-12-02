@@ -26,7 +26,7 @@ ESP_ERROR_CHECK(tr_web_start());   // adds the endpoints, looks for the servos, 
 | `GET /sensors` | Head touch, screen touch, motion, clock, power chip, light and chip temperature (from `tr_board`). The page shows it every second |
 | `POST /tof?zone=8` | How wide the distance sensor on port A looks: a square of 4 (narrow, 15°) to 16 (wide, 27°) of its 16 × 16 detectors. Kept until the next restart. Token needed. `&col=4&row=11` moves the square off the middle (column 8, row 7), to look up to 7° to one side; the whole square must fit |
 | `GET /leds`, `POST /leds?color=ff8800&side=left` | The side LEDs: `left`, `right` or `all`, color as RRGGBB, `000000` is off. Token needed to change them. `409` if the battery is too low for their 5 V: plug in USB |
-| `GET /camera.jpg` | One camera frame as JPEG (320 x 240). Starts the camera the first time. Not there with `CONFIG_TR_WEB_CAMERA=n` |
+| `GET /camera.jpg` | One camera frame as JPEG (320 x 240). Starts the camera the first time. Token needed, in the `X-Token` header: a picture of the room is private. Not there with `CONFIG_TR_WEB_CAMERA=n` |
 | `GET /sleep` | Awake or asleep, the battery current, its average and the time left (the same lines as `GET /`) |
 | `POST /sleep?now=1`, `wake=1`, `after=60` | Sleep now, wake now, or the seconds with no touch before sleep (`0`: never), until the next restart. Token needed. `now=1&steps=0x01` sleeps with only some steps, to measure each one (see [tr_board](../tr_board#sleep)) |
 | `HEAD /camera.jpg` | 200 if the app has the camera, 404 if not. The page uses it to show or hide the camera card |
