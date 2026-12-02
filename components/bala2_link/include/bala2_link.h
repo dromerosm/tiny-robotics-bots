@@ -5,10 +5,14 @@
 // - is on the strongest home network set at build time, or on its own
 //   network (BALA2-xxxx, at 192.168.4.1) if none is in range
 // - is bala2.local (mDNS)
-// - takes commands and sends telemetry over UDP, port 4210
-// - takes a new app with POST /update (header "X-Token: <key>")
+// - takes commands and sends telemetry over UDP, port 4210, once the sender
+//   has given the key ("key <key>"; see CONFIG_BALA2_LINK_NEED_KEY)
+// - takes a new app with POST /update (header "X-Token: <token>"; the token
+//   is shown on the serial port only)
 // - serves the firmware's page on GET /, its state on GET /state and its
-//   commands on POST /cmd, if the firmware gives them
+//   commands on POST /cmd (header "X-Key: <key>"), if the firmware gives them
+// - answers 403 to a web request whose Host header is not the robot
+//   (bala2.local or its address), against DNS rebinding
 //
 // Safety: once a computer has talked to the robot over UDP, link_alive()
 // turns false if it is quiet for more than 1 second.
@@ -53,7 +57,8 @@ void link_guard(void);
 esp_err_t link_start(const link_callbacks_t *cb);
 
 // For the screen: the network name, the key (the own network's password and
-// the update token), the robot's address, and if it is on a home network.
+// the key for commands; not the update token), the robot's address, and if
+// it is on a home network.
 const char *link_ssid(void);
 const char *link_password(void);
 const char *link_ip(void);
@@ -66,7 +71,8 @@ int link_rssi(void);
 // On the ESP32 a press of the reset button reads as "power on".
 const char *link_last_restart(void);
 
-// Send one line to the computer that last talked to us over UDP (if any).
+// Send one line to the computer that gave the key last over UDP (with
+// CONFIG_BALA2_LINK_NEED_KEY off: that last talked to us), if any.
 void link_send(const char *line);
 
 // False if a computer was talking to us and has been quiet for 1 second.

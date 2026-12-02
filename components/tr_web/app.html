@@ -494,11 +494,21 @@ $("zoneset").onclick = async () => {
     $("msg").textContent = "Error: " + e.message;
   }
 };
-$("snap").onclick = () => {
-  $("cam").hidden = false;
-  $("cam").src = "/camera.jpg?t=" + Date.now();
+// The camera needs the token too, so the picture comes through fetch (an
+// <img> cannot send a header) and is shown from a blob.
+$("snap").onclick = async () => {
+  try {
+    const r = await fetch("/camera.jpg", { headers: { "X-Token": token.value }, cache: "no-store" });
+    if (!r.ok) throw new Error(r.status === 403 ? "wrong or missing token" : (await r.text()).trim());
+    const old = $("cam").src;
+    $("cam").src = URL.createObjectURL(await r.blob());
+    if (old.startsWith("blob:")) URL.revokeObjectURL(old);
+    $("cam").hidden = false;
+    $("msg").textContent = "";
+  } catch (e) {
+    $("msg").textContent = "No picture: " + e.message;
+  }
 };
-$("cam").onerror = () => { $("msg").textContent = "No picture: is there a camera?"; };
 // HEAD /camera.jpg answers 200 with the camera, 404 without it.
 fetch("/camera.jpg", { method: "HEAD" }).then((r) => { $("camcard").hidden = r.status === 404; }).catch(() => {});
 text("/leds").then(showLeds).catch(() => {});

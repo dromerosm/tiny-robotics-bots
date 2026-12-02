@@ -1,10 +1,10 @@
 // tr_ota: home Wi-Fi, updates over Wi-Fi and rollback. See include/tr_ota.h.
 #include "tr_ota.h"
+#include "tr_ota_parts.h"
 
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
-#include <strings.h>
 #include "esp_app_desc.h"
 #include "esp_check.h"
 #include "esp_event.h"
@@ -12,7 +12,6 @@
 #include "esp_log.h"
 #include "esp_netif.h"
 #include "esp_ota_ops.h"
-#include "esp_random.h"
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "esp_attr.h"
@@ -132,11 +131,6 @@ static void start_log(void)
     }
 }
 
-// GET /favicon.ico: the robot icon of robotics.diegoromero.es (an SVG, 0.5 KB).
-// Browsers ask for it anyway; a 404 would fill the log with warnings.
-extern const char favicon_start[] asm("_binary_favicon_svg_start");
-extern const char favicon_end[] asm("_binary_favicon_svg_end");
-
 // GET /apple-touch-icon.png: the same robot as a 180 x 180 PNG, made by
 // touch-icon.py. Safari asks for it (and for the "-precomposed" name) when
 // the page is saved to the home screen; it does not take an SVG.
@@ -148,13 +142,6 @@ static esp_err_t touch_icon_handler(httpd_req_t *req)
     httpd_resp_set_type(req, "image/png");
     httpd_resp_set_hdr(req, "Cache-Control", "max-age=86400");
     return httpd_resp_send(req, (const char *)touch_icon_start, touch_icon_end - touch_icon_start);
-}
-
-static esp_err_t favicon_handler(httpd_req_t *req)
-{
-    httpd_resp_set_type(req, "image/svg+xml");
-    httpd_resp_set_hdr(req, "Cache-Control", "max-age=86400");
-    return httpd_resp_send(req, favicon_start, favicon_end - favicon_start - 1); // no final 0
 }
 
 // GET /log: the ring, oldest first.
@@ -217,25 +204,7 @@ static void describe_app(char *text, size_t size)
 // shown only on the USB port, and flashing over USB erases it.
 static esp_err_t load_token(void)
 {
-    nvs_handle_t nvs;
-    esp_err_t err = nvs_open("ota", NVS_READWRITE, &nvs);
-    if (err != ESP_OK) {
-        return err;
-    }
-    size_t len = sizeof(token);
-    if (nvs_get_str(nvs, "token", token, &len) != ESP_OK) {
-        const char *chars = "abcdefghijkmnpqrstuvwxyz23456789";
-        for (int i = 0; i < 16; i++) {
-            token[i] = chars[esp_random() % strlen(chars)];
-        }
-        token[16] = 0;
-        err = nvs_set_str(nvs, "token", token);
-        if (err == ESP_OK) {
-            err = nvs_commit(nvs);
-        }
-    }
-    nvs_close(nvs);
-    return err;
+    return tr_ota_nvs_secret("ota", "token", token, sizeof(token) - 1);
 }
 
 static void on_wifi_event(void *arg, esp_event_base_t base, int32_t id, void *data)
@@ -368,34 +337,12 @@ static esp_err_t start_wifi(void)
 // browsers always send one.
 static bool host_ok(httpd_req_t *req)
 {
-    char host[72] = "";
-    const size_t len = httpd_req_get_hdr_value_len(req, "Host");
-    if (len == 0) {
-        return true;
-    }
-    if (len >= sizeof(host) ||
-        httpd_req_get_hdr_value_str(req, "Host", host, sizeof(host)) != ESP_OK) {
-        return false;
-    }
-    char *colon = strrchr(host, ':');
-    if (colon && host[0] != '[') {
-        *colon = 0; // drop the port
-    }
-    const size_t n = strlen(host);
-    if (n && host[n - 1] == '.') {
-        host[n - 1] = 0; // "bridge.local." is the same name
-    }
-    if (strcasecmp(host, HOSTNAME ".local") == 0 || strcmp(host, "localhost") == 0 ||
-        strcmp(host, "127.0.0.1") == 0) {
-        return true;
-    }
     esp_netif_ip_info_t ip = {0};
-    char mine[16];
+    char mine[16] = "";
     if (sta && esp_netif_get_ip_info(sta, &ip) == ESP_OK && ip.ip.addr) {
         snprintf(mine, sizeof(mine), IPSTR, IP2STR(&ip.ip));
-        return strcmp(host, mine) == 0;
     }
-    return false;
+    return tr_ota_host_is(req, HOSTNAME, mine);
 }
 
 // Every handler, ours and the example's, runs behind host_ok. The real handler
@@ -431,20 +378,8 @@ static esp_err_t register_guarded(const httpd_uri_t *uri)
 
 bool tr_ota_token_ok(httpd_req_t *req)
 {
-    // Check the length first: the server cuts a longer value to fit the
-    // buffer and still says ESP_OK, so "<token>x" would pass. Then compare
-    // every byte, so the time taken does not tell how much of it was right.
-    char given[sizeof(token)] = "";
-    const size_t len = strlen(token);
-    if (httpd_req_get_hdr_value_len(req, "X-Token") == len &&
-        httpd_req_get_hdr_value_str(req, "X-Token", given, sizeof(given)) == ESP_OK) {
-        unsigned char diff = 0;
-        for (size_t i = 0; i < len; i++) {
-            diff |= (unsigned char)(given[i] ^ token[i]);
-        }
-        if (diff == 0) {
-            return true;
-        }
+    if (tr_ota_header_is(req, "X-Token", token)) {
+        return true;
     }
     ESP_LOGW(TAG, "%s: 403, wrong or missing X-Token", req->uri);
     tr_ota_send_error(req, "403 Forbidden", "wrong or missing X-Token\n");
@@ -470,34 +405,10 @@ static esp_err_t update_handler(httpd_req_t *req)
     if (!tr_ota_token_ok(req)) {
         return ESP_OK;
     }
-    const esp_partition_t *slot = esp_ota_get_next_update_partition(NULL);
-    esp_ota_handle_t ota;
-    if (esp_ota_begin(slot, OTA_WITH_SEQUENTIAL_WRITES, &ota) != ESP_OK) {
-        ESP_LOGW(TAG, "update: could not start");
-        tr_ota_send_error(req, "500 Internal Server Error", "could not start the update\n");
-        return ESP_OK;
-    }
-    ESP_LOGI(TAG, "update: receiving %d bytes into %s", req->content_len, slot->label);
-    static char buf[4096];
-    int left = req->content_len;
-    while (left > 0) {
-        const int n = httpd_req_recv(req, buf, left < (int)sizeof(buf) ? left : sizeof(buf));
-        if (n == HTTPD_SOCK_ERR_TIMEOUT) {
-            continue;
-        }
-        if (n <= 0 || esp_ota_write(ota, buf, n) != ESP_OK) {
-            esp_ota_abort(ota);
-            ESP_LOGW(TAG, "update: %s after %d bytes", n <= 0 ? "connection lost" : "write failed",
-                     req->content_len - left);
-            tr_ota_send_error(req, "500 Internal Server Error", "update failed\n");
-            return ESP_OK;
-        }
-        left -= n;
-    }
-    // esp_ota_end() checks the image (chip, size, checksum) before we boot from it.
-    if (esp_ota_end(ota) != ESP_OK || esp_ota_set_boot_partition(slot) != ESP_OK) {
-        ESP_LOGW(TAG, "update: bad image");
-        tr_ota_send_error(req, "400 Bad Request", "bad image\n");
+    const char *status;
+    const char *problem = tr_ota_write_image(req, false, &status);
+    if (problem) {
+        tr_ota_send_error(req, status, problem);
         return ESP_OK;
     }
     httpd_resp_sendstr(req, "ok, restarting\n");
@@ -652,7 +563,7 @@ static esp_err_t start_http(void)
     register_guarded(&info);
     register_guarded(&log);
     const httpd_uri_t icon = {
-        .uri = "/favicon.ico", .method = HTTP_GET, .handler = favicon_handler};
+        .uri = "/favicon.ico", .method = HTTP_GET, .handler = tr_ota_favicon};
     register_guarded(&icon);
     const httpd_uri_t touch[] = {
         {.uri = "/apple-touch-icon.png", .method = HTTP_GET, .handler = touch_icon_handler},

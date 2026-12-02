@@ -88,6 +88,17 @@ The token is made at random on the first boot, after Wi-Fi starts (`esp_random()
 curl -H "X-Token: <token>" --data-binary @examples/stackchan/<example>/build/<project>.bin http://stackchan.local/update
 ```
 
+An empty image, or one larger than the app slot, gets 400 before the flash is touched. An upload that stalls ends after 3 receive timeouts in a row (30 s).
+
+## Shared with BALA2
+
+The checks above live in two small files, so [bala2_link](../bala2_link) uses the same code:
+
+- `tr_guard.c` (`tr_guard.h`): the `Host` check and the constant-time compare. It is plain C, with no ESP-IDF, so `scripts/test-host.sh` tests it on a computer (`tests/host/test_guard.c`).
+- `tr_ota_parts.c` (`tr_ota_parts.h`): read or make a secret in NVS, check `Host` or a secret header without sending an answer, write an app image to the next slot, and serve the page icon.
+
+A firmware that uses only these does not link `tr_ota.c`, so tr_ota's Wi-Fi task, web server and log stay out of it.
+
 ## Rollback
 
 An app on trial is marked valid once it has Wi-Fi, because the web server already runs. With no Wi-Fi within 60 seconds, it goes back to the old app. If it crashes before that, the bootloader goes back on the next boot. An app flashed over USB is not on trial.
