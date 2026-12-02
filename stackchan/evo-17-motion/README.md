@@ -75,6 +75,30 @@ The faces were 33 to 51 pixels wide in the frame, with scores of 0.69 to 1.0. It
 
 **Fewer frames per second, for less noise: not used.** In a dim room the camera already exposes each frame as long as it can (480 lines) and then adds gain, which is noise. With the frame made longer (10 frames per second, up to 960 lines, through `POST /cam`), the camera did use the longer time. But the noise stayed the same: 0.36 and 0.37 at 10 frames per second, 0.36 and 0.36 at 20. The light in the room changed during the test, so the contrast numbers do not compare. With no gain, and frames twice as old while the head follows a face, it stays at 20. **More light** helps the most, for the noise and for faces far away.
 
+## Smoother moves
+
+The head moved in jumps. The servos (SCS0009) move at one speed and stop hard: they have no ramp. And each follow move took 150 ms, while the next goal came about 180 ms later. So the head stopped and started about 5 times a second. Also, 19 % of the moves turned back, because the face's box moves about 2 degrees from frame to frame.
+
+What changed:
+
+- **Longer follow moves.** A follow move takes 250 ms or more. The next goal comes before it ends, so the head keeps moving.
+- **Part of the way.** Each move goes 65 % of the way to the face, not all of it. The box's noise moves the head less.
+- **Two dead zones.** The head starts to follow when the face is 0.15 from the center, and stops at 0.08.
+- **Slower turns toward movement:** 50 ms per degree, 400 ms or more, as 15's search looks.
+- **The torque stays on** for 10 s after a turn toward movement. Before, it went off 0.3 s after each turn, and the head sank. Holding costs about 15 mA (236 against 221 mA, a few readings).
+
+One minute with the new settings and one with the old, the same person moving the head the same way, about 1 m from the robot:
+
+| | New | Old |
+| --- | --- | --- |
+| Finds with a face | 464 | 463 |
+| Stops between moves | **17 a minute** | 83 a minute |
+| Moves that turn back | 5 % | 7 % |
+| Face error, yaw (median / 90 %) | 0.22 / 0.36 | 0.22 / 0.32 |
+| Face error, pitch (median / 90 %) | 0.08 / 0.21 | 0.08 / 0.20 |
+
+The face stays as centered as before, with a fifth of the stops. `POST /face?smooth=150,1,0.15` brings back the old way, to compare again.
+
 ## Build
 
 ```bash
@@ -94,6 +118,7 @@ Walk past the robot, or wave a hand at the side of its view: the head turns towa
 | Endpoint | What |
 | --- | --- |
 | `GET /face` | As in 15-follow, plus three lines. `zoom:` on or off, the finds with a face in the crop and in the whole frame, the scores, and the camera's noise. `movement:` turns made, turns skipped because it was too dark or something was near, frames skipped because the head slipped, the size of the last movement in cells, and the settings. `light:` lux, the sensor's two channels, the dark limit, proximity and the near limit |
+| `POST /face?smooth=250,0.65,0.08` | To compare follow settings until a restart: the shortest follow move in ms, the part of the way to the face each move goes, and where following stops |
 | `POST /face?zoom=0\|1&score=0.35,0.5` | To compare until a restart: the crop off or on, and the score each face model needs (MSR, MNP) |
 | `POST /face?motion=10,6,0.5,2500,30` | To try movement settings until a restart: the change that makes a cell count, the fewest cells that count, the lux below which the room is too dark, the wait in ms after the torque goes off, and how far above the empty reading proximity counts as near |
 | `POST /face?view=face\|status\|track` | Change the screen. No `radar` any more |
