@@ -1,6 +1,6 @@
 # rec: the robot's recordings in R2
 
-A small Cloudflare Worker for [14-record](../../examples/stackchan/14-record). The robot uploads what it records, and the Mac app ([tools/scribe](../../tools/scribe)) lists it and downloads it as WAV.
+A small Cloudflare Worker for [14-record](../../stackchan/evo-14-record). The robot uploads what it records, and the Mac app ([tools/scribe](../../tools/scribe)) lists it and downloads it as WAV.
 
 ```
 robot --PUT pieces of 10 s, X-Robot-Token--> Worker --> R2 bucket stackchan-rec (EU)

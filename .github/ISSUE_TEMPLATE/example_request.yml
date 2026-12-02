@@ -1,5 +1,5 @@
-name: Example request
-description: Suggest a new example or an improvement to one.
+name: Evo request
+description: Suggest a new evo or an improvement to one.
 labels: [example]
 body:
   - type: dropdown
@@ -16,7 +16,7 @@ body:
     id: idea
     attributes:
       label: What should it teach?
-      description: One idea per example. What would someone learn from it?
+      description: One idea per evo. What would someone learn from it?
     validations:
       required: true
   - type: textarea

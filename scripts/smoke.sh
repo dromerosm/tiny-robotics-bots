@@ -1,9 +1,9 @@
 #!/bin/sh
-# Run an example's image in esp-emu and check its output.
+# Run an evo's image in esp-emu and check its output.
 #
-#   scripts/smoke.sh examples/stackchan/01-hello
+#   scripts/smoke.sh stackchan/evo-01-hello
 #
-# The example's smoke.env says what to expect:
+# The evo's smoke.env says what to expect:
 #   EMU_CHIP   chip for esp-emu (empty: the emulator does not support it, skip)
 #   EXPECT     text that must appear in the output
 #   INJECT_ON  optional: when this text appears, send INJECT to UART0
@@ -13,7 +13,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-EXAMPLE="${1:?usage: scripts/smoke.sh examples/<robot>/<example>}"
+EXAMPLE="${1:?usage: scripts/smoke.sh <device>/evo-NN-<function>}"
 EXAMPLE="${EXAMPLE%/}"
 [ -f "$EXAMPLE/smoke.env" ] || { echo "skip: $EXAMPLE has no smoke.env"; exit 0; }
 EMU_CHIP="" EXPECT="" INJECT_ON="" INJECT="" TIMEOUT="20s"

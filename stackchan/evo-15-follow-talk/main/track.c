@@ -1,0 +1,864 @@
+// track: see track.h.
+//
+// One task, the finder, on core 1. It owns the camera and the face model:
+// it starts them when the face task wants to follow, and stops and frees
+// them for a talk or a recording. The echo canceller needs the same core,
+// and a talk needs the internal RAM, so only one of the two runs at a time.
+//
+// The face task calls track_step() every frame. It reads what the finder
+// found and moves the head: toward the face, or to a new spot when there
+// has been no face for a while. The rules and numbers are 11-track's. With
+// the camera view open (track_show), it also shows each frame with a box on
+// each face (track_frame).
+#include "track.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include "esp_camera.h"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "esp_random.h"
+#include "esp_timer.h"
+#include "events.h"
+#include "face.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/idf_additions.h"
+#include "freertos/queue.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
+#include "tr_board.h"
+#include "tr_screen.h"
+#include "tr_web.h"
+
+static const char *TAG = "track";
+
+#define IDLE_PAUSE_US (20 * 1000 * 1000) // after a move from the page
+#define FOLLOW_DEAD   0.15f              // no move while the face is this close to the center
+// Degrees from the center to the edge of the frame. The camera sees about 47
+// degrees across and 37 up and down (11-track, from the GC0308's data), so
+// half is 23.5 and 18.5. We use 90 % of that, as that view is a guess too.
+#define FOLLOW_YAW   21.0f
+#define FOLLOW_PITCH 16.5f
+#define MS_PER_DEG   25 // move time per degree: about 40 degrees per second
+#define MOVE_MIN_MS  150
+#define MOVE_MAX_MS  600
+#define YAW_SIGN     1.0f          // flip if the head turns away from the face
+#define PITCH_SIGN   (-1.0f)       // flip if the head looks away up or down
+#define LOST_US      (1000 * 1000) // no face for this long: the face is lost
+#define RELEASE_US   (2000 * 1000) // torque off after this long with no move
+// Servo power off only after this long with no face. Power on takes 0.86 s,
+// and the face task waits for it: the eyes stop and the first turn toward a
+// new face comes late. Before, the power went off after each search look.
+#define POWER_OFF_US      (60 * 1000 * 1000)
+#define SEARCH_AFTER_US   (5000 * 1000) // no face for this long: start searching
+#define SEARCH_YAW        70            // looks stay within +-70 degrees of yaw
+#define SEARCH_PITCH_LOW  5             // and 5 to 40 degrees of pitch
+#define SEARCH_PITCH_HIGH 40
+#define SEARCH_MIN_YAW    33            // a new look turns at least this far
+#define SEARCH_MIN_PITCH  26            // or tilts at least this far
+#define SEARCH_MAX_STEP   60            // but no look turns more than this
+#define SEARCH_MS_PER_DEG 50            // looks turn at about 20 degrees per second
+#define SEARCH_STAY_US    (3000 * 1000) // then it stays still this long
+#define SLOW_FIND_MS      400           // with no face: about 2 finds per second
+#define MOVE_MIN_MV       3600          // no head moves on a nearly empty battery
+#define HOME_YAW          0.0f
+#define HOME_PITCH        5.0f
+#define HOME_MS           1000
+#define CENTER_FG         TR_LCD_RGB(90, 160, 255) // the center and dead zone in the camera view
+// After track_quiet(), track_step() waits this long before it may start
+// again: by then the face task has seen that a talk or a recording is on.
+#define HOLD_US (500 * 1000)
+
+// What the finder found last, for the face task.
+typedef struct {
+    uint32_t seq;  // one more for each find
+    int n, w, h;   // faces, and the frame size
+    int cx, cy;    // the center of the biggest face
+    int64_t taken; // when the camera started the frame (esp_timer_get_time)
+} target_t;
+static portMUX_TYPE target_lock = portMUX_INITIALIZER_UNLOCKED;
+static target_t target;
+
+// The camera view: with it open, the finder hands each frame and its boxes
+// to the face task, which shows them and gives the frame back to the
+// camera. When the face task is busy, the finder gives the frame back
+// itself, so the screen never slows the finder.
+typedef struct {
+    camera_fb_t *fb;
+    int n;
+    face_box_t boxes[FACE_MAX];
+} found_frame_t;
+static QueueHandle_t to_show; // one frame for the screen
+static volatile bool show;    // the camera view is open
+// showing: the face task has a frame. stopping: the finder is about to stop
+// the camera, so the face task takes no new frame.
+static portMUX_TYPE show_lock = portMUX_INITIALIZER_UNLOCKED;
+static bool showing, stopping;
+static volatile int show_fps10; // frames drawn on the screen per second, x 10
+
+static TaskHandle_t finder;
+static SemaphoreHandle_t head_lock; // the servos: track_step() or track_quiet()
+static volatile bool want;          // the finder should run
+static volatile bool loaded;        // the camera and the model are up
+static volatile bool failed;        // no camera or no memory: don't try again
+static volatile bool idle;          // the finder waits, with the camera and the model off
+static bool ever_loaded;            // only the finder uses it
+static volatile int64_t hold_until;
+static volatile int faces, find_ms, fps10;
+// Frame timing, over the same 10 s as find_ms: the average age of a frame
+// when its find ends, and the average wait for a frame in esp_camera_fb_get().
+static volatile int age_ms, wait_ms;
+// To compare settings on the robot (track_tune, track_kick): the gains in use,
+// the delay fix on or off, and a kick of the head waiting for the face task.
+static volatile float half_yaw = FOLLOW_YAW, half_pitch = FOLLOW_PITCH;
+static volatile bool compensate = true;
+static volatile char kick_axis; // 'y' or 'p', 0: none
+static volatile float kick_deg;
+// The camera test (track_cam_test): the finder takes frames one after the
+// other, with no find, and measures the time between them.
+static volatile bool test_ask, test_done;
+static volatile int test_fps10, test_luma, test_contrast;
+static volatile float err_x, err_y;
+
+// The last head moves sent on each axis, so the face task knows where the
+// head was when the camera took a frame. A frame is about 0.3 s old when its
+// find ends (2026-11-30), and moves come about every 0.1 s, so 8 are enough.
+#define HISTORY 8
+typedef struct {
+    int64_t at;     // when the move was sent
+    int ms;         // how long it takes
+    float from, to; // degrees
+} sent_move_t;
+static sent_move_t sent[2][HISTORY]; // [0] yaw, [1] pitch; only the face task uses it
+static int sent_count[2];
+
+// Only the face task uses these (in track_step).
+static bool homed, following;
+static bool pose_reads = true; // the servos answered the last read
+static uint32_t seen_seq;
+static int64_t last_seen, since, next_look, release_at;
+static float follow_yaw, follow_pitch;
+
+static void log_memory(const char *what, int64_t t0)
+{
+    ESP_LOGI(TAG, "%s in %lld ms; free: internal %u KB (biggest block %u KB), PSRAM %u KB", what,
+             (esp_timer_get_time() - t0) / 1000,
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024,
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024,
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024);
+}
+
+// The camera test: 21 frames one after the other, no find. With
+// CAMERA_GRAB_LATEST each one waits for the next new frame, so the time
+// between them is the camera's own frame time. Also the brightness of the
+// last frame, 0 to 255, from every 16th pixel, and its contrast (the standard
+// deviation of the same pixels): a flat grey frame has the same brightness
+// as a real one, but almost no contrast (2026-11-30: a cache setting broke
+// the frames, and the brightness alone did not show it).
+static void cam_test(void)
+{
+    int64_t last = 0;
+    int deltas[20], n = 0, luma = -1, contrast = -1;
+    for (int i = 0; i < 21; i++) {
+        camera_fb_t *fb = esp_camera_fb_get();
+        if (!fb) {
+            break; // no frames (a timeout takes 4 s): don't wait 20 of them
+        }
+        const int64_t taken = fb->timestamp.tv_sec * 1000000LL + fb->timestamp.tv_usec;
+        if (last && n < 20) {
+            deltas[n++] = (int)(taken - last);
+        }
+        last = taken;
+        if (i == 20) {
+            long sum = 0, sum2 = 0, count = 0;
+            for (size_t k = 0; k + 1 < fb->len; k += 32) { // RGB565, high byte first
+                const int px = fb->buf[k] << 8 | fb->buf[k + 1];
+                const int r = (px >> 11) << 3, g = ((px >> 5) & 0x3F) << 2, b = (px & 0x1F) << 3;
+                const int y = (77 * r + 150 * g + 29 * b) >> 8;
+                sum += y;
+                sum2 += y * y;
+                count++;
+            }
+            if (count) {
+                luma = (int)(sum / count);
+                contrast = (int)sqrtf((float)(sum2 / count - (long)luma * luma));
+            }
+        }
+        esp_camera_fb_return(fb);
+    }
+    // The median, so one late frame does not count.
+    for (int i = 1; i < n; i++) {
+        for (int k = i; k > 0 && deltas[k - 1] > deltas[k]; k--) {
+            const int tmp = deltas[k];
+            deltas[k] = deltas[k - 1];
+            deltas[k - 1] = tmp;
+        }
+    }
+    test_fps10 = n ? (int)(10000000LL / deltas[n / 2]) : 0;
+    test_luma = luma;
+    test_contrast = contrast;
+    ESP_LOGI(TAG, "camera test: %d.%d frames/s (median of %d), brightness %d, contrast %d",
+             test_fps10 / 10, test_fps10 % 10, n, luma, contrast);
+}
+
+static void finder_task(void *arg)
+{
+    int finds = 0, ms_sum = 0, age_sum = 0, wait_sum = 0;
+    int64_t window = 0, face_at = -1;
+    for (;;) {
+        if (!want) {
+            if (loaded) {
+                const int64_t t0 = esp_timer_get_time();
+                // No frame may be out when the camera stops: wait for the
+                // one on the screen, and take back the one in the queue.
+                taskENTER_CRITICAL(&show_lock);
+                stopping = true;
+                taskEXIT_CRITICAL(&show_lock);
+                for (;;) {
+                    taskENTER_CRITICAL(&show_lock);
+                    const bool out = showing;
+                    taskEXIT_CRITICAL(&show_lock);
+                    if (!out) {
+                        break;
+                    }
+                    vTaskDelay(1);
+                }
+                found_frame_t f;
+                if (xQueueReceive(to_show, &f, 0) == pdTRUE) {
+                    esp_camera_fb_return(f.fb);
+                }
+                face_stop();
+                tr_cam_stop();
+                taskENTER_CRITICAL(&show_lock);
+                stopping = false;
+                taskEXIT_CRITICAL(&show_lock);
+                faces = 0;
+                loaded = false;
+                log_memory("camera and model off", t0);
+            }
+            idle = true;
+            ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+            idle = false;
+            continue;
+        }
+        if (!loaded) {
+            const int64_t t0 = esp_timer_get_time();
+            // A camera that never started (as in the emulator) is not tried
+            // again. One that worked before gets another try in 10 s.
+            const bool cam = tr_cam_start() == ESP_OK;
+            if (!cam || face_start() != ESP_OK) {
+                ESP_LOGW(TAG, "%s: the head does not follow%s",
+                         cam ? "no memory for the face model" : "no camera",
+                         ever_loaded ? " for 10 s" : "");
+                if (cam) {
+                    tr_cam_stop();
+                }
+                failed = !ever_loaded;
+                hold_until = esp_timer_get_time() + 10 * 1000 * 1000;
+                want = false;
+                continue;
+            }
+            loaded = ever_loaded = true;
+            finds = ms_sum = age_sum = wait_sum = 0;
+            window = esp_timer_get_time();
+            face_at = -1;
+            log_memory("camera and model on", t0);
+        }
+        if (test_ask) {
+            cam_test();
+            test_ask = false;
+            test_done = true;
+        }
+        const int64_t asked = esp_timer_get_time();
+        camera_fb_t *fb = esp_camera_fb_get();
+        if (!fb) {
+            continue; // the camera timed out; try again
+        }
+        // With 3 frames and CAMERA_GRAB_LATEST the driver keeps up to 2 ready
+        // ones, and gives the older first: one frame (50 ms) late. Take the
+        // newest (2026-11-30: 130 ms from the frame's start to the find, now
+        // about 80).
+        while (esp_camera_available_frames()) {
+            camera_fb_t *newer = esp_camera_fb_get();
+            if (!newer) {
+                break;
+            }
+            esp_camera_fb_return(fb);
+            fb = newer;
+        }
+        wait_sum += (esp_timer_get_time() - asked) / 1000;
+        found_frame_t f = {.fb = fb};
+        face_box_t *boxes = f.boxes;
+        const int64_t t0 = esp_timer_get_time();
+        const int n = f.n = face_find(fb->buf, fb->width, fb->height, boxes, FACE_MAX);
+        const int ms = (esp_timer_get_time() - t0) / 1000;
+        taskENTER_CRITICAL(&target_lock);
+        target.seq++;
+        target.n = n;
+        target.w = fb->width;
+        target.h = fb->height;
+        target.taken = fb->timestamp.tv_sec * 1000000LL + fb->timestamp.tv_usec;
+        if (n > 0) {
+            target.cx = (boxes[0].x0 + boxes[0].x1) / 2;
+            target.cy = (boxes[0].y0 + boxes[0].y1) / 2;
+        }
+        taskEXIT_CRITICAL(&target_lock);
+        // The record: every find with a face, and the first one without.
+        static int last_n;
+        if (n > 0) {
+            const int cx = (boxes[0].x0 + boxes[0].x1) / 2, cy = (boxes[0].y0 + boxes[0].y1) / 2;
+            const int64_t taken = fb->timestamp.tv_sec * 1000000LL + fb->timestamp.tv_usec;
+            events_find(n, cx, cy, boxes[0].x1 - boxes[0].x0, boxes[0].score,
+                        (cx - fb->width / 2.0f) / (fb->width / 2.0f),
+                        (cy - fb->height / 2.0f) / (fb->height / 2.0f),
+                        (int)((esp_timer_get_time() - taken) / 1000));
+        } else if (last_n > 0) {
+            events_find(0, 0, 0, 0, 0, 0, 0, 0);
+        }
+        last_n = n;
+        // To the screen if the view is open and free; if not, back to the camera.
+        if (!show || xQueueSend(to_show, &f, 0) != pdTRUE) {
+            esp_camera_fb_return(fb);
+        }
+        faces = n;
+        finds++;
+        ms_sum += ms;
+        const int64_t now = esp_timer_get_time();
+        age_sum += (now - target.taken) / 1000; // only the finder writes target.taken
+        if (n > 0) {
+            face_at = now;
+        }
+        if (now - window >= 10000000) { // every 10 s: /log holds only 4 KB
+            find_ms = ms_sum / finds;
+            age_ms = age_sum / finds;
+            wait_ms = wait_sum / finds;
+            fps10 = (int)(finds * 10000000LL / (now - window));
+            ESP_LOGI(TAG,
+                     "%d face(s), find %d ms, frame age %d ms, wait %d ms, %d.%d finds/s, finder "
+                     "stack left %u B",
+                     n, find_ms, age_ms, wait_ms, fps10 / 10, fps10 % 10,
+                     (unsigned)uxTaskGetStackHighWaterMark(NULL));
+            finds = ms_sum = age_sum = wait_sum = 0;
+            window = now;
+        }
+        // No face for a while and the camera view closed: a break. A notify
+        // ends it at once.
+        if (!show && (face_at < 0 || now - face_at > LOST_US)) {
+            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(SLOW_FIND_MS));
+        }
+    }
+}
+
+esp_err_t track_init(void)
+{
+    head_lock = xSemaphoreCreateMutex();
+    to_show = xQueueCreate(1, sizeof(found_frame_t));
+    if (!head_lock || !to_show ||
+        // Its stack in PSRAM: the model's data is there too, and internal
+        // RAM is short (the echo canceller keeps 136 KB of it).
+        xTaskCreatePinnedToCoreWithCaps(finder_task, "finder", 6144, NULL, 4, &finder, 1,
+                                        MALLOC_CAP_SPIRAM) != pdPASS) {
+        finder = NULL;
+        return ESP_ERR_NO_MEM;
+    }
+    return ESP_OK;
+}
+
+void track_quiet(void)
+{
+    if (!finder) {
+        return;
+    }
+    xSemaphoreTake(head_lock, portMAX_DELAY);
+    events_note('Q');
+    hold_until = esp_timer_get_time() + HOLD_US;
+    want = false;
+    xTaskNotifyGive(finder);
+    // The finder ends its frame first, or its start of the camera.
+    for (int i = 0; i < 300 && !(idle && !loaded); i++) {
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    if (loaded || !idle) {
+        ESP_LOGW(TAG, "the camera did not stop in 3 s");
+    }
+    if (tr_web_servos()) {
+        tr_web_head_off();
+    }
+    err_x = err_y = 0;
+    xSemaphoreGive(head_lock);
+}
+
+// True if the battery can take a head move: USB power, or the battery at
+// MOVE_MIN_MV or more. Read at most once a second.
+static bool power_for_moves(int64_t now)
+{
+    static int64_t next_check;
+    static bool ok = true;
+    if (now >= next_check) {
+        next_check = now + 1000000;
+        tr_power_t p;
+        tr_battery_t b;
+        const bool usb = tr_power_read(&p) == ESP_OK && p.usb;
+        const bool now_ok = usb || tr_battery_read(&b) != ESP_OK || b.millivolts >= MOVE_MIN_MV;
+        if (now_ok != ok) {
+            ok = now_ok;
+            if (ok) {
+                ESP_LOGI(TAG, "battery ok again: the head moves");
+            } else {
+                ESP_LOGW(TAG, "battery below %d mV: the head stays still", MOVE_MIN_MV);
+                events_note('B');
+            }
+        }
+    }
+    return ok;
+}
+
+static bool page_moved(int64_t now)
+{
+    const int64_t last_move = tr_web_last_move_us();
+    return last_move >= 0 && now - last_move < IDLE_PAUSE_US;
+}
+
+// Send a head move and keep it in the history.
+static void head_move(tr_servo_t axis, float from, float to, int ms, int64_t now)
+{
+    const int a = axis == TR_SERVO_YAW ? 0 : 1;
+    sent[a][sent_count[a] % HISTORY] = (sent_move_t){.at = now, .ms = ms, .from = from, .to = to};
+    sent_count[a]++;
+    tr_servo_move(axis, to, ms);
+}
+
+// Where the head was at time t, from the moves sent: straight lines from
+// from to to. False if no move was still going at time t, or later: then the
+// head stood still since, and a read of the servo tells more.
+static bool head_at(tr_servo_t axis, int64_t t, float *degrees)
+{
+    const int a = axis == TR_SERVO_YAW ? 0 : 1;
+    const int n = sent_count[a] < HISTORY ? sent_count[a] : HISTORY;
+    if (n == 0) {
+        return false;
+    }
+    const sent_move_t *last = &sent[a][(sent_count[a] - 1) % HISTORY];
+    if (t >= last->at + last->ms * 1000LL) {
+        return false;
+    }
+    // The newest move sent at or before t. Before all of them: where the
+    // oldest one started.
+    for (int i = 1; i <= n; i++) {
+        const sent_move_t *m = &sent[a][(sent_count[a] - i) % HISTORY];
+        if (m->at <= t) {
+            const float done = (float)(t - m->at) / (m->ms * 1000.0f);
+            *degrees = done >= 1.0f ? m->to : m->from + (m->to - m->from) * done;
+            return true;
+        }
+    }
+    *degrees = sent[a][(sent_count[a] - n) % HISTORY].from;
+    return true;
+}
+
+// Move time for a turn of this many degrees: about the same speed for small
+// and big turns.
+static int move_ms(float degrees)
+{
+    const int ms = (int)(fabsf(degrees) * MS_PER_DEG);
+    return ms < MOVE_MIN_MS ? MOVE_MIN_MS : ms > MOVE_MAX_MS ? MOVE_MAX_MS : ms;
+}
+
+// One axis of a follow move. err: where the face was in the frame, -1 to 1.
+// The new goal is where the head was when the camera took the frame, plus
+// err times half the view. Before, it was where the head is now plus err,
+// and the finds made from frames taken before a move ended added that move
+// again: the head went past the face, mostly up and down (2026-11-30).
+// goal: the last goal sent on this axis, updated. True if it moved.
+static bool follow_axis(tr_servo_t axis, float err, float sign, float half_view, float lo, float hi,
+                        int64_t taken, int64_t now, float *goal)
+{
+    tr_servo_state_t st;
+    float was;
+    const bool moving = compensate && head_at(axis, taken, &was);
+    float here = *goal;
+    if (tr_servo_read(axis, &st) == ESP_OK) {
+        here = st.degrees;
+    }
+    if (!moving) {
+        was = here; // the head stood still since the frame: it is where it was
+    }
+    const float to = fminf(fmaxf(was + sign * err * half_view, lo), hi);
+    // Out of the dead zone: turn. In it, but the head still goes somewhere
+    // else (it was sent there from older frames): stop it where the face is.
+    // Only to cut a move short, never to turn back: the finder's box moves
+    // about 2 degrees from frame to frame, and a brake that could turn back
+    // made yaw swing (2026-11-30: 5 turns back a minute instead of 1).
+    const bool short_of_goal =
+        (to - was) * (*goal - was) > 0 && fabsf(to - was) < fabsf(*goal - was);
+    if (fabsf(err) <= FOLLOW_DEAD &&
+        !(moving && short_of_goal && fabsf(to - *goal) > FOLLOW_DEAD * half_view)) {
+        return false;
+    }
+    const int ms = move_ms(to - here);
+    head_move(axis, here, to, ms, now);
+    events_move(axis == TR_SERVO_YAW ? 'Y' : 'P', here, to, ms);
+    *goal = to;
+    return true;
+}
+
+// Turn toward the face. True if the head moved. With move false it only
+// keeps track of the face (for the eyes), and the head stays still.
+static bool follow_step(int64_t now, bool move)
+{
+    taskENTER_CRITICAL(&target_lock);
+    const target_t t = target;
+    taskEXIT_CRITICAL(&target_lock);
+    bool moved = false;
+    if (t.seq != seen_seq) {
+        seen_seq = t.seq;
+        if (t.n > 0 && t.w > 0 && t.h > 0) {
+            if (!following) {
+                events_note('S');
+            }
+            following = true;
+            last_seen = now;
+            const float ex = (t.cx - t.w / 2.0f) / (t.w / 2.0f);
+            const float ey = (t.cy - t.h / 2.0f) / (t.h / 2.0f);
+            err_x = ex;
+            err_y = ey;
+            float was;
+            const bool turn = fabsf(ex) > FOLLOW_DEAD || fabsf(ey) > FOLLOW_DEAD ||
+                              head_at(TR_SERVO_YAW, t.taken, &was) ||
+                              head_at(TR_SERVO_PITCH, t.taken, &was);
+            if (move && turn && !page_moved(now) && tr_web_servos() && power_for_moves(now) &&
+                tr_web_head_power() == ESP_OK) {
+                const bool y = follow_axis(TR_SERVO_YAW, ex, YAW_SIGN, half_yaw, -80.0f, 80.0f,
+                                           t.taken, now, &follow_yaw);
+                const bool p = follow_axis(TR_SERVO_PITCH, ey, PITCH_SIGN, half_pitch, TR_PITCH_MIN,
+                                           TR_PITCH_MAX, t.taken, now, &follow_pitch);
+                moved = y || p;
+                pose_reads = true;
+            } else if (move && pose_reads && tr_web_servos()) {
+                // No move: where the head really is, for the record (does it
+                // sink with the torque off?). A read that fails (the servos
+                // have no power) takes 10 ms, so no more reads until the
+                // next move turns them on.
+                tr_servo_state_t y, p;
+                pose_reads = tr_servo_read(TR_SERVO_YAW, &y) == ESP_OK &&
+                             tr_servo_read(TR_SERVO_PITCH, &p) == ESP_OK;
+                if (pose_reads) {
+                    events_pose(y.degrees, p.degrees);
+                }
+            }
+        }
+    }
+    if (following && now - last_seen > LOST_US) {
+        following = false; // lost: the eyes go back to the center
+        events_note('L');
+        err_x = err_y = 0;
+    }
+    return moved;
+}
+
+// Search for a face: no face for SEARCH_AFTER_US, so look at a random spot
+// 33 to 60 degrees away, turn there slowly, stay SEARCH_STAY_US, then look
+// somewhere else. Returns the move time, or 0.
+static int search_step(int64_t now)
+{
+    const int64_t quiet_since = last_seen > since ? last_seen : since;
+    if (following || page_moved(now) || !tr_web_servos() || now - quiet_since < SEARCH_AFTER_US ||
+        now < next_look || !power_for_moves(now) || tr_web_head_power() != ESP_OK) {
+        return 0;
+    }
+    tr_servo_state_t st;
+    float yaw = follow_yaw, pitch = follow_pitch;
+    if (tr_servo_read(TR_SERVO_YAW, &st) == ESP_OK) {
+        yaw = st.degrees;
+    }
+    if (tr_servo_read(TR_SERVO_PITCH, &st) == ESP_OK) {
+        pitch = st.degrees;
+    }
+    float to_yaw, to_pitch;
+    for (int tries = 0;; tries++) { // a spot far enough to show a new part of the room
+        to_yaw = (float)((int)(esp_random() % (2 * SEARCH_YAW + 1)) - SEARCH_YAW);
+        to_pitch =
+            (float)(SEARCH_PITCH_LOW + esp_random() % (SEARCH_PITCH_HIGH - SEARCH_PITCH_LOW + 1));
+        const float dyaw = fabsf(to_yaw - yaw), dpitch = fabsf(to_pitch - pitch);
+        const bool new_place = dyaw >= SEARCH_MIN_YAW || dpitch >= SEARCH_MIN_PITCH;
+        if ((new_place && dyaw <= SEARCH_MAX_STEP && dpitch <= SEARCH_MAX_STEP) || tries >= 20) {
+            break;
+        }
+    }
+    // Both axes arrive together, at about 20 degrees per second for the longer one.
+    const float far = fmaxf(fabsf(to_yaw - yaw), fabsf(to_pitch - pitch));
+    const int ms = (int)(far * SEARCH_MS_PER_DEG) < 400 ? 400 : (int)(far * SEARCH_MS_PER_DEG);
+    events_note('G');
+    head_move(TR_SERVO_YAW, yaw, to_yaw, ms, now);
+    head_move(TR_SERVO_PITCH, pitch, to_pitch, ms, now);
+    events_move('Y', yaw, to_yaw, ms);
+    events_move('P', pitch, to_pitch, ms);
+    follow_yaw = to_yaw;
+    follow_pitch = to_pitch;
+    next_look = now + ms * 1000LL + SEARCH_STAY_US;
+    return ms;
+}
+
+void track_step(int64_t now, bool quiet, bool move)
+{
+    if (!finder || failed || quiet || now < hold_until) {
+        return;
+    }
+    if (xSemaphoreTake(head_lock, 0) != pdTRUE) {
+        return; // track_quiet() is at work
+    }
+    // track_quiet() may have run since the check above: look again, now
+    // with the lock. Without this the camera started just as sleep cut its
+    // power.
+    if (esp_timer_get_time() < hold_until || tr_sleep_asleep()) {
+        xSemaphoreGive(head_lock);
+        return;
+    }
+    if (!want) { // start, or start again after a talk
+        want = true;
+        following = false;
+        since = now;
+        next_look = 0;
+        xTaskNotifyGive(finder);
+        // Home at boot: straight ahead, pitch at its low safe end.
+        if (!homed && tr_web_servos() && power_for_moves(now) && tr_web_head_power() == ESP_OK) {
+            ESP_LOGI(TAG, "head: home (boot)");
+            events_note('H');
+            tr_servo_state_t y = {.degrees = HOME_YAW}, p = {.degrees = HOME_PITCH};
+            tr_servo_read(TR_SERVO_YAW, &y); // where it starts, for the history
+            tr_servo_read(TR_SERVO_PITCH, &p);
+            head_move(TR_SERVO_YAW, y.degrees, HOME_YAW, HOME_MS, now);
+            head_move(TR_SERVO_PITCH, p.degrees, HOME_PITCH, HOME_MS, now);
+            follow_yaw = HOME_YAW;
+            follow_pitch = HOME_PITCH;
+            release_at = now + (HOME_MS + 300) * 1000;
+        }
+        homed = true;
+    }
+    if (loaded && kick_axis && move && tr_web_servos() && tr_web_head_power() == ESP_OK) {
+        // A kick (track_kick): turn the head away from the face, then
+        // following brings it back. The record shows how.
+        const tr_servo_t axis = kick_axis == 'y' ? TR_SERVO_YAW : TR_SERVO_PITCH;
+        tr_servo_state_t st;
+        float *goal = axis == TR_SERVO_YAW ? &follow_yaw : &follow_pitch;
+        const float here = tr_servo_read(axis, &st) == ESP_OK ? st.degrees : *goal;
+        const float lo = axis == TR_SERVO_YAW ? -80.0f : TR_PITCH_MIN;
+        const float hi = axis == TR_SERVO_YAW ? 80.0f : TR_PITCH_MAX;
+        const float to = fminf(fmaxf(here + kick_deg, lo), hi);
+        events_note('K');
+        head_move(axis, here, to, 300, now);
+        events_move(kick_axis == 'y' ? 'Y' : 'P', here, to, 300);
+        *goal = to;
+        release_at = now + RELEASE_US;
+        kick_axis = 0;
+    }
+    if (loaded) {
+        if (follow_step(now, move)) {
+            release_at = now + RELEASE_US; // torque off when it stops moving
+        }
+        const int look_ms = move ? search_step(now) : 0;
+        if (look_ms) {
+            release_at = now + (look_ms + 300) * 1000LL; // still once it gets there
+        }
+    }
+    // The head is still. Only the torque goes off, so the next move starts at
+    // once. After a minute with no face the servo power goes off too (about
+    // 30 mA less).
+    const int64_t no_face_since = last_seen > since ? last_seen : since;
+    if (release_at && now >= release_at) {
+        release_at = 0;
+        if (following || now - no_face_since < POWER_OFF_US) {
+            tr_servo_torque(TR_SERVO_YAW, false);
+            tr_servo_torque(TR_SERVO_PITCH, false);
+            events_note('T');
+        } else {
+            tr_web_head_off();
+            events_note('P');
+            pose_reads = false;
+        }
+    } else if (!release_at && !following && now - no_face_since >= POWER_OFF_US &&
+               tr_web_servos() && tr_web_head_powered()) {
+        tr_web_head_off(); // the last rest was before the minute ended
+        events_note('P');
+        pose_reads = false;
+    }
+    xSemaphoreGive(head_lock);
+}
+
+// A box of 2-pixel lines on an RGB565 frame (high byte first).
+static void draw_box(camera_fb_t *fb, const face_box_t *b, uint16_t color)
+{
+    const int w = fb->width, h = fb->height;
+    for (int y = b->y0; y <= b->y1; y++) {
+        for (int x = b->x0; x <= b->x1; x++) {
+            const bool edge = x - b->x0 < 2 || b->x1 - x < 2 || y - b->y0 < 2 || b->y1 - y < 2;
+            if (edge && x >= 0 && x < w && y >= 0 && y < h) {
+                uint8_t *p = fb->buf + ((size_t)y * w + x) * 2;
+                p[0] = color >> 8;
+                p[1] = color & 0xFF;
+            }
+        }
+    }
+}
+
+// A red box with an X at the top right of the frame, so it is clear how to
+// leave. (As in 08-face.)
+static void draw_exit_mark(camera_fb_t *fb)
+{
+    const uint16_t red = TR_LCD_RGB(200, 40, 40), white = TR_LCD_WHITE;
+    for (int y = 0; y < 32 && y < (int)fb->height; y++) {
+        for (int x = fb->width - 40; x < (int)fb->width; x++) {
+            const int dx = x - (fb->width - 40), d1 = dx - y - 4, d2 = dx + y - 36;
+            const bool cross =
+                dx > 8 && dx < 32 && y > 4 && y < 28 && (abs(d1) <= 1 || abs(d2) <= 1);
+            const uint16_t c = cross ? white : red;
+            uint8_t *p = fb->buf + ((size_t)y * fb->width + x) * 2;
+            p[0] = c >> 8;
+            p[1] = c & 0xFF;
+        }
+    }
+}
+
+void track_show(bool on)
+{
+    if (!finder || on == show) {
+        return;
+    }
+    show = on;
+    if (on) {
+        xTaskNotifyGive(finder); // no break before the first frame
+    } else {
+        found_frame_t f;
+        if (xQueueReceive(to_show, &f, 0) == pdTRUE) {
+            esp_camera_fb_return(f.fb);
+        }
+    }
+}
+
+void track_frame(void)
+{
+    if (!finder) {
+        return;
+    }
+    taskENTER_CRITICAL(&show_lock);
+    const bool no = stopping;
+    showing = !no;
+    taskEXIT_CRITICAL(&show_lock);
+    if (no) {
+        return;
+    }
+    found_frame_t f;
+    if (xQueueReceive(to_show, &f, 1) == pdTRUE) {
+        for (int i = 0; i < f.n; i++) { // green: the biggest, the one the head follows
+            draw_box(f.fb, &f.boxes[i], i == 0 ? TR_SCREEN_GREEN : TR_SCREEN_YELLOW);
+        }
+        // The center and the dead zone, to check that the head centers the face.
+        const int cx = f.fb->width / 2, cy = f.fb->height / 2;
+        const int dx = (int)(FOLLOW_DEAD * cx), dy = (int)(FOLLOW_DEAD * cy);
+        const face_box_t dead = {cx - dx, cy - dy, cx + dx, cy + dy, 0};
+        const face_box_t cross_h = {cx - 8, cy, cx + 8, cy + 1, 0},
+                         cross_v = {cx, cy - 8, cx + 1, cy + 8, 0};
+        draw_box(f.fb, &dead, CENTER_FG);
+        draw_box(f.fb, &cross_h, CENTER_FG);
+        draw_box(f.fb, &cross_v, CENTER_FG);
+        draw_exit_mark(f.fb);
+        tr_lcd_blit(0, 0, f.fb->width, f.fb->height, f.fb->buf);
+        esp_camera_fb_return(f.fb);
+        // How many frames reach the screen, over 2 s, for GET /face.
+        static int shows;
+        static int64_t window;
+        const int64_t now = esp_timer_get_time();
+        shows++;
+        if (now - window >= 2000000) {
+            show_fps10 = window ? (int)(shows * 10000000LL / (now - window)) : 0;
+            shows = 0;
+            window = now;
+        }
+    }
+    taskENTER_CRITICAL(&show_lock);
+    showing = false;
+    taskEXIT_CRITICAL(&show_lock);
+}
+
+void track_eyes(float *x, float *y)
+{
+    *x = err_x;
+    *y = err_y;
+}
+
+int track_status(char *text, size_t size)
+{
+    if (!finder || failed) {
+        return snprintf(text, size, "track: off (no camera, or no memory)\n");
+    }
+    if (!loaded) {
+        return snprintf(text, size, "track: %s\n",
+                        want ? "starting" : "stopped, the camera is off");
+    }
+    if (show) {
+        return snprintf(
+            text, size,
+            "track: %d face(s), find %d ms, frame age %d ms, wait %d ms, %d.%d finds/s, %d.%d "
+            "frames/s on the screen\n",
+            faces, find_ms, age_ms, wait_ms, fps10 / 10, fps10 % 10, show_fps10 / 10,
+            show_fps10 % 10);
+    }
+    return snprintf(text, size,
+                    "track: %d face(s), find %d ms, frame age %d ms, wait %d ms, %d.%d finds/s, "
+                    "half view %.1f/%.1f deg, delay fix %s\n",
+                    faces, find_ms, age_ms, wait_ms, fps10 / 10, fps10 % 10, half_yaw, half_pitch,
+                    compensate ? "on" : "off");
+}
+
+int track_cam_test(char *text, size_t size)
+{
+    if (!finder || !loaded) {
+        return snprintf(text, size, "camera: off (follow on, or open the camera view)\n");
+    }
+    test_done = false;
+    test_ask = true;
+    xTaskNotifyGive(finder); // no break first
+    for (int i = 0; i < 100 && !test_done; i++) {
+        vTaskDelay(pdMS_TO_TICKS(50));
+    }
+    if (!test_done) {
+        return snprintf(text, size, "camera: the test did not end in 5 s\n");
+    }
+    return snprintf(text, size, "camera: %d.%d frames/s, brightness %d, contrast %d\n",
+                    test_fps10 / 10, test_fps10 % 10, test_luma, test_contrast);
+}
+
+int track_cam_reg(int reg, int val)
+{
+    if (!finder || !loaded) {
+        return -1;
+    }
+    sensor_t *s = esp_camera_sensor_get();
+    if (!s) {
+        return -1;
+    }
+    if (val >= 0 && s->set_reg(s, reg, 0xFF, val) < 0) {
+        return -1;
+    }
+    return s->get_reg(s, reg, 0xFF);
+}
+
+void track_tune(float yaw, float pitch, int fix)
+{
+    if (yaw > 0) {
+        half_yaw = yaw;
+    }
+    if (pitch > 0) {
+        half_pitch = pitch;
+    }
+    if (fix >= 0) {
+        compensate = fix != 0;
+    }
+}
+
+void track_kick(char axis, float degrees)
+{
+    kick_deg = degrees;
+    kick_axis = axis == 'p' ? 'p' : 'y';
+}

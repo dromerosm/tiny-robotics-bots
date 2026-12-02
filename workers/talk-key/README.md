@@ -1,6 +1,6 @@
 # talk-key: the robot's bridge to GPT-Live
 
-A small Cloudflare Worker for [12-talk](../../examples/stackchan/12-talk). It keeps our OpenAI API key, so the robot never has it.
+A small Cloudflare Worker for [12-talk](../../stackchan/evo-12-talk). It keeps our OpenAI API key, so the robot never has it.
 
 GPT-Live has no short-lived keys for devices. So the robot opens a WebSocket to this Worker, and the Worker opens the session with OpenAI and passes the messages both ways:
 

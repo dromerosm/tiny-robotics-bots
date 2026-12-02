@@ -1,0 +1,17 @@
+CONFIG_IDF_TARGET="esp32s3"
+CONFIG_LOG_COLORS=y
+# 16 MB of flash and two app slots for updates over Wi-Fi, the same table as
+# StackChan.
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="../../components/tr_ota/partitions.csv"
+# A new app must mark itself valid, or the bootloader goes back to the old one.
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+# Its own name on the network: http://cores3-lite.local/
+CONFIG_TR_OTA_HOSTNAME="cores3-lite"
+# 8 MB of quad PSRAM, as on the CoreS3. GET / shows the free memory, so it
+# also checks the PSRAM.
+CONFIG_SPIRAM=y
+# An IPv6 link-local address (tr_ota), so cores3-lite.local resolves at once
+# on macOS. Skip the duplicate check: with it the address never became valid.
+CONFIG_LWIP_IPV6_DUP_DETECT_ATTEMPTS=0

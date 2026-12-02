@@ -1,6 +1,6 @@
 # Scribe: a Mac app for the recordings
 
-A small native macOS app (SwiftUI) that turns a recording into text and says who spoke when. Everything runs on the Mac, with Core ML. It opens audio files from the Mac and the recordings that StackChan uploads with [14-record](../../examples/stackchan/14-record).
+A small native macOS app (SwiftUI) that turns a recording into text and says who spoke when. Everything runs on the Mac, with Core ML. It opens audio files from the Mac and the recordings that StackChan uploads with [14-record](../../stackchan/evo-14-record).
 
 | | |
 | --- | --- |

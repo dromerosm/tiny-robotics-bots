@@ -11,6 +11,6 @@
 
 ## Checklist
 
-- [ ] Follows the [example guidelines](../docs/writing-examples.md)
-- [ ] README updated (example README and the table in the main README)
+- [ ] Follows [how to write an evo](../docs/writing-evos.md)
+- [ ] READMEs updated (the evo's README and the status table in the device's README)
 - [ ] No servo or motor commands outside safe limits

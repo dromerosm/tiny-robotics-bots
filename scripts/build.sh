@@ -1,17 +1,17 @@
 #!/bin/sh
-# Build one example into a merged image you can flash or drop in the emulator.
+# Build one evo into a merged image you can flash or drop in the emulator.
 #
-#   scripts/build.sh examples/stackchan/01-hello
+#   scripts/build.sh stackchan/evo-01-hello
 #
-# Output: out/<robot>-<example>-<chip>.bin (for example out/stackchan-01-hello-esp32s3.bin)
+# Output: out/<device>-<evo>-<chip>.bin (for example out/stackchan-evo-01-hello-esp32s3.bin)
 # Uses ESP-IDF from Docker (image pinned in tools.env), or the local ESP-IDF
 # when IDF_PATH is set (as in CI's ESP-IDF container).
 #
 # Optional: WIFI_ENV=path/to/wifi.env passes the file's KEY=value lines to the
-# build as environment variables (05-ota takes the home Wi-Fi from them). The
+# build as environment variables (evo-05-ota takes the home Wi-Fi from them). The
 # file is read where it is, so passwords never go into this repo.
 #
-# Optional: VARIANT=qemu adds the example's sdkconfig.qemu to its settings.
+# Optional: VARIANT=qemu adds the evo's sdkconfig.qemu to its settings.
 # The build goes to build-qemu/ and the image to out/<name>-qemu.bin, so the
 # normal build stays as it is.
 set -eu
@@ -22,7 +22,7 @@ fi
 cd "$(dirname "$0")/.."
 . ./tools.env
 
-EXAMPLE="${1:?usage: scripts/build.sh examples/<robot>/<example>}"
+EXAMPLE="${1:?usage: scripts/build.sh <device>/evo-NN-<function>}"
 EXAMPLE="${EXAMPLE%/}"
 [ -f "$EXAMPLE/CMakeLists.txt" ] || { echo "error: not an ESP-IDF project: $EXAMPLE" >&2; exit 1; }
 TARGET="$(sed -n 's/^CONFIG_IDF_TARGET="\(.*\)"/\1/p' "$EXAMPLE/sdkconfig.defaults" 2>/dev/null)"

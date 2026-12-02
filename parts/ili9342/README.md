@@ -2,7 +2,7 @@
 
 A [virtual part](https://github.com/espressif/esp-emulator/blob/main/docs/guides/PARTS.md) for Espressif's esp-emu (1.0.0 or later). It plays an ILI9342C screen, 320×240 on SPI, like the one in the CoreS3 (StackChan's head and the CoreS3 Lite). The [browser emulator](https://robotics.diegoromero.es/emulator/) loads it for both boards and draws what the firmware sends.
 
-It reads the SPI traffic itself, so any driver works: M5GFX, ESP-IDF's `esp_lcd`, and our [tr_lcd](../../components/tr_board). It was tested with [06-status](../../examples/stackchan/06-status), which draws with `esp_lcd`.
+It reads the SPI traffic itself, so any driver works: M5GFX, ESP-IDF's `esp_lcd`, and our [tr_lcd](../../components/tr_board). It was tested with [06-status](../../stackchan/evo-06-status), which draws with `esp_lcd`.
 
 ## What it models
 
