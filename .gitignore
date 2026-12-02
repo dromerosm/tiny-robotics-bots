@@ -13,3 +13,10 @@ parts/*/target/
 # Python
 __pycache__/
 .dev.vars*
+
+# Env files hold Wi-Fi passwords and tokens. Keep them out of git.
+# smoke.env and tools.env have no secrets and stay tracked.
+*.env
+wifi.env
+!smoke.env
+!tools.env
