@@ -34,17 +34,21 @@ static void one(i2c_master_dev_handle_t dev, unsigned hz, int len, int timeout_m
     int64_t t0 = esp_timer_get_time();
     esp_err_t err = i2c_master_receive(dev, b, len, timeout_ms);
     int64_t us = esp_timer_get_time() - t0;
-    printf("I2C_TIMING: %u Hz, read %2d bytes, timeout %3d ms: %6lld us, %s",
-           hz, len, timeout_ms, us, esp_err_to_name(err));
-    for (int i = 0; err == ESP_OK && i < len; i++) printf(" %02x", b[i]);
+    printf("I2C_TIMING: %u Hz, read %2d bytes, timeout %3d ms: %6lld us, %s", hz, len, timeout_ms,
+           us, esp_err_to_name(err));
+    for (int i = 0; err == ESP_OK && i < len; i++)
+        printf(" %02x", b[i]);
     printf("\n");
 }
 
 void app_main(void)
 {
     i2c_master_bus_config_t bus_cfg = {
-        .i2c_port = 0, .sda_io_num = SDA, .scl_io_num = SCL,
-        .clk_source = I2C_CLK_SRC_DEFAULT, .glitch_ignore_cnt = GLITCH,
+        .i2c_port = 0,
+        .sda_io_num = SDA,
+        .scl_io_num = SCL,
+        .clk_source = I2C_CLK_SRC_DEFAULT,
+        .glitch_ignore_cnt = GLITCH,
         .flags.enable_internal_pullup = true,
     };
     i2c_master_bus_handle_t bus;
@@ -52,7 +56,9 @@ void app_main(void)
     const unsigned speeds[] = {100000, 400000};
     for (int s = 0; s < 2; s++) {
         i2c_device_config_t dev_cfg = {
-            .dev_addr_length = I2C_ADDR_BIT_LEN_7, .device_address = 0x44, .scl_speed_hz = speeds[s],
+            .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+            .device_address = 0x44,
+            .scl_speed_hz = speeds[s],
         };
         i2c_master_dev_handle_t dev;
         ESP_ERROR_CHECK(i2c_master_bus_add_device(bus, &dev_cfg, &dev));
