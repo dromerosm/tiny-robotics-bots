@@ -1,0 +1,1 @@
+{ "parts": { "sensor": { "module": "sht31.wasm", "pins": { "SDA": 21, "SCL": 22 } } } }

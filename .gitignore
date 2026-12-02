@@ -22,3 +22,8 @@ wrangler.local.jsonc
 wifi.env
 !smoke.env
 !tools.env
+
+# Emulator scripts write here (stackchan/emulator, bala2-fire/emulator).
+.work/
+# Factory flash copies: vendor binaries, never in git.
+atoms3-lite/docs/factory/*.bin
