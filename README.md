@@ -146,7 +146,7 @@ parts/                   Virtual parts for esp-emu, in Rust (built to .wasm)
 workers/                 Cloudflare Workers the devices talk to
 tools/                   Mac tools (speech to text for the recordings)
 tests/host/              Unit tests that run on your computer (no ESP-IDF)
-scripts/                 build, build-all, list-examples, build-parts, smoke, test-host, format, install-esp-emu
+scripts/                 build, build-all, list-examples, changed-evos, build-parts, smoke, test-host, format, install-esp-emu
 docs/                    Emulator guide and how to write an evo
 tools.env                Pinned ESP-IDF image, esp-emu and Rust versions
 ```
@@ -166,9 +166,11 @@ On every push and pull request, CI:
 
 1. checks C formatting (`clang-format` 18.1.8),
 2. runs the host unit tests,
-3. tests the virtual parts and builds them to WebAssembly, and checks the QEMU WebAssembly build for BALA2 Fire (cached until its recipe changes),
-4. builds every evo with the pinned ESP-IDF image,
-5. runs each evo that has a `smoke.env` in `esp-emu` and checks its output (it skips the chips esp-emu does not support).
+3. tests the virtual parts and builds them to WebAssembly when `parts/` changes, and checks the QEMU WebAssembly build for BALA2 Fire (cached until its recipe changes),
+4. builds the evos the change touches, with the pinned ESP-IDF image,
+5. runs each of those evos that has a `smoke.env` in `esp-emu` and checks its output (it skips the chips esp-emu does not support).
+
+So CI stays fast for small changes. [`scripts/changed-evos.sh`](scripts/changed-evos.sh) picks the evos. A change inside one evo builds only that evo. A change to the docs builds nothing. A change to something shared (`components/`, `scripts/`, `tools.env`, the workflows) builds them all. A run started by hand from the Actions tab also builds them all, and so does every release.
 
 Tagged releases (`v*`) publish every firmware image (`<device>-evo-NN-<function>-<chip>.bin`), the virtual parts (`.wasm`), QEMU for the browser (`qemu-esp32-wasm.tar.gz`), [LICENSE](LICENSE), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and SHA-256 checksums on the [Releases](https://github.com/dromerosm/tiny-robotics-bots/releases) page.
 
