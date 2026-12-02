@@ -5,14 +5,20 @@
 // the chip's defaults). We set it up our way, and again whenever PS_CONTR
 // says that tr_board's setup came back:
 // - light: gain x4 (0.25 to 16000 lux), a new value every 100 ms instead of
-//   500 ms, so a lamp that goes on is seen at once;
+//   500 ms;
 // - proximity: as cores3-lite/03-apps, the way Lite-On's datasheet measures
 //   its range: 100 mA LED pulses at 60 kHz, 4 pulses, a reading every 50 ms,
 //   gain x16.
 // One read of 7 bytes (0x88 to 0x8E) gives both values.
+//
+// On StackChan the sensor sits behind the front cover, and gets little of
+// either (2026-12-02): about 1 lux in a lit room, a room lamp moved it from
+// 0.9 to 1.7 lux, and a hand 1 to 2 cm in front gave proximity 43 to 56,
+// against 0 to 11 with nothing there. So there is no check for a change of
+// light: at 3 to 7 counts it can't tell a lamp from noise. The camera copes
+// with that itself (track.c takes away the change of the whole frame).
 #include "light.h"
 
-#include <math.h>
 #include <stdio.h>
 #include "driver/i2c_master.h"
 #include "esp_check.h"
@@ -29,18 +35,16 @@ static const char *TAG = "light";
 // evening room, the sensor read 1 lux and the camera still saw no false
 // movement, so 0.5.
 #define DARK_LUX 0.5f
-// A change of light: this many times more or less than the last read, and
-// at least CHANGE_MIN_LUX apart (a small light changes a lot in %).
-#define CHANGE_RATIO   1.5f
-#define CHANGE_MIN_LUX 5.0f
 // Near: proximity this far above the reading with nothing in front. That
-// reading is the lowest seen, so it follows the board and the room.
-#define NEAR_ABOVE 150
+// reading is the lowest seen, so it follows the board and the room. A hand
+// gave 43 to 56 above it, noise up to 11.
+#define NEAR_ABOVE 30
 
 static i2c_master_dev_handle_t als;
 static volatile float lux = -1;
 static volatile int proximity = -1, floor_ps = 2047, raw0, raw1;
 static volatile float dark_lux = DARK_LUX;
+static volatile int near_above = NEAR_ABOVE;
 static volatile bool dark, near;
 static int64_t next_read;
 
@@ -81,10 +85,10 @@ static float to_lux(int ch0, int ch1)
     return ratio < 0.85f ? (0.5926f * ch0 + 0.1185f * ch1) / k : 0;
 }
 
-bool light_poll(int64_t now)
+void light_poll(int64_t now)
 {
     if (!als || now < next_read) {
-        return false;
+        return;
     }
     next_read = now + LIGHT_EVERY_MS * 1000LL;
     uint8_t reg = PS_CONTR, ctrl, b[7];
@@ -92,7 +96,7 @@ bool light_poll(int64_t now)
         lux = -1; // asleep (no power), or the bus is busy: try again later
         proximity = -1;
         dark = near = false;
-        return false;
+        return;
     }
     if (ctrl != PS_CONTR_OURS) {
         // tr_board set it up again (after a wake): ours again, and the
@@ -100,11 +104,11 @@ bool light_poll(int64_t now)
         if (setup() != ESP_OK) {
             ESP_LOGW(TAG, "setup failed");
         }
-        return false;
+        return;
     }
     reg = 0x88;
     if (i2c_master_transmit_receive(als, &reg, 1, b, sizeof(b), 50) != ESP_OK) {
-        return false;
+        return;
     }
     // 0x88-0x89 channel 1 (infrared), 0x8A-0x8B channel 0 (visible and
     // infrared), 0x8C status, 0x8D-0x8E proximity: 11 bits, bit 7 of 0x8E
@@ -113,20 +117,13 @@ bool light_poll(int64_t now)
     raw1 = b[0] | b[1] << 8;
     const float now_lux = to_lux(raw0, raw1);
     const int ps = b[6] & 0x80 ? -2 : (b[5] | b[6] << 8) & 0x7FF;
-    const float was = lux;
-    const bool changed = was >= 0 && fabsf(now_lux - was) >= CHANGE_MIN_LUX &&
-                         (now_lux > was * CHANGE_RATIO || now_lux * CHANGE_RATIO < was);
     lux = now_lux;
     dark = now_lux < dark_lux;
     proximity = ps;
     if (ps >= 0 && ps < floor_ps) {
         floor_ps = ps;
     }
-    near = ps >= 0 && ps > floor_ps + NEAR_ABOVE;
-    if (changed) {
-        ESP_LOGI(TAG, "the light changed: %.0f -> %.0f lux", was, now_lux);
-    }
-    return changed;
+    near = ps >= 0 && ps > floor_ps + near_above;
 }
 
 float light_lux(void)
@@ -150,11 +147,12 @@ int light_status(char *text, size_t size)
         return snprintf(text, size, "light: no reading\n");
     }
     const int ps = proximity;
-    char prox[40];
+    char prox[56];
     if (ps == -2) {
         snprintf(prox, sizeof(prox), "saturated (sunlight)");
     } else {
-        snprintf(prox, sizeof(prox), "%d (nothing in front: %d)", ps, floor_ps);
+        snprintf(prox, sizeof(prox), "%d (nothing in front: %d, near: +%d)", ps, floor_ps,
+                 near_above);
     }
     return snprintf(text, size,
                     "light: %.1f lux (channels %d and %d), dark below %.1f%s, proximity %s%s\n",
@@ -162,9 +160,12 @@ int light_status(char *text, size_t size)
                     near ? ", something in front of the camera" : "");
 }
 
-void light_set_dark(float lux_limit)
+void light_set(float dark_limit, int near_limit)
 {
-    if (lux_limit >= 0) {
-        dark_lux = lux_limit;
+    if (dark_limit >= 0) {
+        dark_lux = dark_limit;
+    }
+    if (near_limit > 0) {
+        near_above = near_limit;
     }
 }

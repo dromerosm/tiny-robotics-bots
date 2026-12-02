@@ -31,8 +31,7 @@ void events_pose(float yaw, float pitch);
 // moves, 'H' the head goes home (at boot), 'Q' following stops for a talk, a
 // recording or sleep, 'T' the torque goes off (the head still follows), 'P'
 // the servo power goes off (no face), 'K' a kick of the head (track_kick),
-// 'C' the light changed a lot, 'N' something came right in front of the
-// camera.
+// 'N' something came right in front of the camera.
 void events_note(char kind);
 // GET /track.csv
 esp_err_t events_csv(httpd_req_t *req);

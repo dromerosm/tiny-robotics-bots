@@ -53,7 +53,8 @@ void track_tune(float yaw, float pitch, int fix);
 // record has a "kick" line, then the moves.
 void track_kick(char axis, float degrees);
 // Frames taken before from + 0.4 s don't count for movement. From the face
-// task: when the light changes a lot (light_poll), and after each head move.
+// task, after each head move, when the torque goes off, and when something
+// in front of the camera goes away.
 void track_settle(int64_t from);
 // To try movement settings without a new build: the brightness change that
 // makes a cell count (0 to 155, default 10) and the fewest cells that count

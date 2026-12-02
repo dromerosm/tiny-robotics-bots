@@ -2,11 +2,12 @@
 
 [15-follow](../evo-15-follow-talk), with one change: how the robot looks for people. In 15, with no face for 5 s, the head looked at a random spot every few seconds. Here it stays still and watches. When something moves in front of the camera, the head turns toward it. If it finds a face there, it follows the face as before.
 
-The light and proximity sensor next to the camera (LTR553) helps in three cases:
+The light and proximity sensor next to the camera (LTR553) helps in two cases:
 
 - **Too dark:** the camera's picture is mostly noise, so movement does not count.
-- **The light changes a lot** (a lamp goes on or off): the whole picture changes, so the frames around it do not count.
-- **Something right in front of the camera** (a hand, about 2 cm away): no turns, and the eyes close.
+- **Something right in front of the camera** (a hand, 1 to 2 cm away): no turns, and the eyes close.
+
+On StackChan this sensor sits behind the front cover and gets very little light. See [Checked on the robot](#checked-on-the-robot).
 
 The radar from 15 is gone, and so is its tap above the eyes. Without the radar, the robot no longer turns on the 5 V of the Grove ports. Everything else is as in 15: talk, record, the camera view, the StickS3 remote, sleep, and the page at `http://stackchan.local/app`.
 
@@ -31,18 +32,19 @@ each frame:  camera -> finder task (core 1): esp-dl face model -> faces
                                |-> motion_find(): 40 x 30 cells -> what moved, and where
 face task:   track_step():  a face?      -> follow it (as in 15)
                             no face?     -> motion_step(): turn toward what moved
-             light_poll():  every 200 ms -> lux, proximity; a big change of light
-                                            -> the next frames don't count
+             light_poll():  every 200 ms -> lux, proximity: too dark? something near?
 ```
 
 - **Cells.** `motion_find()` in `track.c` cuts each 320 x 240 frame into 40 x 30 cells of 8 x 8 pixels. Each cell gets its brightness from 16 of its pixels. A cell changed if its brightness moved by more than 10 (on a scale of 0 to 155) since the last frame, once the average change of all cells is taken away. That average is the camera's own exposure, which moves the whole picture together. The two cell tables take 2.4 KB of PSRAM.
 - **What counts as movement.** 6 changed cells or more, but not more than 40 % of the frame. Fewer is noise. More means the whole picture changed: the head moved, or the light did. The head turns so that the center of the changed cells comes to the center of the frame, with the same angles as for a face. Movement already in the middle does not move the head: the face finder sees it there.
-- **Only with the head still.** The camera is on the head, so any head move changes the whole picture. After each move, and each time the torque goes off, the next 0.4 s of frames do not count. That time is for the small shake as the head stops, and for the camera's exposure. Both frames in a comparison must come after it.
+- **Only with the head still.** The camera is on the head, so any head move changes the whole picture. After each move, the next 0.4 s of frames do not count. That time is for the small shake as the head stops, and for the camera's exposure. Both frames in a comparison must come after it.
+- **The head slips.** When the torque goes off after a move, the head sinks about 1 degree, slowly, over several seconds. The camera saw that as movement, and the head turned again and again: one push of the head, with nobody in front, gave 7 turns in a row, one every 2 s. Two things stop it now. Frames of the 2.5 s after the torque goes off do not count. And at each find the face task reads both servos: if the head moved more than 0.3 degrees since the last find, the movement in that frame is the head's own, and it does not count. After this, a push gave 0 to 2 turns instead of 7.
+- **A hand that goes away.** When something leaves the front of the camera, the frames with it and without it differ. That is not movement in the room, so the next 0.4 s of frames do not count either.
 - **A face wins.** While the head follows a face, movement does nothing.
 - **The light sensor** (`light.c`). The LTR553 shares the camera's cable and power. `tr_board` sets it up at boot and after each wake. `light.c` then sets it up its own way. When it sees that `tr_board`'s setup is back (after a wake), it does it again. Light is read with gain x4 (0.25 to 16000 lux) and a new value every 100 ms. Proximity is set up as in [cores3-lite/03-apps](../../cores3-lite/evo-03-apps): 100 mA LED pulses, a reading every 50 ms, gain x16. One read of 7 bytes gives both, every 200 ms, from the face task.
   - **Dark:** below 0.5 lux. On the first evening the sensor read 1 lux, and the camera still saw no false movement, so 3 lux (the first guess) was too strict.
-  - **The light changed:** 1.5 times more or less than the last read, and at least 5 lux apart.
-  - **Near:** proximity 150 above the lowest reading seen since boot (the reading with nothing in front).
+  - **Near:** proximity 30 above the lowest reading seen since boot (the reading with nothing in front). The first guess was 150, but behind the cover a hand gives only 40 to 270.
+  - **No check for a change of light.** The first version had one, but behind the cover a room lamp moved the reading only from 0.9 to 1.7 lux, 3 to 7 counts. At that level a lamp and noise look the same. The camera copes with a change of light itself: it takes away the change of the whole frame, and it ignores a change of more than 40 % of the frame.
 - **The camera view is a mirror.** Tap the left eye, as in 15. The picture is flipped left to right, so when you move right, you move right on the screen. Only the screen gets the flipped picture. The face finder and the movement use the frame as the camera gives it.
 - **Servo power.** As in 15, it goes off after a minute with no face. Here a turn toward movement counts too.
 
@@ -64,10 +66,10 @@ Walk past the robot, or wave a hand at the side of its view: the head turns towa
 
 | Endpoint | What |
 | --- | --- |
-| `GET /face` | As in 15-follow, plus two lines. `movement:` turns made, turns skipped because of the light or something near, the size of the last movement in cells, and the settings. `light:` lux, the sensor's two channels, the dark limit, and proximity |
-| `POST /face?motion=10,6,0.5` | To try movement settings until a restart: the change that makes a cell count, the fewest cells that count, and the lux below which the room is too dark |
+| `GET /face` | As in 15-follow, plus two lines. `movement:` turns made, turns skipped because it was too dark or something was near, frames skipped because the head slipped, the size of the last movement in cells, and the settings. `light:` lux, the sensor's two channels, the dark limit, proximity and the near limit |
+| `POST /face?motion=10,6,0.5,2500,30` | To try movement settings until a restart: the change that makes a cell count, the fewest cells that count, the lux below which the room is too dark, the wait in ms after the torque goes off, and how far above the empty reading proximity counts as near |
 | `POST /face?view=face\|status\|track` | Change the screen. No `radar` any more |
-| `GET /track.csv` | As in 15-follow, plus `motion` lines (the center of the movement in `cx`, `cy`, the changed cells in `box_w`, and the error in `err_x`, `err_y`), `light_changed` and `near`. No `search` lines any more |
+| `GET /track.csv` | As in 15-follow, plus `motion` lines (the center of the movement in `cx`, `cy`, the changed cells in `box_w`, and the error in `err_x`, `err_y`), `near`, and `pose` lines when the head slipped. No `search` lines any more |
 | The rest | As in 15-follow |
 
 ## Checked on the robot
@@ -76,12 +78,16 @@ On 2026-12-02, in the evening:
 
 - The update over Wi-Fi worked, and the camera and the model started in 0.64 s. 27 KB of internal RAM free at that moment (biggest block 7 KB). 15-follow had 34 KB while following, measured later in a run, so this is not the same moment. To watch.
 - The finder: 2 finds per second with no face, 93 ms each, as in 15.
-- The light sensor read 1 lux (channels 5 and 9). The camera agreed that the room is dim: brightness 34 of 255, contrast 13.
 - With nothing moving, 40 s gave 0 changed cells and no turns. So the camera's noise stays below the cell limit, even in this light.
+- **A person walking past,** in a test of 90 s: 20 turns. Most were 42 to 164 cells, far above the 6 that count. Three times the robot found the face right after a turn, and then followed it.
+- **The head slipping** (see [How it works](#how-it-works)): 7 turns after a push of the head before the fix, 0 to 2 after it.
+- **The light sensor** read 1 lux in a lit room (channels 3 to 7 and 9 to 14). The camera agreed that the room is dim: brightness 34 of 255, contrast 13. A room lamp off and on moved it only from 0.9 to 1.7 lux. A hand very close made it 0.0 lux.
+- **A hand in front of the camera:** proximity 40 to 270, against 0 to 11 with nothing there. With the near limit at 30, all of it counted as near, and 5 turns were skipped. Some turns still came right after the hand went away. The 0.4 s that now follow it are not tested yet.
+- **The camera view** is a mirror: checked by eye.
 
 Not checked yet:
 
-- A person walking past: that the head turns toward them, and then follows their face.
-- A hand right in front of the camera: the proximity reading on this robot, and the eyes closing.
-- A lamp going on and off: the `light_changed` line, and no turn.
+- That the eyes close with a hand in front, by eye.
+- That no turn follows when a hand goes away (the last change).
 - How long `motion_find()` takes. It reads 19200 pixels from PSRAM per frame. It should be under 2 ms, next to the 93 ms of the face model.
+- The sensor in daylight.

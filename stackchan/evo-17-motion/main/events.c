@@ -12,7 +12,7 @@
 typedef struct {
     uint32_t ms; // since boot
     // F find, V movement, M move, S seen, L lost, B battery low, H home, Q quiet, O pose,
-    // T torque off, P power off, K kick, C light changed, N something near
+    // T torque off, P power off, K kick, N something near
     char kind;
     char axis;       // M: 'Y' or 'P'
     int8_t faces;    // F
@@ -106,7 +106,6 @@ static int line(const event_t *e, char *out, size_t size)
             return snprintf(out, size, "%lu,%s,,,,,,,,,,,,,,\n", (unsigned long)e->ms,
                             e->kind == 'S'   ? "seen"
                             : e->kind == 'L' ? "lost"
-                            : e->kind == 'C' ? "light_changed"
                             : e->kind == 'N' ? "near"
                             : e->kind == 'B' ? "battery_low"
                             : e->kind == 'Q' ? "quiet"

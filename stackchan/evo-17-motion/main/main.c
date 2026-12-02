@@ -1,8 +1,8 @@
 // 17-motion: 15-follow, but with no face in sight the head turns toward
 // what moves in front of the camera (track.c), instead of looking at random
 // spots. No radar. The light and proximity sensor (light.c) says when the
-// room is too dark for that, when the light changes, and when something is
-// right in front of the camera.
+// room is too dark for that, and when something is right in front of the
+// camera.
 //
 // The face finder and the echo canceller need the same core, a talk needs
 // the internal RAM the camera uses, and motors make noise in the
@@ -32,8 +32,8 @@
 //   POST /face?follow=0|1       stop or start following faces (token needed)
 //   POST /face?view=face|status|track   change the screen (token needed)
 //   POST /face?half=21,16.5&fix=1&kick=y15   compare follow settings (token needed)
-//   POST /face?motion=10,6,0.5,2500   movement: cell change, fewest cells, dark lux,
-//                               wait after the torque goes off (token needed)
+//   POST /face?motion=10,6,0.5,2500,30   movement: cell change, fewest cells, dark
+//                               lux, wait after the torque goes off, near (token needed)
 //   GET  /talk, POST /talk      see talk.c
 //   GET  /rec, POST /rec        see rec.c
 //   GET  /track.csv             the record of finds and head moves (events.c)
@@ -179,16 +179,16 @@ static void face_task(void *arg)
         }
         const int64_t now = esp_timer_get_time();
 
-        // The light sensor, every 200 ms. A big change of light changes the
-        // whole picture: the frames around it don't count for movement.
-        if (light_poll(now)) {
-            track_settle(now);
-            events_note('C');
-        }
+        // The light sensor, every 200 ms.
+        light_poll(now);
         static bool near_was;
         const bool near = light_near();
         if (near && !near_was) {
             events_note('N');
+        } else if (!near && near_was) {
+            // The hand goes away: the frames with it and without it differ,
+            // but that is not movement in the room.
+            track_settle(now);
         }
         near_was = near;
 
@@ -402,16 +402,16 @@ static esp_err_t face_post(httpd_req_t *req)
         if (httpd_query_key_value(query, "fix", value, sizeof(value)) == ESP_OK) {
             track_tune(0, 0, value[0] != '0');
         }
-        // motion=10,6,0.5,2500: the brightness change that makes a cell
+        // motion=10,6,0.5,2500,30: the brightness change that makes a cell
         // count, the fewest cells that count as movement, the lux below which
-        // the room is too dark for it, and the wait in ms after the torque
-        // goes off.
+        // the room is too dark for it, the wait in ms after the torque goes
+        // off, and the proximity above the empty reading that counts as near.
         if (httpd_query_key_value(query, "motion", tune, sizeof(tune)) == ESP_OK) {
-            int diff = 0, min = 0, settle = 0;
+            int diff = 0, min = 0, settle = 0, near = 0;
             float dark = -1;
-            sscanf(tune, "%d,%d,%f,%d", &diff, &min, &dark, &settle);
+            sscanf(tune, "%d,%d,%f,%d,%d", &diff, &min, &dark, &settle, &near);
             track_motion_tune(diff, min, settle);
-            light_set_dark(dark);
+            light_set(dark, near);
         }
         if (httpd_query_key_value(query, "kick", value, sizeof(value)) == ESP_OK) {
             track_kick(value[0], strtof(value + 1, NULL));
