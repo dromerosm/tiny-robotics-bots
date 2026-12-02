@@ -30,7 +30,7 @@ They are part of [Tiny Robotics](https://robotics.diegoromero.es), a personal pr
 | [BALA2 Fire](https://docs.m5stack.com/en/app/Bala2-Fire) | M5Stack Fire | ESP32 | Yes, in the [browser](https://robotics.diegoromero.es/emulator/) (QEMU) and with [Espressif QEMU](https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-guides/tools/qemu.html) |
 | [CoreS3 Lite](https://docs.m5stack.com/en/core/CoreS3-Lite) (a spare controller, not a robot) | CoreS3 Lite | ESP32-S3 | Not yet |
 | [StickS3](https://docs.m5stack.com/en/core/StickS3) (a spare controller: StackChan's remote) | StickS3 | ESP32-S3 | No |
-| [AtomS3 Lite](https://docs.m5stack.com/en/core/AtomS3-Lite) (a spare controller: the HomeKit bridge) | AtomS3 Lite | ESP32-S3 | Yes, with native `esp-emu` |
+| [AtomS3 Lite](https://docs.m5stack.com/en/core/AtomS3-Lite) (a spare controller) | AtomS3 Lite | ESP32-S3 | Yes, with native `esp-emu` |
 
 ## Examples
 
@@ -52,11 +52,9 @@ Examples are numbered per robot, from simplest to most advanced. Start with `01`
 | 10 | [track](examples/stackchan/10-track) | 09 plus face tracking: esp-dl finds faces on the second core about 12 times per second, the head follows the biggest face and searches when there is none, and the eyes look at the person | ✅ (no screen, camera or servos in esp-emu) |
 | 11 | [track](examples/stackchan/11-track) | 10 on less battery: fewer finds and no servo power while it searches, the camera off while it sleeps (32 mA asleep, 136 mA searching) | ✅ (no screen, camera or servos in esp-emu) |
 | 12 | [talk](examples/stackchan/12-talk) | Talk with the robot through OpenAI's GPT-Live, full duplex: speaker and both microphones at once, and esp-sr's echo canceller on both microphones (40 to 58 dB of echo removed). It hands searches to `gpt-6-luna`. The API key stays in a Cloudflare Worker | ✅ (no screen or audio in esp-emu) |
-| 13 | [home](examples/stackchan/13-home) | 12's talk plus the plugs on the home network (Tuya 3.3 and 3.4, no cloud): a Home screen on the left eye, switch them by voice, and `/home` on the web | ✅ (no screen or audio; it reads the real plugs through the emulator's network) |
 | 14 | [record](examples/stackchan/14-record) | 12's talk plus a recording mode: tap the right eye and the robot records the room (36 dB gain, 90 Hz high-pass) and uploads it to R2 in pieces of 10 s, through a Cloudflare Worker. The face turns orange if the uploads fall behind. The Mac app [Scribe](tools/scribe) turns it into text with speakers | ✅ (no screen or audio in esp-emu) |
 | 15 | [follow](examples/stackchan/15-follow) | 14 plus 11's face tracking, by turns: the head follows your face while nobody talks, and for a talk or a recording the camera, the face model and the servos stop. The echo canceller works on one microphone, so it all fits in internal RAM. The speaker is louder, with less microphone gain | ✅ (no screen, camera, servos or audio in esp-emu) |
 | 16 | [servos](examples/stackchan/16-servos) | The head servos from the console, with the real driver: serial bus packets on UART1 and power through the PY32 | ✅ (in the browser a virtual body answers, so the head moves) |
-| 17 | [homekit](examples/stackchan/17-homekit) | The robot as a HomeKit bridge for the Tuya plugs at home: each outlet shows up in Apple's Home app, and the robot follows a plug when its IP changes. The bridge has since moved to the AtomS3 Lite ([01-homekit](examples/atoms3-lite/01-homekit)), to free the robot | ✅ (Wi-Fi and HomeKit start; pairing needs the real robot) |
 
 ### BALA2 Fire
 
@@ -86,9 +84,7 @@ Examples are numbered per robot, from simplest to most advanced. Start with `01`
 
 ### AtomS3 Lite
 
-| # | Example | What you learn | Emulator |
-| --- | --- | --- | --- |
-| 01 | [homekit](examples/atoms3-lite/01-homekit) | A HomeKit bridge for the Tuya plugs at home, in a small box that is always on. Each outlet shows up in Apple's Home app. It keeps an energy history, and it can send it to a Cloudflare Worker | ✅ (Wi-Fi and HomeKit start; pairing needs the real board) |
+No examples yet.
 
 ### Shared components
 
@@ -102,7 +98,6 @@ Examples are numbered per robot, from simplest to most advanced. Start with `01`
 | [tr_bmm150](components/tr_bmm150) | The BMM150 compass behind the BMI270 (CoreS3), with Bosch's driver: setup, trim correction and self-tests. Not used yet: the CoreS3 Lite's magnets saturate its compass. |
 | [tr_stick](components/tr_stick) | The StickS3 board: the M5PM1 power chip (battery, USB, charging, screen power) and the two buttons. |
 | [tr_remote](components/tr_remote) | The message a remote (the StickS3) sends to a robot over ESP-NOW: the stick's tilt, which each robot maps to its own joints. |
-| [tr_tuya](components/tr_tuya) | Switch Tuya plugs on the home network with no cloud (local protocol 3.3 and 3.4), and read what is on and the power. Unit-tested on the host. |
 | [bala2_link](components/bala2_link) | Wi-Fi, updates over Wi-Fi and a small web server for BALA2 Fire (ESP32), all with one key. |
 | [bala2_mon](components/bala2_mon) | Watch and tune a BALA2 Fire firmware from a computer or a phone while it runs, over `bala2_link`. |
 
@@ -227,8 +222,7 @@ This is a personal learning project. It is not affiliated with, sponsored by or 
 
 - M5Stack, StackChan, BALA2, CoreS3, StickS3, AtomS3 and related product names belong to M5Stack Technology Co., Ltd.
 - Espressif, ESP32 and ESP-IDF are trademarks of Espressif Systems (Shanghai) Co., Ltd.
-- Apple, HomeKit, iPhone, Siri, Apple TV and Mac are trademarks of Apple Inc. The HomeKit examples use Espressif's open HomeKit SDK. They are not MFi certified and are for personal use only.
-- Tuya and Smart Life belong to Tuya Inc.
+- Apple, iPhone and Mac are trademarks of Apple Inc.
 - OpenAI and GPT belong to OpenAI.
 - Bosch Sensortec, BMI270 and BMM150 belong to Bosch Sensortec GmbH.
 - STMicroelectronics and VL53L1X belong to STMicroelectronics.

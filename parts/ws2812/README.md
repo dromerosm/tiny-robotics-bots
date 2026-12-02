@@ -2,7 +2,7 @@
 
 A [virtual part](https://github.com/espressif/esp-emulator/blob/main/docs/guides/PARTS.md) for Espressif's esp-emu (1.0.0 or later). It reads a chain of WS2812 RGB LEDs on one data pin, like the LED of the AtomS3 Lite (a WS2812C on GPIO 35). The [browser emulator](https://robotics.diegoromero.es/emulator/) loads it for the AtomS3 Lite board and draws the color.
 
-It works with any driver that sends the standard WS2812 signal: the RMT bytes encoder in [01-homekit](../../examples/atoms3-lite/01-homekit), ESP-IDF's `led_strip`, and Arduino. It was tested with 01-homekit and with M5Stack's factory firmware for the AtomS3 Lite.
+It works with any driver that sends the standard WS2812 signal: an RMT bytes encoder, ESP-IDF's `led_strip`, and Arduino. It was tested with M5Stack's factory firmware for the AtomS3 Lite. No evo in this repo uses it yet.
 
 ## What it models
 

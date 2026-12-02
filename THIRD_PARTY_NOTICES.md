@@ -36,21 +36,13 @@ We also read other code to learn the registers and the start-up steps, and wrote
 | esp32-camera | `tr_board` | Espressif Systems (Shanghai) Co., Ltd. | Apache-2.0 | [esp32-camera](https://github.com/espressif/esp32-camera) |
 | esp_codec_dev | `tr_board` | Espressif Systems (Shanghai) Co., Ltd. | Apache-2.0 | [esp-adf](https://github.com/espressif/esp-adf) |
 | esp_jpeg | Images with `tr_board` (through esp32-camera) | Espressif Systems (Shanghai) Co., Ltd. | Apache-2.0 | [idf-extra-components](https://github.com/espressif/idf-extra-components) |
-| json_generator, json_parser, qrcode | HomeKit bridges | Espressif Systems (Shanghai) Co., Ltd. | Apache-2.0 | [idf-extra-components](https://github.com/espressif/idf-extra-components) |
-| QR Code generator (inside qrcode) | HomeKit bridges | Project Nayuki | MIT | [QR-Code-generator](https://github.com/nayuki/QR-Code-generator) |
-| jsmn (inside json_parser) | HomeKit bridges | Serge A. Zaitsev, 2010 | MIT | [jsmn](https://github.com/zserge/jsmn) |
 | cJSON (through esp-sr) | StackChan 12 to 15, CoreS3 Lite 03-apps | Dave Gamble and cJSON contributors, 2009-2017 | MIT | [cJSON](https://github.com/DaveGamble/cJSON) |
 | esp-sr (wake word, audio front end and its models) | StackChan 12 to 15, CoreS3 Lite 03-apps | Espressif Systems (Shanghai) Pte Ltd, 2018 | Espressif MIT License (for Espressif products only) | [esp-sr](https://github.com/espressif/esp-sr) |
 | esp_new_jpeg (through esp-dl) | StackChan 10 to 15, CoreS3 Lite 03-apps | Espressif Systems (Shanghai) Co., Ltd., 2024 | Espressif MIT License (for Espressif products only) | [esp-adf-libs](https://github.com/espressif/esp-adf-libs) |
 | esp-dl, dl_fft | StackChan 10 to 15, CoreS3 Lite 03-apps | Espressif Systems (Shanghai) Co., Ltd., 2021 | MIT | [esp-dl](https://github.com/espressif/esp-dl) |
 | human_face_detect | StackChan 10, 11, 15 | Espressif Systems (Shanghai) Co., Ltd., 2021 | MIT | [esp-dl](https://github.com/espressif/esp-dl) |
-| esp-homekit-sdk (esp_hap_core, esp_hap_apple_profiles, esp_hap_platform) | HomeKit bridges | Espressif Systems (Shanghai) Pte Ltd, 2020 | Espressif MIT License (for Espressif products only) | [esp-homekit-sdk](https://github.com/espressif/esp-homekit-sdk), commit `2985547` |
-| mu_srp (inside esp-homekit-sdk) | HomeKit bridges | Espressif Systems (Shanghai) Co., Ltd. | Apache-2.0 | [esp-homekit-sdk](https://github.com/espressif/esp-homekit-sdk) |
-| hkdf-sha (inside esp-homekit-sdk, from RFC 6234) | HomeKit bridges | IETF Trust and the persons identified as authors of the code, 2011 | BSD-3-Clause (IETF) | [RFC 6234](https://www.rfc-editor.org/rfc/rfc6234) |
-| libsodium | HomeKit bridges | Frank Denis, 2013-2026 | ISC | [libsodium](https://github.com/jedisct1/libsodium) |
 | M5GFX (0.2.36), with LovyanGFX and the parts it bundles | BALA2 03 to 06 | M5Stack, 2021; lovyan03, 2020; others below | MIT, FreeBSD and others (see below) | [M5GFX](https://github.com/m5stack/M5GFX) |
 
-"HomeKit bridges" means `atoms3-lite/01-homekit` and `stackchan/17-homekit`.
 
 M5GFX is MIT, Copyright (c) 2021 M5Stack. It contains LovyanGFX (FreeBSD License, Copyright (c) 2020 lovyan03). LovyanGFX has code from Adafruit and TFT_eSPI, and small libraries in `src/lgfx/utility`: TJpgDec (Copyright (C) 2019 ChaN), pngle (MIT, Copyright (c) 2019 kikuchan), miniz (public domain, Unlicense), QR code (MIT, Copyright (c) 2017 Richard Moore) and QOI (MIT). LovyanGFX's `license.txt` is copied in full below.
 
@@ -65,7 +57,7 @@ M5GFX is MIT, Copyright (c) 2021 M5Stack. It contains LovyanGFX (FreeBSD License
 
 ### MIT License
 
-Used by M5Unified, M5GFX, M5PM1, StackChan-BSP, M5Bala2, xiaozhi-esp32, esp-dl, dl_fft, human_face_detect, QR Code generator, jsmn, cJSON, pngle, the LovyanGFX QR code, QOI and the Rust standard library. Each one has its own copyright line, listed in the tables above. The text is the same for all:
+Used by M5Unified, M5GFX, M5PM1, StackChan-BSP, M5Bala2, xiaozhi-esp32, esp-dl, dl_fft, human_face_detect, cJSON, pngle, the LovyanGFX QR code, QOI and the Rust standard library. Each one has its own copyright line, listed in the tables above. The text is the same for all:
 
 ```text
 Copyright (c) <year> <copyright holders>
@@ -91,7 +83,7 @@ SOFTWARE.
 
 ### Espressif MIT License
 
-Used by esp-sr, esp_new_jpeg and esp-homekit-sdk:
+Used by esp-sr and esp_new_jpeg:
 
 ```text
 ESPRESSIF MIT License
@@ -186,46 +178,6 @@ IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### BSD-3-Clause (IETF, RFC 6234)
-
-Used by hkdf-sha:
-
-```text
-Copyright (c) 2011 IETF Trust and the persons identified as
-authors of the code.  All rights reserved.
-
-Redistribution and use in source and binary forms, with or
-without modification, are permitted provided that the following
-conditions are met:
-
-- Redistributions of source code must retain the above
-  copyright notice, this list of conditions and
-  the following disclaimer.
-
-- Redistributions in binary form must reproduce the above
-  copyright notice, this list of conditions and the following
-  disclaimer in the documentation and/or other materials provided
-  with the distribution.
-
-- Neither the name of Internet Society, IETF or IETF Trust, nor
-  the names of specific contributors, may be used to endorse or
-  promote products derived from this software without specific
-  prior written permission.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND
-CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES,
-INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF
-MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
-DISCLAIMED.  IN NO EVENT SHALL THE COPYRIGHT OWNER OR
-CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
-SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
-NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
-LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
-HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
-CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR
-OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE,
-```
-
 ### BSD License (Adafruit)
 
 Used by the 5x7 font in `font5x7.h`:
@@ -255,30 +207,6 @@ INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
 CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
 ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
-```
-
-### ISC License
-
-Used by libsodium:
-
-```text
-ISC License
-
-Copyright (c) 2013-2026
-Frank Denis <j at pureftpd dot org>
-
-Permission to use, copy, modify, and/or distribute this software for any
-purpose with or without fee is hereby granted, provided that the above
-copyright notice and this permission notice appear in all copies.
-
-THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
-MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
-ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-/
 ```
 
 ### LovyanGFX license.txt (inside M5GFX)
@@ -501,7 +429,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 ### Apache License 2.0
 
-Used by ESP-IDF, mdns, esp_websocket_client, esp_lcd_ili9341, esp32-camera, esp_codec_dev, esp_jpeg, json_generator, json_parser, qrcode, mu_srp, esp-bsp and esp-part:
+Used by ESP-IDF, mdns, esp_websocket_client, esp_lcd_ili9341, esp32-camera, esp_codec_dev, esp_jpeg, esp-bsp and esp-part:
 
 ```text
                                  Apache License
