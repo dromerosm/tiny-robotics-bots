@@ -25,8 +25,9 @@ Each evo is one ESP-IDF project. It builds with `scripts/build.sh stackchan/<evo
 | [evo-12-talk](evo-12-talk) | A spoken talk with GPT-Live, full duplex, with echo cancelling | tested on robot | tr_ota, tr_board, tr_web |
 | 13 | Removed (home project) | retired | |
 | [evo-14-record](evo-14-record) | evo-12 plus a mode that records the room to R2 | tested on robot | tr_ota, tr_board, tr_web |
-| [evo-15-follow-talk](evo-15-follow-talk) | Follows your face, then stops to talk or record. Takes head moves from the StickS3 | **on the robot now** | tr_ota, tr_board, tr_web, tr_remote |
+| [evo-15-follow-talk](evo-15-follow-talk) | Follows your face, then stops to talk or record. Takes head moves from the StickS3 | tested on robot | tr_ota, tr_board, tr_web, tr_remote |
 | [evo-16-servo-console](evo-16-servo-console) | The head servos from the serial console, with the real driver | tested on robot | tr_ota, tr_board |
+| [evo-17-motion](evo-17-motion) | 15-follow, but with no face the head turns toward movement, with help from the light and proximity sensor. A 2x zoom finds faces farther away. No radar | **on the robot now** | tr_ota, tr_board, tr_web, tr_remote |
 | 17 | Removed (home project) | retired | |
 
 Status:
@@ -35,4 +36,4 @@ Status:
 - **on the robot now:** what the robot runs today (checked on 2026-12-02).
 - **retired:** no longer here. The code is in the git history.
 
-The shared code is in [components/](../components). [workers/talk-key](../workers/talk-key) serves evo-12 to evo-15, and [workers/rec](../workers/rec) serves evo-14 and evo-15.
+The shared code is in [components/](../components). [workers/talk-key](../workers/talk-key) serves evo-12 to evo-15 and evo-17, and [workers/rec](../workers/rec) serves evo-14, evo-15 and evo-17.
