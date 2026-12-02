@@ -66,3 +66,9 @@ void track_motion_tune(int diff, int min, int settle_ms);
 // no change), and the score each face model needs (MSR, MNP; 0 to 1,
 // default 0.35 and 0.5; out of range: no change).
 void track_zoom(int on, float msr, float mnp);
+// To compare follow settings until a restart: the shortest follow move in
+// ms (default 250; under 100: no change), the part of the way to the face
+// each move goes (default 0.65; 0 or less: no change), and where the head
+// stops following, -1 to 1 from the center (default 0.08; 0 or less: no
+// change). 150,1,0.15 is how it was before 2026-12-02.
+void track_smooth(int min_ms, float gain, float out);

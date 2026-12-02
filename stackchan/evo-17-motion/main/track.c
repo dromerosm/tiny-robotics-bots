@@ -43,12 +43,30 @@ static const char *TAG = "track";
 #define FOLLOW_YAW   21.0f
 #define FOLLOW_PITCH 16.5f
 #define MS_PER_DEG   25 // move time per degree: about 40 degrees per second
-#define MOVE_MIN_MS  150
 #define MOVE_MAX_MS  600
-#define YAW_SIGN     1.0f          // flip if the head turns away from the face
-#define PITCH_SIGN   (-1.0f)       // flip if the head looks away up or down
-#define LOST_US      (1000 * 1000) // no face for this long: the face is lost
-#define RELEASE_US   (2000 * 1000) // torque off after this long with no move
+// Smoother following (2026-12-02). The servos (SCS0009) move at one speed
+// and stop hard, and before this each follow move took 150 ms while the next
+// goal came about 180 ms later: the head stopped and started 5 times a
+// second, and 19 % of the moves turned back. Now:
+// - a follow move takes at least FOLLOW_MIN_MS, longer than the time to the
+//   next goal, so the head is still moving when the next goal comes;
+// - each move goes FOLLOW_GAIN of the way to the face, not all of it, so the
+//   box's noise (about 2 degrees) moves the head less;
+// - the dead zone has two sizes: the head starts to follow when the face is
+//   FOLLOW_DEAD from the center, and stops when it is FOLLOW_DEAD_OUT.
+#define FOLLOW_MIN_MS   250
+#define FOLLOW_GAIN     0.65f
+#define FOLLOW_DEAD_OUT 0.08f
+// A turn toward movement: slower (about 20 degrees per second, as 15's
+// search looks), and the torque stays on for ALERT_US after it. Before, it
+// went off 0.3 s after each turn, and the head sank about 1 degree.
+#define SEARCH_MS_PER_DEG 50
+#define SEARCH_MIN_MS     400
+#define ALERT_US          (10 * 1000 * 1000)
+#define YAW_SIGN          1.0f          // flip if the head turns away from the face
+#define PITCH_SIGN        (-1.0f)       // flip if the head looks away up or down
+#define LOST_US           (1000 * 1000) // no face for this long: the face is lost
+#define RELEASE_US        (2000 * 1000) // torque off after this long with no move
 // Servo power off only after this long with no face and no movement. Power
 // on takes 0.86 s, and the face task waits for it: the eyes stop and the
 // first turn comes late.
@@ -160,6 +178,10 @@ static uint8_t *cells_now, *cells_was;
 static int64_t cells_taken; // when the last frame was taken, 0: none yet
 static volatile int motion_diff = MOTION_DIFF, motion_min = MOTION_MIN;
 static volatile int torque_settle_ms = TORQUE_SETTLE_MS;
+// Follow settings in use (track_smooth).
+static volatile int follow_min_ms = FOLLOW_MIN_MS;
+static volatile float follow_gain = FOLLOW_GAIN, dead_out = FOLLOW_DEAD_OUT;
+static bool axis_active[2]; // the axis follows now (between the two dead zones); face task only
 static volatile int motion_turns, motion_skipped, motion_last;
 // The camera's noise: the average change of a cell between two frames with
 // nothing moving and the head still, x 100, smoothed. -1: not known yet.
@@ -659,11 +681,11 @@ static bool head_at(tr_servo_t axis, int64_t t, float *degrees)
 }
 
 // Move time for a turn of this many degrees: about the same speed for small
-// and big turns.
-static int move_ms(float degrees)
+// and big turns, but at least min_ms.
+static int move_ms(float degrees, int ms_per_deg, int min_ms)
 {
-    const int ms = (int)(fabsf(degrees) * MS_PER_DEG);
-    return ms < MOVE_MIN_MS ? MOVE_MIN_MS : ms > MOVE_MAX_MS ? MOVE_MAX_MS : ms;
+    const int ms = (int)(fabsf(degrees) * ms_per_deg);
+    return ms < min_ms ? min_ms : ms > MOVE_MAX_MS ? MOVE_MAX_MS : ms;
 }
 
 // One axis of a follow move. err: where the face was in the frame, -1 to 1.
@@ -685,7 +707,7 @@ static bool follow_axis(tr_servo_t axis, float err, float sign, float half_view,
     if (!moving) {
         was = here; // the head stood still since the frame: it is where it was
     }
-    const float to = fminf(fmaxf(was + sign * err * half_view, lo), hi);
+    const float to = fminf(fmaxf(was + sign * err * half_view * follow_gain, lo), hi);
     // Out of the dead zone: turn. In it, but the head still goes somewhere
     // else (it was sent there from older frames): stop it where the face is.
     // Only to cut a move short, never to turn back: the finder's box moves
@@ -693,11 +715,16 @@ static bool follow_axis(tr_servo_t axis, float err, float sign, float half_view,
     // made yaw swing (2026-11-30: 5 turns back a minute instead of 1).
     const bool short_of_goal =
         (to - was) * (*goal - was) > 0 && fabsf(to - was) < fabsf(*goal - was);
-    if (fabsf(err) <= FOLLOW_DEAD &&
+    // The dead zone: FOLLOW_DEAD to start, dead_out once the axis follows.
+    const int a = axis == TR_SERVO_YAW ? 0 : 1;
+    const float dead = axis_active[a] ? dead_out : FOLLOW_DEAD;
+    if (fabsf(err) <= dead &&
         !(moving && short_of_goal && fabsf(to - *goal) > FOLLOW_DEAD * half_view)) {
+        axis_active[a] = false;
         return false;
     }
-    const int ms = move_ms(to - here);
+    axis_active[a] = true;
+    const int ms = move_ms(to - here, MS_PER_DEG, follow_min_ms);
     head_move(axis, here, to, ms, now);
     events_move(axis == TR_SERVO_YAW ? 'Y' : 'P', here, to, ms);
     *goal = to;
@@ -725,7 +752,7 @@ static bool follow_step(int64_t now, bool move)
             err_x = ex;
             err_y = ey;
             float was;
-            const bool turn = fabsf(ex) > FOLLOW_DEAD || fabsf(ey) > FOLLOW_DEAD ||
+            const bool turn = fabsf(ex) > dead_out || fabsf(ey) > dead_out ||
                               head_at(TR_SERVO_YAW, t.taken, &was) ||
                               head_at(TR_SERVO_PITCH, t.taken, &was);
             if (move && turn && !page_moved(now) && tr_web_servos() && power_for_moves(now) &&
@@ -752,6 +779,7 @@ static bool follow_step(int64_t now, bool move)
     }
     if (following && now - last_seen > LOST_US) {
         following = false; // lost: the eyes go back to the center
+        axis_active[0] = axis_active[1] = false;
         events_note('L');
         err_x = err_y = 0;
     }
@@ -831,7 +859,8 @@ static int motion_step(int64_t now)
     const float to_pitch =
         fminf(fmaxf(pitch + PITCH_SIGN * ey * half_pitch, TR_PITCH_MIN), TR_PITCH_MAX);
     // Both axes arrive together.
-    const int ms = move_ms(fmaxf(fabsf(to_yaw - yaw), fabsf(to_pitch - pitch)));
+    const int ms = move_ms(fmaxf(fabsf(to_yaw - yaw), fabsf(to_pitch - pitch)), SEARCH_MS_PER_DEG,
+                           SEARCH_MIN_MS);
     head_move(TR_SERVO_YAW, yaw, to_yaw, ms, now);
     head_move(TR_SERVO_PITCH, pitch, to_pitch, ms, now);
     events_move('Y', yaw, to_yaw, ms);
@@ -901,7 +930,9 @@ void track_step(int64_t now, bool quiet, bool move)
         }
         const int look_ms = move ? motion_step(now) : 0;
         if (look_ms) {
-            release_at = now + (look_ms + 300) * 1000LL; // still once it gets there
+            // The torque stays on for a while: no sinking, and the next
+            // turn starts at once.
+            release_at = now + look_ms * 1000LL + ALERT_US;
         }
     }
     // The head is still. Only the torque goes off, so the next move starts at
@@ -1076,9 +1107,9 @@ int track_status(char *text, size_t size)
     int at = snprintf(
         text, size,
         "track: %d face(s), find %d ms, frame age %d ms, wait %d ms, %d.%d finds/s, half view "
-        "%.1f/%.1f deg, delay fix %s\n",
+        "%.1f/%.1f deg, delay fix %s, moves of %d ms or more, gain %.2f, stops at %.2f\n",
         faces, find_ms, age_ms, wait_ms, fps10 / 10, fps10 % 10, half_yaw, half_pitch,
-        compensate ? "on" : "off");
+        compensate ? "on" : "off", follow_min_ms, follow_gain, dead_out);
     if (at < 0 || at >= (int)size) {
         return at;
     }
@@ -1099,6 +1130,19 @@ int track_status(char *text, size_t size)
                          "goes off\n",
                          motion_turns, motion_skipped, motion_slips, motion_last, motion_diff,
                          motion_min, torque_settle_ms);
+}
+
+void track_smooth(int min_ms, float gain, float out)
+{
+    if (min_ms >= 100) {
+        follow_min_ms = min_ms;
+    }
+    if (gain > 0 && gain <= 1) {
+        follow_gain = gain;
+    }
+    if (out > 0 && out <= FOLLOW_DEAD) {
+        dead_out = out;
+    }
 }
 
 void track_zoom(int on, float msr, float mnp)

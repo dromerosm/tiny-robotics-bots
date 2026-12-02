@@ -32,6 +32,8 @@
 //   POST /face?follow=0|1       stop or start following faces (token needed)
 //   POST /face?view=face|status|track   change the screen (token needed)
 //   POST /face?half=21,16.5&fix=1&kick=y15   compare follow settings (token needed)
+//   POST /face?smooth=250,0.65,0.08   follow moves: shortest (ms), gain, where they
+//                               stop (token needed)
 //   POST /face?zoom=0|1&score=0.35,0.5   the crop off or on, the face models' scores
 //                               (token needed)
 //   POST /face?motion=10,6,0.5,2500,30   movement: cell change, fewest cells, dark
@@ -359,7 +361,7 @@ static esp_err_t face_get(httpd_req_t *req)
     // The page (tr_web) shows a pair of buttons for each of the lines
     // "talk:", "recording:" and "following:", and fills the button of the
     // mode the robot is in. "view:" is the screen now, also after a tap.
-    static char text[800];
+    static char text[1024];
     const int n = snprintf(text, sizeof(text),
                            "views: face status track\nview: %s\ntalk: %s\nrecording: %s\n"
                            "following: %s\n",
@@ -424,6 +426,14 @@ static esp_err_t face_post(httpd_req_t *req)
             float msr = 0, mnp = 0;
             sscanf(tune, "%f,%f", &msr, &mnp);
             track_zoom(-1, msr, mnp);
+        }
+        // smooth=250,0.65,0.08: the shortest follow move (ms), the part of the
+        // way to the face each move goes, and where following stops.
+        if (httpd_query_key_value(query, "smooth", tune, sizeof(tune)) == ESP_OK) {
+            int min_ms = 0;
+            float gain = 0, out = 0;
+            sscanf(tune, "%d,%f,%f", &min_ms, &gain, &out);
+            track_smooth(min_ms, gain, out);
         }
         if (httpd_query_key_value(query, "kick", value, sizeof(value)) == ESP_OK) {
             track_kick(value[0], strtof(value + 1, NULL));
