@@ -8,7 +8,7 @@ It gives a firmware two things:
 - **Values that stay.** `mon_save()` writes the variables to flash (NVS) and `mon_load()` reads them at the next start, so a good set needs no new firmware.
 - **Fast samples.** The control loop hands in one sample per tick. They go out over UDP as they come, about 20 ms later.
 
-[06-balance](../../examples/bala2-fire/06-balance) uses it.
+[06-balance](../../bala2-fire/evo-06-balance) uses it.
 
 ## Why it is built this way
 

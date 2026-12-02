@@ -4,7 +4,7 @@ Wi-Fi, updates over Wi-Fi (OTA) and a small web server for BALA2 Fire firmware. 
 
 It is for the BALA2 Fire only (ESP32). StackChan has its own module, [tr_ota](../tr_ota). The two share the security parts of tr_ota (`tr_ota_parts.h`): the Host check, the token check, the code that makes a key, the update writer and the page icon. Only those files go into the BALA2 app, not tr_ota's own Wi-Fi or web server.
 
-[06-balance](../../examples/bala2-fire/06-balance) uses it.
+[06-balance](../../bala2-fire/evo-06-balance) uses it.
 
 ## What the robot does with it
 
@@ -85,7 +85,7 @@ Every field of `link_callbacks_t` can be left out. With no page, `GET /` gives t
 The networks come from a file outside the repo, the same one StackChan uses:
 
 ```sh
-WIFI_ENV=~/wifi.env scripts/build.sh examples/bala2-fire/06-balance
+WIFI_ENV=~/wifi.env scripts/build.sh bala2-fire/evo-06-balance
 ```
 
 The file has `SSID_01`, `PWD_SSID_01`, `SSID_02` and `PWD_SSID_02`. With none set, as in CI, the robot makes its own network. A network with a password must be WPA2 or better: the robot does not join an open network with the same name.
@@ -94,10 +94,10 @@ The file has `SSID_01`, `PWD_SSID_01`, `SSID_02` and `PWD_SSID_02`. With none se
 
 QEMU has no Wi-Fi radio for the ESP32, but it has an Ethernet card (`open_eth`). With `CONFIG_BALA2_LINK_QEMU_ETH=y` the link runs over that card: the web server and the UDP port work as on the robot, and Wi-Fi stays off. The option is off by default. Never set it in a build for the robot: the real chip has no such card.
 
-[06-balance](../../examples/bala2-fire/06-balance) has it in `sdkconfig.qemu`:
+[06-balance](../../bala2-fire/evo-06-balance) has it in `sdkconfig.qemu`:
 
 ```sh
-VARIANT=qemu scripts/build.sh examples/bala2-fire/06-balance
+VARIANT=qemu scripts/build.sh bala2-fire/evo-06-balance
 ```
 
 ## Partitions

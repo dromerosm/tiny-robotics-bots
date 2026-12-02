@@ -4,8 +4,8 @@ StackChan board parts that several examples share. For now:
 
 - The internal I2C bus (SDA G12, SCL G11). `tr_board_i2c()` makes it on the first call and returns the same bus later. Use it for every chip on that bus, so the firmware makes the bus only once.
 - The battery monitor in the body: an INA226 at `0x41`, with a 10 mΩ shunt.
-- The CoreS3 screen (320 x 240), with text in a 5x7 font. [06-status](../../examples/stackchan/06-status) uses it.
-- The two head servos (FEETECH SCS0009 on UART1) and their power switch on the PY32. [07-head](../../examples/stackchan/07-head) uses them.
+- The CoreS3 screen (320 x 240), with text in a 5x7 font. [06-status](../../stackchan/evo-06-status) uses it.
+- The two head servos (FEETECH SCS0009 on UART1) and their power switch on the PY32. [07-head](../../stackchan/evo-07-head-web) uses them.
 - The other sensors (`tr_sensors_*`): head touch, screen touch, motion, clock, power chip, light, and the ESP32-S3's own temperature.
 - The microphones (ES7210, `tr_mic_*`), the camera (GC0308, `tr_cam_*`) and the 12 side LEDs (`tr_led_*`).
 - `tr_board_aw9523_on()`: turn on single AW9523 pins without touching the others.
@@ -51,12 +51,12 @@ tr_lcd_fill_rect(0, 0, TR_LCD_W, 30, TR_LCD_RGB(20, 60, 120));
 2. Touch chip (`0x38`): its firmware ID (register `0xA6`) is `0x12` on the ILI9342E screen (units from August 2026 on). Other values mean ILI9342C.
    Our unit has the ILI9342E (firmware ID `0x12`).
    On a cold start this is the first time the touch chip runs. `tr_sensors_init()` may run before it and get no answer at `0x38`. It adds the touch anyway, so the touch works once `tr_lcd_init()` has taken it out of reset.
-3. AXP2101 (`0x34`): backlight on DLDO1 at 3.3 V (register `0x99` = 28, then bit 7 of `0x90`). `tr_lcd_brightness(percent)` dims it later as M5GFX does: 20 % is 2.6 V and saves about 110 mA (see [09-wifi](../../examples/stackchan/09-wifi)). Every value from 1 % to 5 % gives 2.5 V, the lowest step. `tr_lcd_power(false)` puts the panel to sleep and turns DLDO1 off (see [Sleep](#sleep)).
+3. AXP2101 (`0x34`): backlight on DLDO1 at 3.3 V (register `0x99` = 28, then bit 7 of `0x90`). `tr_lcd_brightness(percent)` dims it later as M5GFX does: 20 % is 2.6 V and saves about 110 mA (see [09-wifi](../../stackchan/evo-09-wifi-scan)). Every value from 1 % to 5 % gives 2.5 V, the lowest step. `tr_lcd_power(false)` puts the panel to sleep and turns DLDO1 off (see [Sleep](#sleep)).
 4. SPI3 at 40 MHz: SCLK G36, MOSI G37, DC G35, CS G3, no MISO. The `esp_lcd_ili9341` driver, BGR order, colors inverted, and extra setup commands for the ILI9342E.
 
-For pictures that change, like a face, `tr_lcd_render(fn, ctx)` draws the whole screen from a function that gives each pixel's color. It sends 15 bands of 16 rows, about 40 ms, with no flicker. [08-face](../../examples/stackchan/08-face) uses it.
+For pictures that change, like a face, `tr_lcd_render(fn, ctx)` draws the whole screen from a function that gives each pixel's color. It sends 15 bands of 16 rows, about 40 ms, with no flicker. [08-face](../../stackchan/evo-08-face) uses it.
 
-Drawing goes through two DMA buffers of 16 rows (10 KB each): one band goes out on SPI while the next one is filled. Each call waits only when both are still being sent. With one buffer, copying a camera frame to the screen took 106 ms; with two it takes 32 ms, close to the 31 ms that SPI at 40 MHz needs for 320 x 240 pixels (see [10-track](../../examples/stackchan/10-track)).
+Drawing goes through two DMA buffers of 16 rows (10 KB each): one band goes out on SPI while the next one is filled. Each call waits only when both are still being sent. With one buffer, copying a camera frame to the screen took 106 ms; with two it takes 32 ms, close to the 31 ms that SPI at 40 MHz needs for 320 x 240 pixels (see [10-track](../../stackchan/evo-11-face-track)).
 
 ## Servos
 
@@ -72,7 +72,7 @@ tr_servo_torque(TR_SERVO_PITCH, false);
 - Pitch is clamped to 5° to 85° and yaw to -90° to 90°. Move times are clamped to 100 ms to 5 s.
 - The zero positions come from NVS (`servo`/`zero_pos_1` and `zero_pos_2`, as in the factory firmware), or the BSP defaults (460 and 620). `tr_servo_set_zero()` saves new ones.
 - The PY32 NACKs a read after a repeated start. So `tr_board` writes the register and reads it in two transfers, at 100 kHz. With `i2c_master_transmit_receive()` the reads failed and gave wrong values.
-- See [07-head](../../examples/stackchan/07-head) for the protocol and the test on our robot.
+- See [07-head](../../stackchan/evo-07-head-web) for the protocol and the test on our robot.
 
 ## Sensors
 
@@ -153,7 +153,7 @@ An example with a loop checks `tr_sleep_asleep()`, waits in `tr_sleep_wait_awake
 
 ### What each step saves
 
-On our robot, on 2026-11-01, running [09-wifi](../../examples/stackchan/09-wifi) on battery (3.95 V, 82 %), with the face still. Each row adds one step to the row above (`POST /sleep?now=1&steps=...`). We waited 100 s after each change, then read the robot's own 20 s average once, so our requests barely count. The INA226 averages 64 samples per reading.
+On our robot, on 2026-11-01, running [09-wifi](../../stackchan/evo-09-wifi-scan) on battery (3.95 V, 82 %), with the face still. Each row adds one step to the row above (`POST /sleep?now=1&steps=...`). We waited 100 s after each change, then read the robot's own 20 s average once, so our requests barely count. The INA226 averages 64 samples per reading.
 
 | State | Battery current | Saves |
 | --- | --- | --- |
@@ -168,7 +168,7 @@ So asleep the robot uses about 30 mA instead of 96 mA, 70 % less. With the 550 m
 
 - With light sleep the current jumps: single reads go from 3 mA (asleep) to over 100 mA (Wi-Fi wakes up for the router's beacon). Only the average is useful.
 - Servo power is the largest part. The servos draw about 30 mA even with the torque off, while VM_EN is on.
-- The screen at 20 % costs only about 9 mA. The big saving was going from 100 % to 20 % (see [09-wifi](../../examples/stackchan/09-wifi)).
+- The screen at 20 % costs only about 9 mA. The big saving was going from 100 % to 20 % (see [09-wifi](../../stackchan/evo-09-wifi-scan)).
 - The camera's power was on all the time, only for the light sensor. That is 14 mA.
 - Waking takes about 0.72 s: 0.5 s for servo power and 0.12 s for the panel. Going to sleep takes 6 to 142 ms.
 - The page still works while the robot sleeps. `GET /sleep` answered in 0.1 to 0.5 s (once 1.6 s).
@@ -203,7 +203,7 @@ On battery, the sign and the size of the current look right. Later, on USB, the 
 
 ## On a CoreS3 Lite (2026-11-29)
 
-The CoreS3 Lite has the same chips on the same pins, but no StackChan body. `tr_board` runs on it as it is: see [cores3-lite/02-check](../../examples/cores3-lite/02-check) for what we tested. With no body:
+The CoreS3 Lite has the same chips on the same pins, but no StackChan body. `tr_board` runs on it as it is: see [cores3-lite/02-check](../../cores3-lite/evo-02-board-check) for what we tested. With no body:
 
 - The servos, side LEDs and head touch are skipped (they do not answer).
 - With no INA226, the battery line and the battery check for the port 5 V use the AXP2101: its voltage, fuel gauge and charge state. There is no current reading, so no "minutes left".

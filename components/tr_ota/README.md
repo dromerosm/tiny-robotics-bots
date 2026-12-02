@@ -1,6 +1,6 @@
 # tr_ota
 
-Home Wi-Fi, updates over Wi-Fi (OTA) and rollback for StackChan examples. [05-ota](../../examples/stackchan/05-ota) shows it on its own.
+Home Wi-Fi, updates over Wi-Fi (OTA) and rollback for StackChan examples. [05-ota](../../stackchan/evo-05-ota) shows it on its own.
 
 Every example that runs on the robot needs it. An app sent over Wi-Fi boots "on trial" and must mark itself valid. If it does not, the robot goes back to the old app on the next restart. An app without this component also can't take the next update.
 
@@ -49,7 +49,7 @@ PWD_SSID_03=its-password
 Write the names with no quotes, exactly as the network shows them (spaces too). The Docker build reads the file as it is.
 
 ```bash
-WIFI_ENV=path/to/wifi.env scripts/build.sh examples/stackchan/<example>
+WIFI_ENV=path/to/wifi.env scripts/build.sh stackchan/<evo>
 ```
 
 `scripts/build.sh` passes the file's lines to the build as environment variables, and the component's `Kconfig` reads them. The passwords end up in `sdkconfig`, `build/` and `out/`, which git ignores. Without `WIFI_ENV` (as in CI), the robot joins esp-emu's built-in network, `myssid`.
@@ -72,7 +72,7 @@ The third network is a fallback, for a phone's hotspot. The robot joins it only 
 | `GET /favicon.ico`, `GET /apple-touch-icon.png` | The robot icon: an SVG for the browser tab, and a 180 x 180 PNG for Safari, which asks for it (also as `apple-touch-icon-precomposed.png`) when you save the page to the home screen. `touch-icon.py` draws the PNG from the same shapes as `favicon.svg` |
 | `POST /update` | A new app image (`build/<project>.bin`, not the merged image), with the header `X-Token: <token>` |
 
-An example adds its own endpoints with `tr_ota_add_uri()`, up to 24. Endpoints that change the robot call `tr_ota_token_ok(req)` first: it checks `X-Token`, sends the 403 answer and writes a line to `/log`. The token must match exactly, with no letter more or less. The web server cuts a longer header to fit and still says it is fine, so the length is checked first. The handler then returns `ESP_OK`, because the answer is sent. With `ESP_FAIL` the server closes the connection and logs only `uri handler execution failed`, with no reason. `tr_ota_send_error()` sends other errors the same way. [07-head](../../examples/stackchan/07-head) does this.
+An example adds its own endpoints with `tr_ota_add_uri()`, up to 24. Endpoints that change the robot call `tr_ota_token_ok(req)` first: it checks `X-Token`, sends the 403 answer and writes a line to `/log`. The token must match exactly, with no letter more or less. The web server cuts a longer header to fit and still says it is fine, so the length is checked first. The handler then returns `ESP_OK`, because the answer is sent. With `ESP_FAIL` the server closes the connection and logs only `uri handler execution failed`, with no reason. `tr_ota_send_error()` sends other errors the same way. [07-head](../../stackchan/evo-07-head-web) does this.
 
 An example adds its own lines to `GET /` with `tr_ota_add_status(fn)`, up to 4. `fn` writes text that ends in `\n`. It runs in the web server's task each time someone asks. For example, `tr_ota_add_status(tr_board_status)` adds the battery (see [tr_board](../tr_board)).
 
@@ -85,7 +85,7 @@ Every endpoint, ours and the example's, first checks the `Host` header. It must 
 The token is made at random on the first boot, after Wi-Fi starts (`esp_random()` is only truly random once the radio runs), and saved in NVS. It is shown only on the USB port. A new flash over USB erases it and makes a new one.
 
 ```bash
-curl -H "X-Token: <token>" --data-binary @examples/stackchan/<example>/build/<project>.bin http://stackchan.local/update
+curl -H "X-Token: <token>" --data-binary @stackchan/<evo>/build/<project>.bin http://stackchan.local/update
 ```
 
 An empty image, or one larger than the app slot, gets 400 before the flash is touched. An upload that stalls ends after 3 receive timeouts in a row (30 s).

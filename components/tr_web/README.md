@@ -1,6 +1,6 @@
 # tr_web
 
-The robot's web page, the head endpoints and the status screen, on [tr_ota](../tr_ota)'s server. Every StackChan example that runs on the robot uses it, from [05-ota](../../examples/stackchan/05-ota) to [09-wifi](../../examples/stackchan/09-wifi).
+The robot's web page, the head endpoints and the status screen, on [tr_ota](../tr_ota)'s server. Every StackChan example that runs on the robot uses it, from [05-ota](../../stackchan/evo-05-ota) to [09-wifi](../../stackchan/evo-09-wifi-scan).
 
 `tr_web_start()` also starts the sleep of [tr_board](../tr_board#sleep). When the robot sleeps, the servos and the side LEDs go off. When it wakes, they come back as they were. A request that moves the head or lights the LEDs wakes the robot first.
 
@@ -41,7 +41,7 @@ It shows a **Face** card when the example answers `GET /face` (as 08-face does),
 
 **Ping** in the network card sends 5 requests one after the other to `/favicon.ico` (the 0.5 KB robot icon) and shows the fastest, average and slowest answer. It measures the Wi-Fi link and the web server together.
 
-An example without the camera sets `CONFIG_TR_WEB_CAMERA=n` (as [09-wifi](../../examples/stackchan/09-wifi) does). Then there is no `GET /camera.jpg`, the camera code stays out of the app, and the page hides its camera card. The page asks with `HEAD /camera.jpg`: tr_web answers 200 with the camera and 404 without it, with no body. Before, the server's own 404 sent a short body, which an answer to `HEAD` must not have. Browsers then closed those connections with a reset, and `/log` filled with `error in recv : 104`.
+An example without the camera sets `CONFIG_TR_WEB_CAMERA=n` (as [09-wifi](../../stackchan/evo-09-wifi-scan) does). Then there is no `GET /camera.jpg`, the camera code stays out of the app, and the page hides its camera card. The page asks with `HEAD /camera.jpg`: tr_web answers 200 with the camera and 404 without it, with no body. Before, the server's own 404 sent a short body, which an answer to `HEAD` must not have. Browsers then closed those connections with a reset, and `/log` filled with `error in recv : 104`.
 
 ## Many connections
 
@@ -59,7 +59,7 @@ When a request fails, tr_web answers with the error and writes one line to `/log
 
 ## Status screen
 
-`tr_screen.h` has the text screens of the robot: a title bar with X, 8 rows of text, and two buttons at the bottom. The status screen uses them: one section per page (Battery, Robot, Network with the update token, Touch and motion, Room), with PREV and NEXT. [06-status](../../examples/stackchan/06-status) shows it all the time. [08-face](../../examples/stackchan/08-face) and [09-wifi](../../examples/stackchan/09-wifi) open it with a tap on the mouth.
+`tr_screen.h` has the text screens of the robot: a title bar with X, 8 rows of text, and two buttons at the bottom. The status screen uses them: one section per page (Battery, Robot, Network with the update token, Touch and motion, Room), with PREV and NEXT. [06-status](../../stackchan/evo-06-status) shows it all the time. [08-face](../../stackchan/evo-08-face) and [09-wifi](../../stackchan/evo-09-wifi-scan) open it with a tap on the mouth.
 
 ```c
 #include "tr_screen.h"

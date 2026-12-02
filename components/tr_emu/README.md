@@ -28,7 +28,7 @@ tr_screen_present();                         // the page shows the new frame
 tr_servo_set(30.0f, 60.0f);                  // pan, tilt in degrees
 ```
 
-[04-face](../../examples/stackchan/04-face) is a full example.
+[04-face](../../stackchan/evo-04-face-emu) is a full example.
 
 ## Ranges
 

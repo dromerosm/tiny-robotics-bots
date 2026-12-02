@@ -35,7 +35,7 @@ extern "C" {
 #define TR_PAN_MIN -180.0f // pan (yaw) in degrees, 0 = ahead, positive = right seen from the front
 #define TR_PAN_MAX 180.0f
 // Tilt servo angle in degrees, 45 = middle, higher = looks up. The servo turns 0 to 90, but
-// 5 to 85 is the safe range on the real robot (docs/writing-examples.md), so we clamp to it.
+// 5 to 85 is the safe range on the real robot (docs/writing-evos.md), so we clamp to it.
 #define TR_TILT_MIN 5.0f
 #define TR_TILT_MAX 85.0f
 
