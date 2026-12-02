@@ -5,8 +5,8 @@ body:
   - type: input
     id: example
     attributes:
-      label: Example
-      placeholder: examples/stackchan/01-hello
+      label: Evo (project folder)
+      placeholder: stackchan/evo-01-hello
     validations:
       required: true
   - type: dropdown
