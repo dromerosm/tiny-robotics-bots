@@ -62,3 +62,7 @@ void track_settle(int64_t from);
 // frames count again (default 2500 ms). 0 or less: no change. Kept until a
 // restart.
 void track_motion_tune(int diff, int min, int settle_ms);
+// To compare on the robot, until a restart: the zoom on (1) or off (0; -1:
+// no change), and the score each face model needs (MSR, MNP; 0 to 1,
+// default 0.35 and 0.5; out of range: no change).
+void track_zoom(int on, float msr, float mnp);

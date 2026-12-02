@@ -6,6 +6,13 @@
 #include "human_face_detect.hpp"
 
 static HumanFaceDetect *detect;
+// The score each model needs, 0 to 1. Espressif's default is 0.5 for both.
+// The first model (MSR) finds places that may be a face, the second (MNP)
+// checks each one. With MSR at 0.35, a face 3 m away in a dim room was found
+// in 14 finds in 35 s, against 5 at 0.5 (2026-12-02). MNP stays at 0.5, so
+// each place still gets the same check. Kept here, so a new model after a
+// talk gets them too.
+static float msr_thr = 0.35f, mnp_thr = 0.5f;
 
 esp_err_t face_start(void)
 {
@@ -16,6 +23,8 @@ esp_err_t face_start(void)
     if (!detect) {
         return ESP_ERR_NO_MEM;
     }
+    detect->set_score_thr(msr_thr, 0);
+    detect->set_score_thr(mnp_thr, 1);
     // The size the first model (MSR) works at: each frame is resized to it.
     static bool told;
     dl::Model *msr = detect->get_raw_model(0);
@@ -29,6 +38,26 @@ esp_err_t face_start(void)
         }
     }
     return ESP_OK;
+}
+
+void face_set_scores(float msr, float mnp)
+{
+    if (msr > 0 && msr < 1) {
+        msr_thr = msr;
+    }
+    if (mnp > 0 && mnp < 1) {
+        mnp_thr = mnp;
+    }
+    if (detect) {
+        detect->set_score_thr(msr_thr, 0);
+        detect->set_score_thr(mnp_thr, 1);
+    }
+}
+
+void face_scores(float *msr, float *mnp)
+{
+    *msr = msr_thr;
+    *mnp = mnp_thr;
 }
 
 void face_stop(void)

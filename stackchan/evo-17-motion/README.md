@@ -9,6 +9,8 @@ The light and proximity sensor next to the camera (LTR553) helps in two cases:
 
 On StackChan this sensor sits behind the front cover and gets very little light. See [Checked on the robot](#checked-on-the-robot).
 
+Faces far away are found more often than in 15. The face model shrinks each frame to half, so this evo also looks in a crop of the middle of the frame, at full size: a zoom of 2. See [The zoom](#the-zoom).
+
 The radar from 15 is gone, and so is its tap above the eyes. Without the radar, the robot no longer turns on the 5 V of the Grove ports. Everything else is as in 15: talk, record, the camera view, the StickS3 remote, sleep, and the page at `http://stackchan.local/app`.
 
 | | |
@@ -24,6 +26,7 @@ The radar from 15 is gone, and so is its tap above the eyes. Without the radar, 
 - How to find movement with a camera that sits on a moving head: compare frames only while the head is still
 - How to make frame differences cheap: small cells instead of pixels, and the change of the whole frame taken away
 - How a second, simple sensor can tell when a camera's picture should not be trusted
+- Why a face model that works at 160 x 120 misses faces far away, and how a crop fixes that for free
 
 ## How it works
 
@@ -48,6 +51,30 @@ face task:   track_step():  a face?      -> follow it (as in 15)
 - **The camera view is a mirror.** Tap the left eye, as in 15. The picture is flipped left to right, so when you move right, you move right on the screen. Only the screen gets the flipped picture. The face finder and the movement use the frame as the camera gives it.
 - **Servo power.** As in 15, it goes off after a minute with no face. Here a turn toward movement counts too.
 
+## The zoom
+
+The face model has two steps. The first one (MSR) looks for places that may be a face, and it works at 160 x 120: the log says `MSR input 120 x 160 x 3`. So each 320 x 240 frame is shrunk to half before it looks. A face 3 m away is about 40 pixels wide in the frame, and only 20 for MSR. That is too small.
+
+- **The crop.** With no face, finds take turns: the whole frame, then a 160 x 120 crop of its middle. The crop goes into MSR as it is, so every face in it has twice the pixels on each side. It costs nothing more: MSR gets the same size, and a find still takes about 94 ms. The middle is where the head turns the movement to, so the crop looks where something moved.
+- **A face in the crop** keeps the zoom on it: the next crops have the face in their center. The zoom ends when the face is lost, or when it is 64 pixels wide or more (then the whole frame is enough).
+- **The scores.** MSR needs a score of 0.35 now, not Espressif's 0.5. The second step (MNP) still checks each place with 0.5, so a place must still look like a face.
+- **In the camera view** a grey box shows the crop, when the find used it.
+- **The noise.** `GET /face` says how noisy the camera is: the average change of a cell between two frames, with the head still and nothing that counts as movement. Under 0.5 in all our tests, while a cell needs a change of 10 to count.
+
+### What we tried
+
+On 2026-12-02, in the evening, a person 3 m from the robot, facing it and still, 35 s for each setting:
+
+| Setting | Finds with a face |
+| --- | --- |
+| No zoom, MSR 0.5 (as in 15) | 0 |
+| Zoom, MSR 0.5 | 5 |
+| **Zoom, MSR 0.35** | **14** |
+
+The faces were 33 to 51 pixels wide in the frame, with scores of 0.69 to 1.0. It is one short test for each setting, so the numbers are a first look. `POST /face?zoom=0&score=0.5,0.5` brings back 15's way, to compare again.
+
+**Fewer frames per second, for less noise: not used.** In a dim room the camera already exposes each frame as long as it can (480 lines) and then adds gain, which is noise. With the frame made longer (10 frames per second, up to 960 lines, through `POST /cam`), the camera did use the longer time. But the noise stayed the same: 0.36 and 0.37 at 10 frames per second, 0.36 and 0.36 at 20. The light in the room changed during the test, so the contrast numbers do not compare. With no gain, and frames twice as old while the head follows a face, it stays at 20. **More light** helps the most, for the noise and for faces far away.
+
 ## Build
 
 ```bash
@@ -66,7 +93,8 @@ Walk past the robot, or wave a hand at the side of its view: the head turns towa
 
 | Endpoint | What |
 | --- | --- |
-| `GET /face` | As in 15-follow, plus two lines. `movement:` turns made, turns skipped because it was too dark or something was near, frames skipped because the head slipped, the size of the last movement in cells, and the settings. `light:` lux, the sensor's two channels, the dark limit, proximity and the near limit |
+| `GET /face` | As in 15-follow, plus three lines. `zoom:` on or off, the finds with a face in the crop and in the whole frame, the scores, and the camera's noise. `movement:` turns made, turns skipped because it was too dark or something was near, frames skipped because the head slipped, the size of the last movement in cells, and the settings. `light:` lux, the sensor's two channels, the dark limit, proximity and the near limit |
+| `POST /face?zoom=0\|1&score=0.35,0.5` | To compare until a restart: the crop off or on, and the score each face model needs (MSR, MNP) |
 | `POST /face?motion=10,6,0.5,2500,30` | To try movement settings until a restart: the change that makes a cell count, the fewest cells that count, the lux below which the room is too dark, the wait in ms after the torque goes off, and how far above the empty reading proximity counts as near |
 | `POST /face?view=face\|status\|track` | Change the screen. No `radar` any more |
 | `GET /track.csv` | As in 15-follow, plus `motion` lines (the center of the movement in `cx`, `cy`, the changed cells in `box_w`, and the error in `err_x`, `err_y`), `near`, and `pose` lines when the head slipped. No `search` lines any more |
@@ -84,6 +112,7 @@ On 2026-12-02, in the evening:
 - **The light sensor** read 1 lux in a lit room (channels 3 to 7 and 9 to 14). The camera agreed that the room is dim: brightness 34 of 255, contrast 13. A room lamp off and on moved it only from 0.9 to 1.7 lux. A hand very close made it 0.0 lux.
 - **A hand in front of the camera:** proximity 40 to 270, against 0 to 11 with nothing there. With the near limit at 30, all of it counted as near, and 5 turns were skipped. Some turns still came right after the hand went away. The 0.4 s that now follow it are not tested yet.
 - **The camera view** is a mirror: checked by eye.
+- **A face 3 m away:** found in 14 finds in 35 s with the zoom and MSR at 0.35, and in none without the zoom (see [What we tried](#what-we-tried)).
 
 Not checked yet:
 

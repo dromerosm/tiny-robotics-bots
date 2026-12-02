@@ -16,6 +16,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include "esp_camera.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -77,7 +78,18 @@ static const char *TAG = "track";
 // It keeps sinking for seconds after that. So at each find the servos are
 // read, and if the head moved more than this since the last find, the
 // movement in that frame is the head's own.
-#define SLIP_DEG   0.3f
+#define SLIP_DEG 0.3f
+// The zoom: the face model's first stage (MSR) works at 160 x 120, so a
+// 320 x 240 frame is shrunk to half before it looks, and a face far away
+// gets too few pixels. A 160 x 120 crop of the frame goes in as it is: twice
+// the pixels on each face. With no face, finds take turns: the whole frame,
+// then the middle of it (where the head turned the movement to). A face
+// found in the crop keeps the zoom on it, until it is lost or grows bigger
+// than ZOOM_MAX_W.
+#define ZOOM_W     160
+#define ZOOM_H     120
+#define ZOOM_MAX_W 64 // pixels of the frame
+#define ZOOM_FG    TR_LCD_RGB(150, 150, 150)
 #define HOME_YAW   0.0f
 #define HOME_PITCH 5.0f
 #define HOME_MS    1000
@@ -96,6 +108,7 @@ typedef struct {
     // cells that changed, and their center in frame pixels.
     int cells, mx, my;
     int64_t prev_taken;
+    int noise100; // the average change of a cell, x 100 (noise, with nothing moving)
 } target_t;
 static portMUX_TYPE target_lock = portMUX_INITIALIZER_UNLOCKED;
 static target_t target;
@@ -108,6 +121,7 @@ typedef struct {
     camera_fb_t *fb;
     int n;
     face_box_t boxes[FACE_MAX];
+    int zx, zy; // the crop's top left corner if the find used the zoom; -1 if not
 } found_frame_t;
 static QueueHandle_t to_show; // one frame for the screen
 static volatile bool show;    // the camera view is open
@@ -147,6 +161,16 @@ static int64_t cells_taken; // when the last frame was taken, 0: none yet
 static volatile int motion_diff = MOTION_DIFF, motion_min = MOTION_MIN;
 static volatile int torque_settle_ms = TORQUE_SETTLE_MS;
 static volatile int motion_turns, motion_skipped, motion_last;
+// The camera's noise: the average change of a cell between two frames with
+// nothing moving and the head still, x 100, smoothed. -1: not known yet.
+static volatile int noise100 = -1;
+// The zoom (only the finder uses the buffer and the state).
+static uint8_t *zoom_buf; // ZOOM_W x ZOOM_H, RGB565, in PSRAM
+static volatile bool zoom_on = true;
+static volatile int zoom_faces, full_faces; // finds with a face, in the crop and in the whole frame
+// Face scores asked for from the page (track_zoom), for the finder to set
+// between finds. 0: no change.
+static volatile float ask_msr, ask_mnp;
 
 // The last head moves sent on each axis, so the face task knows where the
 // head was when the camera took a frame. A frame is about 0.3 s old when its
@@ -239,9 +263,11 @@ static void cam_test(void)
 // Movement between this frame and the last one: the number of cells that
 // changed, and their center (weighted by how much each changed). Cells are
 // 8 x 8 pixels, from 16 of their pixels. Under 2 ms on the robot (to check).
-static int motion_find(const camera_fb_t *fb, int64_t taken, int *mx, int *my, int64_t *prev_taken)
+static int motion_find(const camera_fb_t *fb, int64_t taken, int *mx, int *my, int64_t *prev_taken,
+                       int *noise)
 {
     *prev_taken = 0;
+    *noise = 0;
     if (!cells_now || fb->width != MOTION_COLS * MOTION_CELL ||
         fb->height != MOTION_ROWS * MOTION_CELL) {
         return 0;
@@ -274,9 +300,10 @@ static int motion_find(const camera_fb_t *fb, int64_t taken, int *mx, int *my, i
     *prev_taken = was;
     const int n = MOTION_COLS * MOTION_ROWS, mean = (int)(sum_d / n), limit = motion_diff;
     int changed = 0;
-    long wx = 0, wy = 0, w = 0;
+    long wx = 0, wy = 0, w = 0, all = 0;
     for (int i = 0; i < n; i++) {
         const int d = abs(cells_now[i] - cells_was[i] - mean);
+        all += d;
         if (d > limit) {
             changed++;
             wx += (long)(d - limit) * (i % MOTION_COLS);
@@ -288,13 +315,43 @@ static int motion_find(const camera_fb_t *fb, int64_t taken, int *mx, int *my, i
         *mx = (int)(wx * MOTION_CELL / w) + MOTION_CELL / 2;
         *my = (int)(wy * MOTION_CELL / w) + MOTION_CELL / 2;
     }
+    *noise = (int)(all * 100 / n);
     return changed;
+}
+
+// Find faces in a ZOOM_W x ZOOM_H crop with its center at (cx, cy), moved
+// inside the frame. The boxes come back in frame pixels. *zx, *zy: the
+// crop's top left corner.
+static int zoom_find(const camera_fb_t *fb, int cx, int cy, face_box_t *boxes, int *zx, int *zy)
+{
+    const int w = fb->width, h = fb->height;
+    int x0 = cx - ZOOM_W / 2, y0 = cy - ZOOM_H / 2;
+    x0 = x0 < 0 ? 0 : x0 > w - ZOOM_W ? w - ZOOM_W : x0;
+    y0 = y0 < 0 ? 0 : y0 > h - ZOOM_H ? h - ZOOM_H : y0;
+    for (int y = 0; y < ZOOM_H; y++) {
+        memcpy(zoom_buf + (size_t)y * ZOOM_W * 2, fb->buf + ((size_t)(y0 + y) * w + x0) * 2,
+               ZOOM_W * 2);
+    }
+    const int n = face_find(zoom_buf, ZOOM_W, ZOOM_H, boxes, FACE_MAX);
+    for (int i = 0; i < n; i++) {
+        boxes[i].x0 += x0;
+        boxes[i].x1 += x0;
+        boxes[i].y0 += y0;
+        boxes[i].y1 += y0;
+    }
+    *zx = x0;
+    *zy = y0;
+    return n;
 }
 
 static void finder_task(void *arg)
 {
     int finds = 0, ms_sum = 0, age_sum = 0, wait_sum = 0;
     int64_t window = 0, face_at = -1;
+    // The zoom: on a face found in the crop (and where), and whose turn it
+    // is with no face.
+    bool zoom_face = false, zoom_turn = false;
+    int zoom_cx = 0, zoom_cy = 0, last_n = 0;
     for (;;) {
         if (!want) {
             if (loaded) {
@@ -355,6 +412,10 @@ static void finder_task(void *arg)
             face_at = -1;
             log_memory("camera and model on", t0);
         }
+        if (ask_msr > 0 || ask_mnp > 0) {
+            face_set_scores(ask_msr, ask_mnp);
+            ask_msr = ask_mnp = 0;
+        }
         if (test_ask) {
             cam_test();
             test_ask = false;
@@ -378,15 +439,44 @@ static void finder_task(void *arg)
             fb = newer;
         }
         wait_sum += (esp_timer_get_time() - asked) / 1000;
-        found_frame_t f = {.fb = fb};
+        found_frame_t f = {.fb = fb, .zx = -1, .zy = -1};
         face_box_t *boxes = f.boxes;
         const int64_t t0 = esp_timer_get_time();
-        const int n = f.n = face_find(fb->buf, fb->width, fb->height, boxes, FACE_MAX);
+        // The crop: on a face found in it, or every other find with no face.
+        bool zoom = false;
+        if (zoom_on && zoom_buf && fb->width >= ZOOM_W && fb->height >= ZOOM_H) {
+            if (zoom_face) {
+                zoom = true;
+            } else if (last_n == 0) {
+                zoom = zoom_turn = !zoom_turn;
+                zoom_cx = fb->width / 2;
+                zoom_cy = fb->height / 2;
+            }
+        }
+        int n;
+        if (zoom) {
+            n = zoom_find(fb, zoom_cx, zoom_cy, boxes, &f.zx, &f.zy);
+            zoom_face = n > 0 && boxes[0].x1 - boxes[0].x0 < ZOOM_MAX_W;
+            if (n > 0) {
+                zoom_faces++;
+            }
+        } else {
+            n = face_find(fb->buf, fb->width, fb->height, boxes, FACE_MAX);
+            zoom_face = false;
+            if (n > 0) {
+                full_faces++;
+            }
+        }
+        if (zoom_face) { // keep the crop on the face
+            zoom_cx = (boxes[0].x0 + boxes[0].x1) / 2;
+            zoom_cy = (boxes[0].y0 + boxes[0].y1) / 2;
+        }
+        f.n = n;
         const int ms = (esp_timer_get_time() - t0) / 1000;
         const int64_t taken = fb->timestamp.tv_sec * 1000000LL + fb->timestamp.tv_usec;
-        int mx = 0, my = 0;
+        int mx = 0, my = 0, noise;
         int64_t prev_taken;
-        const int cells = motion_find(fb, taken, &mx, &my, &prev_taken);
+        const int cells = motion_find(fb, taken, &mx, &my, &prev_taken, &noise);
         taskENTER_CRITICAL(&target_lock);
         target.seq++;
         target.n = n;
@@ -397,13 +487,13 @@ static void finder_task(void *arg)
         target.mx = mx;
         target.my = my;
         target.prev_taken = prev_taken;
+        target.noise100 = noise;
         if (n > 0) {
             target.cx = (boxes[0].x0 + boxes[0].x1) / 2;
             target.cy = (boxes[0].y0 + boxes[0].y1) / 2;
         }
         taskEXIT_CRITICAL(&target_lock);
         // The record: every find with a face, and the first one without.
-        static int last_n;
         if (n > 0) {
             const int cx = (boxes[0].x0 + boxes[0].x1) / 2, cy = (boxes[0].y0 + boxes[0].y1) / 2;
             events_find(n, cx, cy, boxes[0].x1 - boxes[0].x0, boxes[0].score,
@@ -453,6 +543,7 @@ esp_err_t track_init(void)
     to_show = xQueueCreate(1, sizeof(found_frame_t));
     cells_now = heap_caps_calloc(2, MOTION_COLS * MOTION_ROWS, MALLOC_CAP_SPIRAM);
     cells_was = cells_now ? cells_now + MOTION_COLS * MOTION_ROWS : NULL;
+    zoom_buf = heap_caps_malloc(ZOOM_W * ZOOM_H * 2, MALLOC_CAP_SPIRAM);
     if (!cells_now) {
         ESP_LOGW(TAG, "no PSRAM for movement: the head only follows faces");
     }
@@ -706,6 +797,11 @@ static int motion_step(int64_t now)
         }
         return 0;
     }
+    // The noise: two frames with the head still and nothing that counts as
+    // movement.
+    if (t.prev_taken && t.prev_taken >= still_at && t.cells < motion_min) {
+        noise100 = noise100 < 0 ? t.noise100 : (noise100 * 7 + t.noise100) / 8;
+    }
     if (following || t.n > 0 || !t.prev_taken || t.prev_taken < still_at || t.cells < motion_min ||
         t.cells > MOTION_MAX || t.w <= 0 || t.h <= 0) {
         return 0;
@@ -930,6 +1026,10 @@ void track_frame(void)
         draw_box(f.fb, &dead, CENTER_FG);
         draw_box(f.fb, &cross_h, CENTER_FG);
         draw_box(f.fb, &cross_v, CENTER_FG);
+        if (f.zx >= 0) { // the crop the find used
+            const face_box_t z = {f.zx, f.zy, f.zx + ZOOM_W - 1, f.zy + ZOOM_H - 1, 0};
+            draw_box(f.fb, &z, ZOOM_FG);
+        }
         mirror(f.fb);
         draw_exit_mark(f.fb); // after the flip, so the X stays at the top right
         tr_lcd_blit(0, 0, f.fb->width, f.fb->height, f.fb->buf);
@@ -973,7 +1073,7 @@ int track_status(char *text, size_t size)
             faces, find_ms, age_ms, wait_ms, fps10 / 10, fps10 % 10, show_fps10 / 10,
             show_fps10 % 10);
     }
-    const int at = snprintf(
+    int at = snprintf(
         text, size,
         "track: %d face(s), find %d ms, frame age %d ms, wait %d ms, %d.%d finds/s, half view "
         "%.1f/%.1f deg, delay fix %s\n",
@@ -982,12 +1082,32 @@ int track_status(char *text, size_t size)
     if (at < 0 || at >= (int)size) {
         return at;
     }
+    float msr, mnp;
+    face_scores(&msr, &mnp);
+    const int z = snprintf(text + at, size - at,
+                           "zoom: %s, faces found %d in the crop, %d in the whole frame; scores "
+                           "MSR %.2f, MNP %.2f; noise %d.%02d\n",
+                           zoom_on ? "on" : "off", zoom_faces, full_faces, msr, mnp,
+                           noise100 < 0 ? 0 : noise100 / 100, noise100 < 0 ? 0 : noise100 % 100);
+    if (z < 0 || at + z >= (int)size) {
+        return at;
+    }
+    at += z;
     return at + snprintf(text + at, size - at,
                          "movement: %d turns, %d skipped (dark or near), %d skipped (the head "
                          "slipped), last %d cells, diff %d, min %d cells, %d ms after the torque "
                          "goes off\n",
                          motion_turns, motion_skipped, motion_slips, motion_last, motion_diff,
                          motion_min, torque_settle_ms);
+}
+
+void track_zoom(int on, float msr, float mnp)
+{
+    if (on >= 0) {
+        zoom_on = on != 0;
+    }
+    ask_msr = msr;
+    ask_mnp = mnp;
 }
 
 void track_motion_tune(int diff, int min, int settle_ms)
