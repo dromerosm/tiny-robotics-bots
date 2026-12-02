@@ -5,14 +5,21 @@
 //           (WIFI_ENV, see README.md) and joins the strongest one. If none is
 //           in range, or it can't join, it makes its own network instead:
 //           "BALA2-xxxx" (end of the MAC), WPA2, robot at 192.168.4.1.
-//   Key     Made at random on the first boot, saved in NVS, and shown on the
-//           screen and the serial port. Never in the source code. It is the
-//           password of the robot's own network, and the update token.
+//   Key     12 characters, made at random on the first boot, saved in NVS,
+//           and shown on the screen and the serial port. It is the password
+//           of the robot's own network, and it opens the command link (UDP
+//           and POST /cmd).
+//   Token   16 other characters, made the same way, for updates only. Shown
+//           on the serial port only, never on the screen.
 //   mDNS    The robot is bala2.local on both kinds of network.
-//   UDP     Port 4210. Send any line to the robot (a command like "kp 30", or
-//           "hb" as a heartbeat), and it sends its telemetry back to you.
+//   UDP     Port 4210. Send "key <key>" first; then send any line to the
+//           robot (a command like "kp 30", or "hb" as a heartbeat), and it
+//           sends its telemetry back to you. Other senders are ignored.
 //   OTA     POST the app image (build/<app>.bin, not the merged image) to
-//           http://bala2.local/update, with the header "X-Token: <key>".
+//           http://bala2.local/update, with the header "X-Token: <token>".
+//   Host    Every web request must name the robot in its Host header
+//           (bala2.local or its address), so a web page on another site
+//           cannot reach it through DNS rebinding.
 //
 // Everything here runs on core 0. A control loop on core 1 only calls
 // link_alive() and link_updating(), which read one word each.
@@ -30,9 +37,7 @@
 #include "esp_mac.h"
 #include "esp_netif.h"
 #include "esp_ota_ops.h"
-#include "esp_random.h"
 #include "esp_system.h"
-#include "esp_task_wdt.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
 #if CONFIG_BALA2_LINK_QEMU_ETH
@@ -43,6 +48,8 @@
 #include "mdns.h"
 #include "nvs.h"
 #include "nvs_flash.h"
+#include "tr_guard.h"
+#include "tr_ota_parts.h"
 
 static const char *TAG = "link";
 
@@ -52,6 +59,9 @@ static const char *TAG = "link";
 #define TRIAL_STARTS 3     // a new app that fails this many starts goes back
 #define TRIAL_OK_MS  15000 // link up for this long: the new app stays
 #define NVS_SPACE    "link"
+#define KEY_CHARS    12
+#define TOKEN_CHARS  16
+#define BAD_KEY_MS   1000 // after a wrong key over UDP, no new try for this long
 
 typedef struct {
     const char *ssid;
@@ -65,7 +75,8 @@ static const home_net_t home_nets[] = {
 
 static link_callbacks_t cbs;
 static char ssid[33];
-static char password[16]; // 12 characters; the rest stays 0
+static char password[KEY_CHARS + 1]; // the key: own network and commands
+static char token[TOKEN_CHARS + 1];   // updates only
 static char ip[16] = LINK_IP;
 static volatile bool on_home; // joined a home network (station)
 static volatile bool got_ip;
@@ -214,27 +225,14 @@ void link_guard(void)
     ESP_LOGE(TAG, "new app failed %d starts, and there is no old app to go back to", TRIAL_STARTS);
 }
 
-// Read the key from NVS, or make a new one on the first boot.
-static esp_err_t load_password(void)
+// Read the key and the token from NVS, or make them on the first boot. Call
+// it after the radio has started: only then is esp_random() truly random.
+// A robot that had only the key keeps it (it is on its screen), and gets a
+// new token, which it shows on the serial port.
+static esp_err_t load_secrets(void)
 {
-    nvs_handle_t nvs;
-    ESP_RETURN_ON_ERROR(nvs_open(NVS_SPACE, NVS_READWRITE, &nvs), TAG, "nvs open");
-    size_t len = sizeof(password);
-    esp_err_t err = ESP_OK;
-    if (nvs_get_str(nvs, "ap_pass", password, &len) != ESP_OK) {
-        // No 0/o, 1/l: easy to read from the screen.
-        static const char chars[] = "abcdefghijkmnpqrstuvwxyz23456789";
-        memset(password, 0, sizeof(password));
-        for (int i = 0; i < 12; i++) {
-            password[i] = chars[esp_random() % (sizeof(chars) - 1)];
-        }
-        err = nvs_set_str(nvs, "ap_pass", password);
-        if (err == ESP_OK) {
-            err = nvs_commit(nvs);
-        }
-    }
-    nvs_close(nvs);
-    return err;
+    ESP_RETURN_ON_ERROR(tr_ota_nvs_secret(NVS_SPACE, "ap_pass", password, KEY_CHARS), TAG, "key");
+    return tr_ota_nvs_secret(NVS_SPACE, "token", token, TOKEN_CHARS);
 }
 
 static void on_wifi_event(void *arg, esp_event_base_t base, int32_t id, void *data)
@@ -378,6 +376,7 @@ static esp_err_t start_wifi(void)
     esp_err_t err = esp_event_loop_create_default();
     ESP_RETURN_ON_FALSE(err == ESP_OK || err == ESP_ERR_INVALID_STATE, err, TAG, "event loop");
 #if CONFIG_BALA2_LINK_QEMU_ETH
+    ESP_RETURN_ON_ERROR(load_secrets(), TAG, "secrets");
     return start_eth();
 #endif
     esp_netif_t *sta = esp_netif_create_default_wifi_sta();
@@ -396,6 +395,7 @@ static esp_err_t start_wifi(void)
         "ip events");
     ESP_RETURN_ON_ERROR(esp_wifi_set_mode(WIFI_MODE_STA), TAG, "sta mode");
     ESP_RETURN_ON_ERROR(esp_wifi_start(), TAG, "wifi start");
+    ESP_RETURN_ON_ERROR(load_secrets(), TAG, "secrets");
     // No modem sleep: with it, the robot answers late and drops packets, and
     // a quiet second stops the balance.
     esp_wifi_set_ps(WIFI_PS_NONE);
@@ -411,6 +411,66 @@ static esp_err_t start_wifi(void)
         mdns_service_add(NULL, "_http", "_tcp", 80, NULL, 0);
     }
     return ESP_OK;
+}
+
+static bool same_sender(const struct sockaddr_in *a, const struct sockaddr_in *b)
+{
+    return a->sin_addr.s_addr == b->sin_addr.s_addr && a->sin_port == b->sin_port;
+}
+
+static void reply(const struct sockaddr_in *to, const char *text)
+{
+    sendto(sock, text, strlen(text), 0, (const struct sockaddr *)to, sizeof(*to));
+}
+
+static void set_peer(const struct sockaddr_in *from)
+{
+    portENTER_CRITICAL(&peer_lock);
+    peer = *from;
+    portEXIT_CRITICAL(&peer_lock);
+    last_rx_ms = now_ms();
+    have_peer = true;
+}
+
+// "key <key>" over UDP: the right key makes this sender the one the robot
+// listens to and answers. A wrong key blocks new tries for BAD_KEY_MS, so
+// guessing takes forever.
+static bool try_key(const struct sockaddr_in *from, const char *given)
+{
+    static uint32_t bad_at;
+    static bool bad;
+    const uint32_t now = now_ms();
+    if (bad && now - bad_at < BAD_KEY_MS) {
+        return false;
+    }
+    if (!tr_guard_secret_equal(given, strlen(given), password)) {
+        bad = true;
+        bad_at = now;
+        char who[16];
+        ESP_LOGW(TAG, "UDP: wrong key from %s", inet_ntoa_r(from->sin_addr, who, sizeof(who)));
+        reply(from, "bad key\n");
+        return false;
+    }
+    bad = false;
+    if (!have_peer || !same_sender(from, &peer)) {
+        char who[16];
+        ESP_LOGI(TAG, "UDP: link to %s:%d", inet_ntoa_r(from->sin_addr, who, sizeof(who)),
+                 ntohs(from->sin_port));
+    }
+    set_peer(from);
+    reply(from, "ok key\n");
+    return true;
+}
+
+// Without the key, tell the sender what is missing, at most once a second.
+static void ask_for_key(const struct sockaddr_in *from)
+{
+    static uint32_t asked_at;
+    const uint32_t now = now_ms();
+    if (now - asked_at >= 1000) {
+        asked_at = now;
+        reply(from, "need key: send \"key <key on the screen>\" first\n");
+    }
 }
 
 static void udp_task(void *arg)
@@ -452,23 +512,35 @@ static void udp_task(void *arg)
             continue;
         }
         buf[n] = 0;
-        portENTER_CRITICAL(&peer_lock);
-        peer = from; // answer whoever talked last
-        portEXIT_CRITICAL(&peer_lock);
-        last_rx_ms = now_ms();
-        have_peer = true;
-        if (!cbs.on_command) {
-            continue;
+#if CONFIG_BALA2_LINK_NEED_KEY
+        // Only the sender that gave the key last is heard.
+        bool heard = have_peer && same_sender(&from, &peer);
+#else
+        const bool heard = true; // anyone on the network; answer whoever talked last
+#endif
+        if (heard) {
+            set_peer(&from);
         }
         // A packet can hold several lines.
         char *save = NULL;
         for (char *line = strtok_r(buf, "\r\n", &save); line;
              line = strtok_r(NULL, "\r\n", &save)) {
-            cbs.on_command(line);
+#if CONFIG_BALA2_LINK_NEED_KEY
+            if (strncmp(line, "key ", 4) == 0) {
+                heard = try_key(&from, line + 4) || heard;
+                continue;
+            }
+            if (!heard) {
+                ask_for_key(&from);
+                break;
+            }
+#endif
+            if (cbs.on_command) {
+                cbs.on_command(line);
+            }
         }
     }
 }
-
 // Send an error answer. If the request has a body we did not read (an update
 // of 1 MB), return ESP_FAIL: the server then closes the connection at once.
 // Left open, the server reads the body as new requests, and that kept core 0
@@ -480,29 +552,12 @@ static esp_err_t refuse(httpd_req_t *req, const char *status, const char *text)
     return req->content_len > 0 ? ESP_FAIL : ESP_OK;
 }
 
-// The key check takes the same time for a right and a wrong key.
-static bool token_ok(httpd_req_t *req)
-{
-    char token[sizeof(password)] = "";
-    if (httpd_req_get_hdr_value_str(req, "X-Token", token, sizeof(token)) != ESP_OK) {
-        return false;
-    }
-    uint8_t diff = 0;
-    for (size_t i = 0; i < sizeof(password); i++) {
-        diff |= token[i] ^ password[i];
-    }
-    return diff == 0 && password[0];
-}
-
 // POST /update: write the new app to the other OTA slot, then restart.
 static esp_err_t update_handler(httpd_req_t *req)
 {
-    if (!token_ok(req)) {
+    if (!tr_ota_header_is(req, "X-Token", token)) {
+        ESP_LOGW(TAG, "update: wrong or missing X-Token");
         return refuse(req, "401 Unauthorized", "wrong or missing X-Token\n");
-    }
-    const esp_partition_t *slot = esp_ota_get_next_update_partition(NULL);
-    if (!slot || req->content_len == 0 || req->content_len > slot->size) {
-        return refuse(req, "400 Bad Request", "no app image, or it is too large\n");
     }
     // Say "updating" first, then ask: so the robot cannot start in between.
     updating = true;
@@ -511,53 +566,17 @@ static esp_err_t update_handler(httpd_req_t *req)
         updating = false;
         return refuse(req, "409 Conflict", "robot is balancing, stop it first\n");
     }
-    esp_ota_handle_t ota;
-    // Erase each flash sector just before it is written. Erasing all 3 MB at
-    // once stalls the control loop for over 1 s, and the watchdog resets.
-    if (esp_ota_begin(slot, OTA_WITH_SEQUENTIAL_WRITES, &ota) != ESP_OK) {
-        updating = false;
-        return refuse(req, "500 Internal Server Error", "could not start the update\n");
-    }
-    printf("update: receiving %d bytes into %s\n", (int)req->content_len, slot->label);
     // Erasing and writing the flash keeps core 0 busy for the whole update
     // (about 15 s), so its idle task does not run for over 1 s and the task
-    // watchdog resets the robot (seen twice on 2026-10-31: "IDLE0", with the
+    // watchdog reset the robot (seen twice on 2026-10-31: "IDLE0", with the
     // backtrace in esp_ota_write). Short pauses did not help. The motors are
-    // stopped, so we stop watching core 0's idle task until the update ends.
-    // A control task stays watched, and a stalled upload ends after 3 receive
-    // timeouts in a row (30 s).
-    TaskHandle_t idle0 = xTaskGetIdleTaskHandleForCore(0);
-    const bool watched = esp_task_wdt_delete(idle0) == ESP_OK;
-    static char buf[4096];
-    int left = req->content_len, timeouts = 0;
-    const char *problem = NULL;
-    while (left > 0 && !problem) {
-        const int n = httpd_req_recv(req, buf, left < (int)sizeof(buf) ? left : (int)sizeof(buf));
-        if (n == HTTPD_SOCK_ERR_TIMEOUT && ++timeouts < 3) {
-            continue;
-        }
-        if (n <= 0) {
-            problem = "the upload stopped\n";
-        } else if (esp_ota_write(ota, buf, n) != ESP_OK) {
-            problem = "could not write the flash\n";
-        } else {
-            timeouts = 0;
-            left -= n;
-        }
-    }
-    if (problem) {
-        esp_ota_abort(ota);
-        // esp_ota_end() checks the image before we boot from it.
-    } else if (esp_ota_end(ota) != ESP_OK || esp_ota_set_boot_partition(slot) != ESP_OK) {
-        problem = "bad image\n";
-    }
-    if (watched) {
-        esp_task_wdt_add(idle0);
-    }
+    // stopped, so the writer stops watching core 0's idle task until it ends.
+    // A control task stays watched.
+    const char *status;
+    const char *problem = tr_ota_write_image(req, true, &status);
     if (problem) {
         updating = false;
-        printf("update: failed, %s", problem);
-        return refuse(req, "400 Bad Request", problem);
+        return refuse(req, status, problem);
     }
     set_trial(1); // the new app must show a working link, or the robot comes back here
     httpd_resp_sendstr(req, "ok, restarting\n");
@@ -588,17 +607,6 @@ static esp_err_t page_handler(httpd_req_t *req)
     return httpd_resp_send(req, cbs.page, cbs.page_len);
 }
 
-// GET /favicon.ico: the robot icon of robotics.diegoromero.es (an SVG, 0.5
-// KB), the same file StackChan's page serves.
-static esp_err_t favicon_handler(httpd_req_t *req)
-{
-    extern const char icon_start[] asm("_binary_bala2_icon_svg_start");
-    extern const char icon_end[] asm("_binary_bala2_icon_svg_end");
-    httpd_resp_set_type(req, "image/svg+xml");
-    httpd_resp_set_hdr(req, "Cache-Control", "max-age=86400");
-    return httpd_resp_send(req, icon_start, icon_end - icon_start - 1); // no final NUL
-}
-
 // GET /state: the robot's state as JSON. A page asks for it twice a second.
 static esp_err_t state_handler(httpd_req_t *req)
 {
@@ -609,14 +617,24 @@ static esp_err_t state_handler(httpd_req_t *req)
     return httpd_resp_sendstr(req, json);
 }
 
-// POST /cmd: one command line, the same ones as over UDP. It needs the
-// X-Bala2 header: a browser does not let a page from another site add it, so
-// a web page you happen to visit cannot drive the robot.
+// POST /cmd: one command line, the same ones as over UDP. It needs the key
+// in the header "X-Key" (CONFIG_BALA2_LINK_NEED_KEY), or else the header
+// X-Bala2. A browser does not let a page from another site add either header
+// without asking the robot first, and the Host guard stops DNS rebinding.
 static esp_err_t cmd_handler(httpd_req_t *req)
 {
     char line[64];
-    if (httpd_req_get_hdr_value_len(req, "X-Bala2") == 0 || req->content_len == 0 ||
-        req->content_len >= sizeof(line)) {
+#if CONFIG_BALA2_LINK_NEED_KEY
+    if (!tr_ota_header_is(req, "X-Key", password)) {
+        ESP_LOGW(TAG, "/cmd: wrong or missing X-Key");
+        return refuse(req, "403 Forbidden", "wrong or missing X-Key\n");
+    }
+#else
+    if (httpd_req_get_hdr_value_len(req, "X-Bala2") == 0) {
+        return refuse(req, "400 Bad Request", "bad command\n");
+    }
+#endif
+    if (req->content_len == 0 || req->content_len >= sizeof(line)) {
         return refuse(req, "400 Bad Request", "bad command\n");
     }
     const int n = httpd_req_recv(req, line, req->content_len);
@@ -629,6 +647,25 @@ static esp_err_t cmd_handler(httpd_req_t *req)
     return httpd_resp_sendstr(req, "ok\n");
 }
 
+typedef esp_err_t (*handler_fn)(httpd_req_t *req);
+
+// Every handler runs behind this check: the Host header must name the robot
+// (bala2.local or its address). A page on another site can point its own
+// name at the robot's address (DNS rebinding), but its requests still carry
+// its own name, so they stop here. user_ctx points to the real handler.
+static esp_err_t guard(httpd_req_t *req)
+{
+    char mine[sizeof(ip)];
+    memcpy(mine, ip, sizeof(mine)); // the Wi-Fi task may write it
+    mine[sizeof(mine) - 1] = 0;
+    if (!tr_ota_host_is(req, HOSTNAME, mine)) {
+        ESP_LOGW(TAG, "%s: 403, Host is not this robot", req->uri);
+        return refuse(req, "403 Forbidden", "wrong Host\n");
+    }
+    const handler_fn real = *(const handler_fn *)req->user_ctx;
+    return real(req);
+}
+
 static esp_err_t start_http(void)
 {
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
@@ -639,19 +676,25 @@ static esp_err_t start_http(void)
     cfg.lru_purge_enable = true;
     httpd_handle_t server;
     ESP_RETURN_ON_ERROR(httpd_start(&server, &cfg), TAG, "http");
-    const httpd_uri_t uris[] = {
-        {.uri = "/update", .method = HTTP_POST, .handler = update_handler},
-        {.uri = "/info", .method = HTTP_GET, .handler = info_handler},
-        {.uri = "/", .method = HTTP_GET, .handler = page_handler},
-        {.uri = "/favicon.ico", .method = HTTP_GET, .handler = favicon_handler},
-        {.uri = "/state", .method = HTTP_GET, .handler = cbs.state_json ? state_handler : NULL},
-        {.uri = "/cmd", .method = HTTP_POST, .handler = cbs.on_command ? cmd_handler : NULL},
+    static const struct {
+        const char *uri;
+        httpd_method_t method;
+        handler_fn handler;
+    } routes[] = {
+        {"/update", HTTP_POST, update_handler}, {"/info", HTTP_GET, info_handler},
+        {"/", HTTP_GET, page_handler},          {"/favicon.ico", HTTP_GET, tr_ota_favicon},
+        {"/state", HTTP_GET, state_handler},    {"/cmd", HTTP_POST, cmd_handler},
     };
-    for (size_t i = 0; i < sizeof(uris) / sizeof(uris[0]); i++) {
-        if (uris[i].handler) {
-            ESP_RETURN_ON_ERROR(httpd_register_uri_handler(server, &uris[i]), TAG, "%s",
-                                uris[i].uri);
+    for (size_t i = 0; i < sizeof(routes) / sizeof(routes[0]); i++) {
+        if ((routes[i].handler == state_handler && !cbs.state_json) ||
+            (routes[i].handler == cmd_handler && !cbs.on_command)) {
+            continue; // the firmware gave nothing for it
         }
+        const httpd_uri_t uri = {.uri = routes[i].uri,
+                                 .method = routes[i].method,
+                                 .handler = guard,
+                                 .user_ctx = (void *)&routes[i].handler};
+        ESP_RETURN_ON_ERROR(httpd_register_uri_handler(server, &uri), TAG, "%s", uri.uri);
     }
     return ESP_OK;
 }
@@ -662,8 +705,9 @@ esp_err_t link_start(const link_callbacks_t *cb)
         cbs = *cb;
     }
     ESP_RETURN_ON_ERROR(start_nvs(), TAG, "nvs");
-    ESP_RETURN_ON_ERROR(load_password(), TAG, "key");
     ESP_RETURN_ON_ERROR(start_wifi(), TAG, "wifi");
+    // printf, not ESP_LOG: the serial port only. Never on the screen.
+    printf("update token: %s\n", token);
     ESP_RETURN_ON_ERROR(start_http(), TAG, "web server");
     ESP_RETURN_ON_FALSE(xTaskCreatePinnedToCore(udp_task, "udp", 4096, NULL, 5, NULL, 0) == pdPASS,
                         ESP_ERR_NO_MEM, TAG, "udp task");

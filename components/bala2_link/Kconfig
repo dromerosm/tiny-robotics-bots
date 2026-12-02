@@ -24,3 +24,13 @@ config BALA2_LINK_QEMU_ETH
         For builds that run in QEMU, which has no Wi-Fi radio. The link uses
         QEMU's Ethernet card (open_eth) and Wi-Fi stays off. Never set it in
         a build for the robot: the real chip has no such card.
+
+config BALA2_LINK_NEED_KEY
+    bool "Commands over UDP and POST /cmd need the key"
+    default y
+    help
+        With this on, a computer must send "key <key>" over UDP before the
+        robot takes its commands, and POST /cmd needs the header
+        "X-Key: <key>". The key is the one on the robot's screen. Turn it
+        off only to use an old tool or page that does not send the key:
+        then anyone on the network can drive the robot.
