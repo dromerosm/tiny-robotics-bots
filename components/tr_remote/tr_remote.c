@@ -21,8 +21,8 @@ static bool paired;
 // stick (the epoch it sends), "rx" on the robot (the newest it took).
 #define NVS_SPACE "tr_remote"
 static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
-static tr_replay_t rx;                     // robot
-static uint32_t tx_epoch, saved_rx_epoch;  // stick; robot
+static tr_replay_t rx;                    // robot
+static uint32_t tx_epoch, saved_rx_epoch; // stick; robot
 static uint16_t tx_seq;
 static bool tx_wrapped;
 

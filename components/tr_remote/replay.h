@@ -11,9 +11,9 @@
 #include <stdint.h>
 
 typedef struct {
-    uint32_t epoch;  // the newest epoch seen (or saved in flash)
-    uint16_t seq;    // the last seq taken in that epoch
-    bool have_seq;   // false after a boot: the first seq of the saved epoch is taken
+    uint32_t epoch; // the newest epoch seen (or saved in flash)
+    uint16_t seq;   // the last seq taken in that epoch
+    bool have_seq;  // false after a boot: the first seq of the saved epoch is taken
 } tr_replay_t;
 
 typedef enum {

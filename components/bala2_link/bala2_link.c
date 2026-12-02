@@ -76,7 +76,7 @@ static const home_net_t home_nets[] = {
 static link_callbacks_t cbs;
 static char ssid[33];
 static char password[KEY_CHARS + 1]; // the key: own network and commands
-static char token[TOKEN_CHARS + 1];   // updates only
+static char token[TOKEN_CHARS + 1];  // updates only
 static char ip[16] = LINK_IP;
 static volatile bool on_home; // joined a home network (station)
 static volatile bool got_ip;

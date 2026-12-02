@@ -562,8 +562,7 @@ static esp_err_t start_http(void)
     register_guarded(&update);
     register_guarded(&info);
     register_guarded(&log);
-    const httpd_uri_t icon = {
-        .uri = "/favicon.ico", .method = HTTP_GET, .handler = tr_ota_favicon};
+    const httpd_uri_t icon = {.uri = "/favicon.ico", .method = HTTP_GET, .handler = tr_ota_favicon};
     register_guarded(&icon);
     const httpd_uri_t touch[] = {
         {.uri = "/apple-touch-icon.png", .method = HTTP_GET, .handler = touch_icon_handler},

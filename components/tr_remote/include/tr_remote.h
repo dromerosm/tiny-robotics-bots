@@ -46,7 +46,7 @@ typedef struct __attribute__((packed)) {
     uint16_t seq;    // +1 per message, to spot lost ones
     int16_t roll_cdeg;
     int16_t pitch_cdeg;
-    uint32_t epoch;  // grows at each boot of the stick and when seq wraps
+    uint32_t epoch; // grows at each boot of the stick and when seq wraps
 } tr_remote_msg_t;
 
 // True if the build has the keys and both MAC addresses.
