@@ -114,7 +114,9 @@ static void enter(void)
     ready = talk_start() == ESP_OK;
     if (ready) {
         talk_resume();
-        tr_audio_volume(settings.volume); // the Status volume, not 12-talk's fixed 60
+        // The Status volume plus 15 points (7.5 dB, one point is 0.5 dB), not
+        // 12-talk's fixed 60: at the Status volume the voice was too quiet.
+        tr_audio_volume(settings.volume + 15 > 100 ? 100 : settings.volume + 15);
         // Microphones at 24 dB, not 30: on the Lite the speaker is close to
         // them, and at 30 dB they clipped, so the canceller removed only 20 to
         // 31 dB of echo. At 24 dB it removed 47 to 53 (sweep on 2026-11-30).
