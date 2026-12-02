@@ -30,13 +30,13 @@
 +    type: "function",
 +    name: "set_switch",
 +    description:
-+      "Enciende o apaga una toma. Dispositivos: Lounge y Office (tomas main y usb), " +
-+      "Desk (tomas Access Point, TV, Laptop y usb).",
++      "Enciende o apaga una toma. Usa los nombres de dispositivo y de toma tal como " +
++      "los devuelve get_home_status (son los del fichero env del robot).",
 +    parameters: {
 +      type: "object",
 +      properties: {
-+        device: { type: "string", description: "Lounge, Office o Desk" },
-+        switch: { type: "string", description: "main, usb, Access Point, TV o Laptop" },
++        device: { type: "string", description: "Nombre del dispositivo, como lo da get_home_status" },
++        switch: { type: "string", description: "Nombre de la toma, como lo da get_home_status" },
 +        on: { type: "boolean", description: "true para encender, false para apagar" },
 +        confirmed: {
 +          type: "boolean",
