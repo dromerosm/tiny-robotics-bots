@@ -6,7 +6,7 @@ A small menu on the CoreS3 Lite's screen: four apps as icons in a 2 × 2 grid, w
 | --- | --- |
 | **Status** | Two pages; swipe to change. **Status:** battery, power, Wi-Fi, IP, uptime, chip temperature and the time; below, three settings kept across restarts: brightness (Auto, or 10 to 100 %), volume, and low power (CPU at 80 MHz, light sleep when idle). **Sensors:** a bubble level from the accelerometer (lying flat or standing up; green within 1 degree of level), pitch and roll, pan from the gyroscope (tap the level to set it to 0), the light in lux, the proximity sensor, the temperatures (BMI270 / chip) and the battery voltage |
 | **Wi-Fi** | The networks around, strongest first: name, channel, signal bars, a lock when it has a password, and dBm. Tap Scan to look again (about 2.5 s) |
-| **Photocall** | **Slideshow:** the five photos, a new one every 5 s; tap or swipe for the next. **Photo booth:** the camera in a white frame on one of the photos, like a mirror. Swipe to change the photo, tap to take a picture: 3, 2, 1, shutter. The picture stays 2.5 s on the screen, and `http://cores3-lite.local/photo.jpg` serves it |
+| **Photocall** | **Slideshow:** the five photos, a new one every 5 s; tap or swipe for the next. **Photo booth:** the camera in a white frame on one of the photos, like a mirror. Swipe to change the photo, tap to take a picture: 3, 2, 1, shutter. The picture stays 2.5 s on the screen, and `http://cores3-lite.local/photo.jpg` serves it (with the token) |
 | **Talk** | A spoken conversation, as StackChan's [12-talk](../../stackchan/evo-12-talk): GPT-Live (`gpt-live-1`) through our Worker ([talk-key](../../workers/talk-key)), which hands searches to `gpt-6-luna`. A face: grey eyes with no talk, pale blue while it connects, blue once it listens; the mouth opens with the voice, and it blinks. Tap to start, tap to end (it also ends after 5 minutes) |
 
 The menu shows the time, the Wi-Fi signal and the battery at the bottom.
@@ -52,7 +52,7 @@ The board shows the photos straight from flash, with no JPEG decoding and no cop
 | `GET /photos` | The five slots, and whether there is a booth picture |
 | `POST /photos?n=0` | Token needed. The 153600 bytes of photo n (0 to 4). The header is written last, so a cut upload leaves no broken photo |
 | `POST /photos?n=0&delete=1` | Token needed. Empties slot n |
-| `GET /photo.jpg` | The last booth picture, as a JPEG |
+| `GET /photo.jpg` | Token needed. The last booth picture, as a JPEG |
 | `GET /power` | The AXP2101's state, read-only: USB, battery, charger state and settings, TS pin, charge LED mode, the fault flags (battery temperature, safety timer, die temperature, over voltage), and the raw registers. From the AXP2101 datasheet V1.4 |
 | `POST /power?off=1` | Token needed. Turns the board off, as the Off button does |
 
@@ -99,7 +99,7 @@ The audio keeps up in real time (312 of 312 frames per 10 s); the canceller take
 | Endpoint | |
 | --- | --- |
 | `POST /ui?tap=160,120` or `?swipe=left\|right` | Token needed. A touch, as a finger, for tests |
-| `GET /screen.jpg` | What the apps last drew. The camera window and the slideshow go straight to the screen, so they may be missing |
+| `GET /screen.jpg` | Token needed. What the apps last drew. The camera window and the slideshow go straight to the screen, so they may be missing |
 
 ## How it is made
 

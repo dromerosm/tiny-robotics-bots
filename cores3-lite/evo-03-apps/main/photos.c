@@ -9,7 +9,7 @@
 //   GET  /photos               the slots, one line each
 //   POST /photos?n=0           (token) the 153600 bytes of photo n as the body
 //   POST /photos?n=0&delete=1  (token) empty slot n
-//   GET  /photo.jpg            the last photo booth picture, as a JPEG
+//   GET  /photo.jpg (token)    the last photo booth picture, as a JPEG
 #include "photos.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -147,6 +147,9 @@ static esp_err_t upload_post(httpd_req_t *req)
 
 static esp_err_t shot_get(httpd_req_t *req)
 {
+    if (!tr_ota_token_ok(req)) {
+        return ESP_OK; // it has sent the 403 answer
+    }
     if (!have_shot) {
         tr_ota_send_error(req, "404 Not Found", "no booth picture yet\n");
         return ESP_OK;

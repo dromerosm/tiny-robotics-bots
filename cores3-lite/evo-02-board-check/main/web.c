@@ -5,9 +5,10 @@
 //   GET /api/state    JSON: power, distance, last touch, key presses, backlight,
 //                     Wi-Fi, system, and tr_board's sensor lines
 //   GET /i2c          the chips on the internal bus and on port A
-//   GET /camera.jpg   one 320 x 240 picture
+//   GET /camera.jpg   one 320 x 240 picture (token)
 //
-// All of them only read, so they need no token, like GET / and /log.
+// The first three only read, so they need no token, like GET / and /log.
+// The camera needs it: a picture of the room is private.
 #include "web.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -179,6 +180,9 @@ static esp_err_t i2c_get(httpd_req_t *req)
 
 static esp_err_t camera_get(httpd_req_t *req)
 {
+    if (!tr_ota_token_ok(req)) {
+        return ESP_OK; // it has sent the 403 answer
+    }
     power_state_t pw;
     power_get(&pw);
     if (!pw.cam) {

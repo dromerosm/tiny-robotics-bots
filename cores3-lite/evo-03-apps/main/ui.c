@@ -414,10 +414,13 @@ static esp_err_t ui_post(httpd_req_t *req)
     return httpd_resp_sendstr(req, "ok\n");
 }
 
-// GET /screen.jpg: what the apps last drew (the canvas; the camera window
+// GET /screen.jpg (token): what the apps last drew (the canvas; the camera window
 // and the photos go straight to the screen, so they may differ).
 static esp_err_t screen_get(httpd_req_t *req)
 {
+    if (!tr_ota_token_ok(req)) {
+        return ESP_OK; // it has sent the 403 answer
+    }
     uint8_t *jpg = NULL;
     size_t len = 0;
     if (!fmt2jpg((uint8_t *)gfx, GFX_W * GFX_H * 2, GFX_W, GFX_H, PIXFORMAT_RGB565, 85, &jpg,

@@ -10,16 +10,16 @@ Checks every part of the CoreS3 Lite. The Lite has the same chips on the same pi
 | `POST /test/screen?bright=50` | Token needed. The backlight, 1 to 100 % (the page's dimmer) |
 | `POST /test/power?...` | Token needed. `screen`, `cam`, `audio`, `port` = `on` or `off`; `mode` = `low` (CPU 80 MHz, light sleep when idle) or `normal` (240 MHz); `sleep=<5..3600>` deep sleep, then a restart; `off=1` the AXP2101 turns the board off (the left button turns it on) |
 | `GET /i2c` | The chips on the internal bus and on port A |
-| `GET /camera.jpg` | One 320 × 240 picture |
+| `GET /camera.jpg` | Token needed. One 320 × 240 picture |
 | `GET /test/mic` | 1 s from the ES7210's four inputs: level and peak of each |
-| `GET /test/mic.wav?s=2` | MIC1 and MIC2 as a stereo WAV at 16 kHz, 1 to 5 s |
+| `GET /test/mic.wav?s=2` | Token needed. MIC1 and MIC2 as a stereo WAV at 16 kHz, 1 to 5 s |
 | `POST /test/tone?hz=1000&ms=1000&vol=60` | Token needed. Plays a tone and records it at the same time, and gives the tone's level in each input against the silence before it. If the microphones hear it, the speaker works |
 | `GET /test/clock` | The BM8563 read twice, 1.1 s apart: running or not, set or not |
 | `POST /test/clock?unix=<seconds>` | Token needed. Sets the BM8563 (UTC) and the system clock. At boot the system clock is set from the BM8563 when it is set |
 | `GET /test/key` | Presses of the power key since boot (AXP2101 0x49: short and long) |
 | `GET /test/lux` | The LTR553's two channels and lux (Lite-On's formula with the gain and time read from the chip) |
 
-`test.c` has the screen and audio tests, and keeps the last touch. `parts.c` has the clock, key and lux; it uses its own I2C handles at 400 kHz and reads each block in one transfer. `power.c` has the power control, and `web.c` the page. The page asks for the update token for the tone and the clock, and keeps it in the browser only.
+`test.c` has the screen and audio tests, and keeps the last touch. `parts.c` has the clock, key and lux; it uses its own I2C handles at 400 kHz and reads each block in one transfer. `power.c` has the power control, and `web.c` the page. The page asks for the update token for the camera, the recording, the tone and the clock, and keeps it in the browser only. A picture or a recording is private, so it needs the token too. The page gets them with `fetch` and the `X-Token` header.
 
 ```bash
 WIFI_ENV=path/to/wifi.env scripts/build.sh cores3-lite/evo-02-board-check

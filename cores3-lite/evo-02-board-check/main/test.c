@@ -3,7 +3,7 @@
 //
 //   screen          color bars at boot, then a dot where the finger is
 //   GET  /test/mic          1 s from the four ES7210 inputs: level of each
-//   GET  /test/mic.wav?s=2  MIC1 and MIC2 as a stereo WAV, up to 5 s
+//   GET  /test/mic.wav?s=2 (token)  MIC1 and MIC2 as a stereo WAV, up to 5 s
 //   POST /test/screen?bright=50 (token)  the backlight, 1 to 100 %
 //   POST /test/tone?hz=1000&ms=1000&vol=60 (token)
 //                           plays a tone and records it at the same time:
@@ -204,6 +204,9 @@ static esp_err_t mic_get(httpd_req_t *req)
 
 static esp_err_t wav_get(httpd_req_t *req)
 {
+    if (!tr_ota_token_ok(req)) {
+        return ESP_OK; // it has sent the 403 answer
+    }
     int seconds = 2;
     char q[16], v[4];
     if (httpd_req_get_url_query_str(req, q, sizeof(q)) == ESP_OK &&

@@ -24,7 +24,6 @@
   pre { margin:4px 0 0; white-space:pre-wrap; font:13px/1.4 ui-monospace,Menlo,monospace; color:var(--ink2); }
   button { background:var(--blue); color:#fff; border:0; padding:7px 12px; font:inherit; font-size:14px; cursor:pointer; margin:6px 4px 0 0; }
   button:disabled { opacity:.5; cursor:default; }
-  a.btn { display:inline-block; background:var(--blue); color:#fff; padding:7px 12px; font-size:14px; text-decoration:none; margin:6px 4px 0 0; }
   input[type=password] { font:inherit; padding:6px; border:1px solid var(--band); width:100%; margin-top:6px; }
   input[type=range] { width:100%; accent-color:var(--blue); margin-top:8px; }
   img { width:100%; max-width:320px; display:block; background:var(--band); aspect-ratio:4/3; }
@@ -52,8 +51,8 @@
     <section><h3>Touch <small>FT6336</small></h3><div class="big" id="touch">&ndash;</div><div class="muted" id="touchinfo">Touch the screen.</div></section>
     <section><h3>Light <small>LTR553</small></h3><div class="big" id="lux">&ndash;</div><div class="muted" id="prox"></div></section>
     <section><h3>Distance <small>port A, ToF4M</small></h3><div class="big" id="mm">&ndash;</div><div class="muted">40 mm to 4 m.</div></section>
-    <section><h3>Camera <small>GC0308</small></h3><img id="cam" alt="Camera picture"><button id="shot">Take a picture</button></section>
-    <section><h3>Microphones <small>ES7210</small></h3><pre id="micout">Two microphones; input 4 hears nothing.</pre><button id="mic">Level 1 s</button><a class="btn" href="/test/mic.wav?s=3" download="cores3-lite.wav">Record 3 s</a></section>
+    <section><h3>Camera <small>GC0308</small></h3><img id="cam" alt="Camera picture"><pre id="camout">Needs the token.</pre><button id="shot">Take a picture</button></section>
+    <section><h3>Microphones <small>ES7210</small></h3><pre id="micout">Two microphones; input 4 hears nothing.</pre><button id="mic">Level 1 s</button><button id="rec">Record 3 s</button></section>
     <section><h3>Clock <small>BM8563</small></h3><div class="big" id="time">&ndash;</div><div class="muted" id="date"></div><button id="setclock">Set from this computer</button></section>
     <section><h3>Power key <small>AXP2101</small></h3><div class="big" id="key">&ndash;</div><div class="muted">Presses since boot. Hold it 4 s and the board turns off.</div></section>
     <section><h3>Temperature</h3><div class="big" id="temp">&ndash;</div><div class="muted" id="temp2"></div></section>
@@ -90,7 +89,7 @@
     <section><h3>Battery <small>AXP2101</small></h3><div class="big" id="pct">&ndash;</div><div class="bar"><i id="pctbar" style="width:0"></i></div><div class="muted" id="power"></div></section>
     <section><h3>Wi-Fi and firmware</h3><pre id="sys">&ndash;</pre></section>
     <section><h3>I2C</h3><pre id="i2c">&ndash;</pre><button id="scan">Scan again</button></section>
-    <section><h3>Update token</h3><div class="muted">Needed for the dimmer, the tone and the clock. The board prints it on the USB port at boot. It stays in this browser only.</div><input id="token" type="password" autocomplete="off" placeholder="token"></section>
+    <section><h3>Update token</h3><div class="muted">Needed for the camera, the recording, the dimmer, the tone and the clock. The board prints it on the USB port at boot. It stays in this browser only.</div><input id="token" type="password" autocomplete="off" placeholder="token"></section>
   </div>
 </div>
 
@@ -170,7 +169,28 @@ $('bl').addEventListener('change', async () => {
   await run(null, 'blout', () => post('/test/screen?bright=' + $('bl').value));
   dimming = false;
 });
-$('shot').onclick = () => { $('cam').src = '/camera.jpg?t=' + Date.now(); };
+// The camera and the recording need the token. An <img> or a link cannot
+// send a header, so they come through fetch, as a blob.
+async function blob(url) {
+  const r = await fetch(url, {cache: 'no-store', headers: {'X-Token': tokenBox.value.trim()}});
+  if (!r.ok) throw new Error(r.status === 403 ? 'wrong or missing token' : (await r.text()).trim() || r.status);
+  return URL.createObjectURL(await r.blob());
+}
+$('shot').onclick = () => run($('shot'), 'camout', async () => {
+  const old = $('cam').src;
+  $('cam').src = await blob('/camera.jpg');
+  if (old.startsWith('blob:')) URL.revokeObjectURL(old);
+  return 'Picture taken.';
+});
+$('rec').onclick = () => run($('rec'), 'micout', async () => {
+  const url = await blob('/test/mic.wav?s=3');
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'cores3-lite.wav';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  return 'Saved cores3-lite.wav (3 s, MIC1 and MIC2).';
+});
 $('mic').onclick = () => run($('mic'), 'micout', () => get('/test/mic'));
 $('tone').onclick = () => run($('tone'), 'toneout', () => post('/test/tone?hz=1000&ms=1000&vol=60'));
 $('setclock').onclick = () => run($('setclock'), 'date', async () => {
