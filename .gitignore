@@ -17,11 +17,12 @@ __pycache__/
 wrangler.local.jsonc
 
 # Env files hold Wi-Fi passwords and tokens. Keep them out of git.
-# smoke.env and tools.env have no secrets and stay tracked.
+# smoke.env, tools.env and versions.env have no secrets and stay tracked.
 *.env
 wifi.env
 !smoke.env
 !tools.env
+!versions.env
 
 # Emulator scripts write here (stackchan/emulator, bala2-fire/emulator).
 .work/
