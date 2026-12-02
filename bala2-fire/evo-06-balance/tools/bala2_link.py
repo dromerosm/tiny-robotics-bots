@@ -6,13 +6,18 @@ network is in range; then it is bala2.local. If not, join the robot's own
 network (BALA2-xxxx, the key on its screen); it is then at 192.168.4.1. This
 tool tries bala2.local first, then 192.168.4.1.
 
-    python3 bala2_link.py                    show telemetry, type commands
-    python3 bala2_link.py --log run.csv      also save every line to a file
-    BALA2_TOKEN=<key> python3 bala2_link.py --ota build/balance.bin
+    BALA2_KEY=<key> python3 bala2_link.py    show telemetry, type commands
+    BALA2_KEY=<key> python3 bala2_link.py --log run.csv
+                                             also save every line to a file
+    BALA2_TOKEN=<token> python3 bala2_link.py --ota build/balance.bin
                                              send new firmware (app image)
 
-The update token is the key on the robot's screen. Put it in the
-environment variable BALA2_TOKEN, not on the command line.
+Two secrets, both in environment variables, not on the command line:
+- BALA2_KEY is the key on the robot's screen. It is the password of the
+  robot's own network, and the robot takes commands only with it. This tool
+  sends "key <key>" first, and again when the robot asks ("need key").
+- BALA2_TOKEN is the update token. The robot prints it on the USB serial
+  port only ("update token: ..."), never on the screen.
 
 While it runs, it sends a heartbeat ("hb") 5 times a second. If the robot
 hears nothing for 1 second, it stops the servo and keeps balancing in place.
@@ -34,6 +39,16 @@ import urllib.request
 
 HOSTS = ("bala2.local", "192.168.4.1")
 PORT = 4210
+KEY = os.environ.get("BALA2_KEY", "")
+
+
+def cmd_headers():
+    """Headers for POST /cmd. X-Key is the key; X-Bala2 is for a robot built
+    with CONFIG_BALA2_LINK_NEED_KEY=n, which does not ask for the key."""
+    headers = {"X-Bala2": "1"}
+    if KEY:
+        headers["X-Key"] = KEY
+    return headers
 
 
 def find_robot(host):
@@ -87,8 +102,16 @@ def main():
         except OSError as e:
             print(f"(send failed: {e})")
 
+    # The robot hears only the computer that sent the key last. Send it now,
+    # and again when the robot asks (after a restart, it forgets us).
+    need_key = threading.Event()
+    need_key.set()
+
     def heartbeat():
         while running:
+            if need_key.is_set() and KEY:
+                need_key.clear()
+                send(f"key {KEY}\n".encode())
             send(b"hb\n")
             time.sleep(0.2)
 
@@ -105,6 +128,13 @@ def main():
                 continue
             quiet_since = time.time()
             for line in data.decode(errors="replace").splitlines():
+                if line.startswith("need key"):
+                    if not KEY:
+                        print("(the robot wants its key: set BALA2_KEY to the key on its screen)")
+                        continue
+                    need_key.set()
+                elif line.startswith("bad key"):
+                    print("(wrong key: check BALA2_KEY against the key on the robot's screen)")
                 print(line)
                 if log:
                     log.write(f"{time.time():.3f} {line}\n")

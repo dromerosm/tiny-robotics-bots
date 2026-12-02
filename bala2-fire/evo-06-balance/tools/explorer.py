@@ -39,7 +39,8 @@ Exit code: 0 done, 1 no robot or a bad call, 2 the robot is not balancing,
 
 This tool's own values and the map live in ~/.bala2-explorer (or the folder in
 BALA2_EXPLORER_DIR). The robot's address comes from --host, BALA2_HOST,
-bala2.local or 192.168.4.1, in that order.
+bala2.local or 192.168.4.1, in that order. Commands need the key on the
+robot's screen in BALA2_KEY.
 """
 import argparse
 import http.client
@@ -51,7 +52,7 @@ import sys
 import time
 
 import navmap as nm
-from bala2_link import find_robot
+from bala2_link import cmd_headers, find_robot
 
 # For tests: sim_robot.py --speed 5 runs its clock 5 times faster, and so must we.
 SCALE = float(os.environ.get("BALA2_TIME_SCALE") or 1)
@@ -210,7 +211,7 @@ class Robot:
             return data
 
     def cmd(self, line):
-        self._http("POST", "/cmd", line.encode(), {"X-Bala2": "1"})
+        self._http("POST", "/cmd", line.encode(), cmd_headers())
 
     def sample(self):
         """Read /state, and move our own pose (x, y) by what the wheels did."""

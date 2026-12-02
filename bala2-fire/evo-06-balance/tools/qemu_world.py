@@ -13,8 +13,11 @@ world. It stands between the tool and the firmware:
     robot in the world, works out what the sensor sees, and sends it.
   - `GET /truth` gives the real place and the world, as sim_robot.py does.
 
-    python3 qemu_world.py --robot 127.0.0.1:8099 --world rooms
+    BALA2_KEY=<key> python3 qemu_world.py --robot 127.0.0.1:8099 --world rooms
     BALA2_HOST=127.0.0.1:8142 python3 explorer.py scan
+
+The firmware takes commands only with its key. It prints the key on the
+QEMU console at boot ("key ..."). Put it in BALA2_KEY for this script.
     python3 explorer_test.py --robot 127.0.0.1:8142      the whole test
 
 The worlds and the sensor's cone are those of sim_robot.py. `--drift` and
@@ -33,6 +36,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import sim_robot
+from bala2_link import cmd_headers
 
 
 def main():
@@ -57,7 +61,7 @@ def main():
 
     def robot(path, body=None):
         req = urllib.request.Request(base + path, data=body,
-                                     headers={"X-Bala2": "1"} if body is not None else {})
+                                     headers=cmd_headers() if body is not None else {})
         with urllib.request.urlopen(req, timeout=3) as r:
             return r.read()
 

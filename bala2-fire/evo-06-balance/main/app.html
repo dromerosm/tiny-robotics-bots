@@ -38,6 +38,9 @@ button:active { filter:brightness(.85); }
        font-variant-numeric:tabular-nums; }
 input[type=range] { width:100%; height:44px; margin:6px 0 10px; }
 .hint { font-size:13px; color:var(--dim); margin:8px 0 0; }
+.keyrow { display:flex; align-items:center; gap:8px; margin-top:10px; color:var(--dim); }
+.keyrow input { flex:1; min-width:0; font:inherit; color:var(--text); background:var(--key);
+  border:1px solid var(--line); border-radius:8px; padding:8px; }
 dl { display:grid; grid-template-columns:minmax(0, 1fr) auto; gap:6px 14px; margin:0; }
 dt { color:var(--dim); }
 dt { min-width:0; }
@@ -86,6 +89,9 @@ ul { margin:0; padding-left:20px; color:var(--dim); }
     <div><b id="speed">–</b><span>speed</span></div>
     <div><b id="bat">–</b><span>battery</span></div>
   </div>
+  <label class="keyrow">Key <input id="key" type="password" autocomplete="off"
+    aria-describedby="keyhint"></label>
+  <p class="hint" id="keyhint">The key on the robot's screen. The robot takes orders only with it. This browser keeps it.</p>
 </section>
 
 <div class="tabs" role="tablist">
@@ -254,8 +260,23 @@ const ABOUT = {
 };
 let state = '', dragging = false, dimming = false, misses = 0;
 
+// Every order carries the key (the robot answers 403 without it).
+const key = $('key');
+try { key.value = localStorage.getItem('bala2-key') || ''; } catch (e) {}
+key.addEventListener('change', () => {
+  try { localStorage.setItem('bala2-key', key.value); } catch (e) {}
+});
+function post(line) {
+  return fetch('/cmd', {method: 'POST', headers: {'X-Key': key.value, 'X-Bala2': '1'}, body: line})
+    .then(r => {
+      $('keyhint').textContent = r.status === 403
+        ? 'Wrong or missing key: type the key on the robot\'s screen.'
+        : 'The key on the robot\'s screen. The robot takes orders only with it. This browser keeps it.';
+      $('keyhint').style.color = r.status === 403 ? 'var(--bad)' : '';
+    });
+}
 function send(line) {
-  fetch('/cmd', {method: 'POST', headers: {'X-Bala2': '1'}, body: line}).catch(() => {});
+  post(line).catch(() => {});
 }
 
 function show(s) {
@@ -375,8 +396,7 @@ let held = null, timer = 0, waiting = false;
 function order(line) {
   if (waiting) return; // the last one is still on its way: do not pile them up
   waiting = true;
-  fetch('/cmd', {method: 'POST', headers: {'X-Bala2': '1'}, body: line})
-    .catch(() => {}).finally(() => { waiting = false; });
+  post(line).catch(() => {}).finally(() => { waiting = false; });
 }
 function tick() {
   if (!held) return;

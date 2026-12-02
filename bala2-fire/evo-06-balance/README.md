@@ -50,13 +50,21 @@ Keep the robot lying still while it starts: it measures the gyro offset.
 
 **Wi-Fi.** At boot the robot scans for the networks from `WIFI_ENV` and joins the one with the strongest signal. If none is in range, or it can't join in 10 s, it makes its own network, `BALA2-xxxx`, at 192.168.4.1. Either way it is `bala2.local` (mDNS), and the screen shows the network and its address.
 
-The robot also has a **key**: 12 random characters, made on the first boot and saved in the robot. It is shown on the screen and the serial port, and it is not in the code. It is the password of the robot's own network and the token for updates.
+The robot also has a **key**: 12 random characters, made on the first boot and saved in the robot. It is shown on the screen and the serial port, and it is not in the code. It is the password of the robot's own network, and the robot takes commands only with it.
 
-Be on the same network as the robot, then:
+The robot has a second secret, the **update token**: 16 random characters, also made on the first boot. The robot prints it only on the USB serial port (`update token: ...`), never on the screen. So someone who can see the robot can drive it, but cannot change its firmware.
+
+Be on the same network as the robot. Put the key from the screen in `BALA2_KEY`, not on the command line, then:
+
+```bash
+read -s BALA2_KEY && export BALA2_KEY
+```
 
 ```bash
 python3 bala2-fire/evo-06-balance/tools/bala2_link.py --log run.csv
 ```
+
+The tool sends `key <key>` first. The robot then listens only to this computer, until another one sends the key. Without the key the robot answers `need key`. After a wrong key it waits 1 s before it takes another try. The other tools (`explorer.py`, `qemu_world.py`) read `BALA2_KEY` too.
 
 The tool finds the robot as `bala2.local`, or at 192.168.4.1 (`--host` picks another address). It shows the telemetry (`t_ms,state,tilt,rate,speed,position,u,setpoint`, about 40 to 50 times a second) and sends what you type as commands. It also sends a heartbeat. If the robot hears nothing for 1 second, it stops the servo and keeps balancing in place. So closing the tool does not make the robot fall. To stop it, type `stop` or press button B.
 
@@ -80,9 +88,9 @@ Under the controls it shows what the robot reads, twice a second:
 
 The last card lists what the robot has and this firmware does not use: the magnetometer, the microphone, the speaker, the microSD card, Bluetooth and the servo headers S1 to S3.
 
-The page is one file, `main/app.html`, built into the firmware. It asks the robot for its state twice a second (`GET /state`, JSON) and sends the same commands as the tool (`POST /cmd`). Unlike the tool, it has no heartbeat: if you close the page, the robot and the servo go on as they were. So stop them first. `GET /info` says which firmware is running. The page's icon is the same file as on StackChan's page (`components/tr_ota/favicon.svg`).
+The page is one file, `main/app.html`, built into the firmware. It asks the robot for its state twice a second (`GET /state`, JSON) and sends the same commands as the tool (`POST /cmd`). Unlike the tool, it has no heartbeat: if you close the page, the robot and the servo go on as they were. So stop them first. `GET /info` says which firmware is running. The page has a **Key** box: type the key from the screen once, and the browser keeps it. Every command sends it (`X-Key`). With a wrong key the robot answers 403, and the page says so. The page's icon is the same file as on StackChan's page (`components/tr_ota/favicon.svg`).
 
-**Updates over Wi-Fi.** With the robot lying down (it refuses while it balances), put the key from its screen in `BALA2_TOKEN`, not on the command line:
+**Updates over Wi-Fi.** With the robot lying down (it refuses while it balances), put the update token in `BALA2_TOKEN`, not on the command line. Read it once over USB (`idf.py monitor`, or any serial monitor at 115200), and keep it somewhere safe:
 
 ```bash
 read -s BALA2_TOKEN && export BALA2_TOKEN
@@ -392,8 +400,10 @@ PORT=8099 ./run-native.sh balance-net 2400
 Then the world, and the tool through it:
 
 ```bash
-python3 bala2-fire/evo-06-balance/tools/qemu_world.py --robot 127.0.0.1:8099
+BALA2_KEY=<key> python3 bala2-fire/evo-06-balance/tools/qemu_world.py --robot 127.0.0.1:8099
 ```
+
+The firmware in QEMU prints its key on the console at boot (`key ...`).
 
 ```bash
 BALA2_HOST=127.0.0.1:8142 python3 bala2-fire/evo-06-balance/tools/explorer.py scan
