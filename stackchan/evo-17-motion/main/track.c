@@ -70,10 +70,18 @@ static const char *TAG = "track";
 // frames count for movement only after this long: the head shakes a little
 // as it stops, and the camera's exposure takes a moment.
 #define SETTLE_US (400 * 1000)
-#define HOME_YAW          0.0f
-#define HOME_PITCH        5.0f
-#define HOME_MS           1000
-#define CENTER_FG         TR_LCD_RGB(90, 160, 255) // the center and dead zone in the camera view
+// When the torque goes off, the head sinks about 1 degree, slowly. With only
+// SETTLE_US after it, that shift looked like movement: a kick of the head
+// with nobody in front gave 7 turns in a row, one every 2 s (2026-12-02).
+#define TORQUE_SETTLE_MS 2500
+// It keeps sinking for seconds after that. So at each find the servos are
+// read, and if the head moved more than this since the last find, the
+// movement in that frame is the head's own.
+#define SLIP_DEG   0.3f
+#define HOME_YAW   0.0f
+#define HOME_PITCH 5.0f
+#define HOME_MS    1000
+#define CENTER_FG  TR_LCD_RGB(90, 160, 255) // the center and dead zone in the camera view
 // After track_quiet(), track_step() waits this long before it may start
 // again: by then the face task has seen that a talk or a recording is on.
 #define HOLD_US (500 * 1000)
@@ -137,6 +145,7 @@ static volatile float err_x, err_y;
 static uint8_t *cells_now, *cells_was;
 static int64_t cells_taken; // when the last frame was taken, 0: none yet
 static volatile int motion_diff = MOTION_DIFF, motion_min = MOTION_MIN;
+static volatile int torque_settle_ms = TORQUE_SETTLE_MS;
 static volatile int motion_turns, motion_skipped, motion_last;
 
 // The last head moves sent on each axis, so the face task knows where the
@@ -160,6 +169,9 @@ static int64_t last_seen, since, release_at;
 static int64_t still_at;
 static uint32_t motion_seq;
 static int64_t moved_at; // the last turn toward movement
+static bool pose_known;  // slip_yaw and slip_pitch hold the last find's pose
+static float slip_yaw, slip_pitch;
+static volatile int motion_slips; // frames skipped because the head itself moved
 static float follow_yaw, follow_pitch;
 
 static void log_memory(const char *what, int64_t t0)
@@ -227,8 +239,7 @@ static void cam_test(void)
 // Movement between this frame and the last one: the number of cells that
 // changed, and their center (weighted by how much each changed). Cells are
 // 8 x 8 pixels, from 16 of their pixels. Under 2 ms on the robot (to check).
-static int motion_find(const camera_fb_t *fb, int64_t taken, int *mx, int *my,
-                       int64_t *prev_taken)
+static int motion_find(const camera_fb_t *fb, int64_t taken, int *mx, int *my, int64_t *prev_taken)
 {
     *prev_taken = 0;
     if (!cells_now || fb->width != MOTION_COLS * MOTION_CELL ||
@@ -243,8 +254,8 @@ static int motion_find(const camera_fb_t *fb, int64_t taken, int *mx, int *my,
         for (int c = 0; c < MOTION_COLS; c++) {
             int sum = 0;
             for (int y = 1; y < MOTION_CELL; y += 2) {
-                const uint8_t *p = fb->buf + ((size_t)(r * MOTION_CELL + y) * fb->width +
-                                              c * MOTION_CELL + 1) * 2;
+                const uint8_t *p =
+                    fb->buf + ((size_t)(r * MOTION_CELL + y) * fb->width + c * MOTION_CELL + 1) * 2;
                 for (int x = 0; x < MOTION_CELL / 2; x++, p += 4) {
                     const int px = p[0] << 8 | p[1]; // RGB565, high byte first
                     sum += ((px >> 11) << 1) + ((px >> 5) & 0x3F) + (px & 0x1F);
@@ -671,8 +682,32 @@ static int motion_step(int64_t now)
         return 0;
     }
     motion_seq = t.seq;
-    if (following || t.n > 0 || !t.prev_taken || t.prev_taken < still_at ||
-        t.cells < motion_min || t.cells > MOTION_MAX || t.w <= 0 || t.h <= 0) {
+    // Where the head is now, against the last find. Only while the servos
+    // have power: a failed read takes 10 ms, and without power nothing holds
+    // the head anyway.
+    tr_servo_state_t sy, sp;
+    const bool pose = !following && t.n == 0 && tr_web_servos() && tr_web_head_powered() &&
+                      tr_servo_read(TR_SERVO_YAW, &sy) == ESP_OK &&
+                      tr_servo_read(TR_SERVO_PITCH, &sp) == ESP_OK;
+    const bool slipped =
+        pose && pose_known &&
+        (fabsf(sy.degrees - slip_yaw) > SLIP_DEG || fabsf(sp.degrees - slip_pitch) > SLIP_DEG);
+    pose_known = pose;
+    if (pose) {
+        slip_yaw = sy.degrees;
+        slip_pitch = sp.degrees;
+    }
+    if (slipped) {
+        // The head moved by itself: this frame and the next don't count.
+        track_settle(now);
+        if (t.cells >= motion_min) {
+            motion_slips++;
+            events_pose(sy.degrees, sp.degrees);
+        }
+        return 0;
+    }
+    if (following || t.n > 0 || !t.prev_taken || t.prev_taken < still_at || t.cells < motion_min ||
+        t.cells > MOTION_MAX || t.w <= 0 || t.h <= 0) {
         return 0;
     }
     motion_last = t.cells;
@@ -695,6 +730,7 @@ static int motion_step(int64_t now)
     if (tr_servo_read(TR_SERVO_PITCH, &st) == ESP_OK) {
         pitch = st.degrees;
     }
+    pose_known = false; // the head moves now
     const float to_yaw = fminf(fmaxf(yaw + YAW_SIGN * ex * half_yaw, -80.0f), 80.0f);
     const float to_pitch =
         fminf(fmaxf(pitch + PITCH_SIGN * ey * half_pitch, TR_PITCH_MIN), TR_PITCH_MAX);
@@ -774,15 +810,16 @@ void track_step(int64_t now, bool quiet, bool move)
     }
     // The head is still. Only the torque goes off, so the next move starts at
     // once. After a minute with no face and no movement the servo power goes
-    // off too (about 30 mA less). The head may sink a little when the torque
-    // goes off, so the frames around it don't count for movement.
+    // off too (about 30 mA less). The head sinks a little when the torque
+    // goes off, so the frames of the next TORQUE_SETTLE_MS don't count for
+    // movement.
     int64_t no_face_since = last_seen > since ? last_seen : since;
     if (moved_at > no_face_since) {
         no_face_since = moved_at;
     }
     if (release_at && now >= release_at) {
         release_at = 0;
-        track_settle(now);
+        track_settle(now + torque_settle_ms * 1000LL - SETTLE_US);
         if (following || now - no_face_since < POWER_OFF_US) {
             tr_servo_torque(TR_SERVO_YAW, false);
             tr_servo_torque(TR_SERVO_PITCH, false);
@@ -795,7 +832,7 @@ void track_step(int64_t now, bool quiet, bool move)
     } else if (!release_at && !following && now - no_face_since >= POWER_OFF_US &&
                tr_web_servos() && tr_web_head_powered()) {
         tr_web_head_off(); // the last rest was before the minute ended
-        track_settle(now);
+        track_settle(now + torque_settle_ms * 1000LL - SETTLE_US);
         events_note('P');
         pose_reads = false;
     }
@@ -930,13 +967,18 @@ int track_status(char *text, size_t size)
         return at;
     }
     return at + snprintf(text + at, size - at,
-                         "movement: %d turns, %d skipped (dark or near), last %d cells, diff %d, "
-                         "min %d cells\n",
-                         motion_turns, motion_skipped, motion_last, motion_diff, motion_min);
+                         "movement: %d turns, %d skipped (dark or near), %d skipped (the head "
+                         "slipped), last %d cells, diff %d, min %d cells, %d ms after the torque "
+                         "goes off\n",
+                         motion_turns, motion_skipped, motion_slips, motion_last, motion_diff,
+                         motion_min, torque_settle_ms);
 }
 
-void track_motion_tune(int diff, int min)
+void track_motion_tune(int diff, int min, int settle_ms)
 {
+    if (settle_ms > 0) {
+        torque_settle_ms = settle_ms;
+    }
     if (diff > 0) {
         motion_diff = diff;
     }

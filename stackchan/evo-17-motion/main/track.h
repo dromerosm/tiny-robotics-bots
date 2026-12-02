@@ -57,5 +57,7 @@ void track_kick(char axis, float degrees);
 void track_settle(int64_t from);
 // To try movement settings without a new build: the brightness change that
 // makes a cell count (0 to 155, default 10) and the fewest cells that count
-// as movement (default 6). 0 or less: no change. Kept until a restart.
-void track_motion_tune(int diff, int min);
+// as movement (default 6), and the wait after the torque goes off before
+// frames count again (default 2500 ms). 0 or less: no change. Kept until a
+// restart.
+void track_motion_tune(int diff, int min, int settle_ms);

@@ -14,7 +14,7 @@ typedef struct {
     // F find, V movement, M move, S seen, L lost, B battery low, H home, Q quiet, O pose,
     // T torque off, P power off, K kick, C light changed, N something near
     char kind;
-    char axis;   // M: 'Y' or 'P'
+    char axis;       // M: 'Y' or 'P'
     int8_t faces;    // F
     int16_t cx, cy;  // F: the best face's center, in frame pixels. V: the movement's
     int16_t box_w;   // F: its width. V: the cells that changed

@@ -32,7 +32,8 @@
 //   POST /face?follow=0|1       stop or start following faces (token needed)
 //   POST /face?view=face|status|track   change the screen (token needed)
 //   POST /face?half=21,16.5&fix=1&kick=y15   compare follow settings (token needed)
-//   POST /face?motion=10,6,0.5    movement: cell change, fewest cells, dark lux (token needed)
+//   POST /face?motion=10,6,0.5,2500   movement: cell change, fewest cells, dark lux,
+//                               wait after the torque goes off (token needed)
 //   GET  /talk, POST /talk      see talk.c
 //   GET  /rec, POST /rec        see rec.c
 //   GET  /track.csv             the record of finds and head moves (events.c)
@@ -392,7 +393,7 @@ static esp_err_t face_post(httpd_req_t *req)
         // To compare settings: half=21,16.5 (degrees from the center to the
         // frame's edge, yaw and pitch), fix=0|1 (the delay fix), kick=y15 or
         // p-10 (turn the head away; following brings it back).
-        char tune[16];
+        char tune[24];
         if (httpd_query_key_value(query, "half", tune, sizeof(tune)) == ESP_OK) {
             float y = 0, p = 0;
             sscanf(tune, "%f,%f", &y, &p);
@@ -401,14 +402,15 @@ static esp_err_t face_post(httpd_req_t *req)
         if (httpd_query_key_value(query, "fix", value, sizeof(value)) == ESP_OK) {
             track_tune(0, 0, value[0] != '0');
         }
-        // motion=10,6,0.5: the brightness change that makes a cell count, the
-        // fewest cells that count as movement, and the lux below which the
-        // room is too dark for it.
+        // motion=10,6,0.5,2500: the brightness change that makes a cell
+        // count, the fewest cells that count as movement, the lux below which
+        // the room is too dark for it, and the wait in ms after the torque
+        // goes off.
         if (httpd_query_key_value(query, "motion", tune, sizeof(tune)) == ESP_OK) {
-            int diff = 0, min = 0;
+            int diff = 0, min = 0, settle = 0;
             float dark = -1;
-            sscanf(tune, "%d,%d,%f", &diff, &min, &dark);
-            track_motion_tune(diff, min);
+            sscanf(tune, "%d,%d,%f,%d", &diff, &min, &dark, &settle);
+            track_motion_tune(diff, min, settle);
             light_set_dark(dark);
         }
         if (httpd_query_key_value(query, "kick", value, sizeof(value)) == ESP_OK) {
