@@ -58,6 +58,17 @@ static bool ready; // tr_lcd_init finished: panel, bands and lock all there
 // ILI9342E setup, copied from the BSP (ili9342e_init_cmds.h, Apache-2.0),
 // without its 0x3A (0x55) and 0x36 (0x08): the driver sends the same values
 // itself (16 bits, BGR) and warned that ours overwrote them.
+//
+// Copyright Espressif Systems (Shanghai) CO LTD
+// SPDX-License-Identifier: Apache-2.0
+// Licensed under the Apache License, Version 2.0 (the "License"); you may not
+// use this table except in compliance with the License. You may obtain a copy
+// of the License at http://www.apache.org/licenses/LICENSE-2.0 (also in
+// THIRD_PARTY_NOTICES.md). Unless required by applicable law or agreed to in
+// writing, software distributed under the License is distributed on an "AS IS"
+// BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
+// implied. See the License for the specific language governing permissions
+// and limitations under the License.
 static const ili9341_lcd_init_cmd_t ili9342e_init[] = {
     {0xCF, (uint8_t[]){0x00, 0xAA, 0xE0}, 3, 0},
     {0xED, (uint8_t[]){0x67, 0x03, 0x12, 0x81}, 4, 0},
