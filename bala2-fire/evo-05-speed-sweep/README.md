@@ -20,16 +20,16 @@ Measure the real speed of the wheels. The base takes a speed value from -1023 to
 ## Build
 
 ```bash
-scripts/build.sh examples/bala2-fire/05-speed-sweep
+scripts/build.sh bala2-fire/evo-05-speed-sweep
 ```
 
-Output: `out/bala2-fire-05-speed-sweep-esp32.bin`
+Output: `out/bala2-fire-evo-05-speed-sweep-esp32.bin`
 
 ## Run it
 
-- **Robot:** `esptool --chip esp32 write-flash 0x0 out/bala2-fire-05-speed-sweep-esp32.bin`. After a 5 second countdown, the wheels start. It takes about 2 minutes. Read the results on the serial port at 115200 baud.
+- **Robot:** `esptool --chip esp32 write-flash 0x0 out/bala2-fire-evo-05-speed-sweep-esp32.bin`. After a 5 second countdown, the wheels start. It takes about 2 minutes. Read the results on the serial port at 115200 baud.
 - **Browser:** open https://robotics.diegoromero.es/emulator/, pick **ESP32 · BALA2 Fire** and drop the `.bin`. There is no base, so a motor model stands in for it.
-- **QEMU:** with ESP-IDF installed, run `idf.py -C examples/bala2-fire/05-speed-sweep qemu monitor`.
+- **QEMU:** with ESP-IDF installed, run `idf.py -C bala2-fire/evo-05-speed-sweep qemu monitor`.
 
 It makes three passes, both wheels at the same time:
 

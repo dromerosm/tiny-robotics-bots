@@ -2,7 +2,7 @@
 
 The StickS3 with mini apps on the side button: a status screen and a remote control for StackChan's head. In the remote, you tilt the stick and the head follows. The stick sends its tilt over ESP-NOW, so there is no server and no IP address to find. The robot only has to be on the same Wi-Fi channel.
 
-StackChan listens in [15-follow](../../stackchan/15-follow) (`remote.c`).
+StackChan listens in [15-follow](../../stackchan/evo-15-follow-talk) (`remote.c`).
 
 | | |
 | --- | --- |
@@ -37,7 +37,7 @@ On the screen, a dot shows the tilt in a square that goes to 45 degrees. The dot
 
 ## What it sends
 
-The message is in [tr_remote](../../../components/tr_remote/include/tr_remote.h), so the robot side can use the same header. It is 10 bytes: a magic number, a version, a "live" flag, a sequence number, and roll and pitch in hundredths of a degree (up to ±60 degrees).
+The message is in [tr_remote](../../components/tr_remote/include/tr_remote.h), so the robot side can use the same header. It is 10 bytes: a magic number, a version, a "live" flag, a sequence number, and roll and pitch in hundredths of a degree (up to ±60 degrees).
 
 - It goes out on the channel the Wi-Fi is on. Both the stick and StackChan stay on the home network.
 - While KEY1 is held it sends 50 messages a second with the "live" flag. While KEY1 is up it sends 5 a second without the flag, which means "hold still".
@@ -46,7 +46,7 @@ The message is in [tr_remote](../../../components/tr_remote/include/tr_remote.h)
 
 ## Pairing
 
-The stick and StackChan are paired: the stick sends only to StackChan, encrypted, and StackChan takes messages only from the stick. Pairing uses ESP-NOW's own encryption, with two 16-byte keys (a primary key and a key for the pair) and the Wi-Fi MAC address of each side. They are set at build time (see [tr_remote's Kconfig](../../../components/tr_remote/Kconfig)), from these lines in the env file:
+The stick and StackChan are paired: the stick sends only to StackChan, encrypted, and StackChan takes messages only from the stick. Pairing uses ESP-NOW's own encryption, with two 16-byte keys (a primary key and a key for the pair) and the Wi-Fi MAC address of each side. They are set at build time (see [tr_remote's Kconfig](../../components/tr_remote/Kconfig)), from these lines in the env file:
 
 ```
 REMOTE_PMK=<32 hex digits>
@@ -75,10 +75,10 @@ The IMU is read every 20 ms (`CONFIG_TR_STICK_IMU_MS=20`, 100 ms in 01-ota) and 
 
 ```bash
 cat path/to/wifi.env path/to/remote.env > /tmp/pair.env   # Wi-Fi + the pairing lines
-WIFI_ENV=/tmp/pair.env scripts/build.sh examples/sticks3/02-remote
-curl -m 300 -H "X-Token: <token>" --data-binary @examples/sticks3/02-remote/build/remote.bin http://sticks3.local/update
+WIFI_ENV=/tmp/pair.env scripts/build.sh sticks3/evo-02-remote
+curl -m 300 -H "X-Token: <token>" --data-binary @sticks3/evo-02-remote/build/remote.bin http://sticks3.local/update
 ```
 
-It uses the same name (`sticks3`), partition table and token as 01-ota, so you can switch between the two over Wi-Fi. To go back, send `examples/sticks3/01-ota/build/ota.bin` the same way.
+It uses the same name (`sticks3`), partition table and token as 01-ota, so you can switch between the two over Wi-Fi. To go back, send `sticks3/evo-01-ota/build/ota.bin` the same way.
 
 Tested on the stick on 2026-11-30: it came back valid after the update, KEY2 stepped through the apps, KEY1 made the remote live, and about 440 messages went out with no errors. With StackChan on 15-follow, the head followed the stick, and 2000 messages came in with none lost. Paired and encrypted, 1242 messages came in with none lost.

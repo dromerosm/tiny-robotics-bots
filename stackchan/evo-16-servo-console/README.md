@@ -1,6 +1,6 @@
 # StackChan 16: the head servos from the console
 
-Move StackChan's head and light its side LEDs with commands on the serial console. It uses the real servo driver in [tr_board](../../../components/tr_board): serial bus packets on UART1 at 1 Mbaud, and the servo power through the PY32 in the body. The same image runs on the robot and in the [browser emulator](https://robotics.diegoromero.es/emulator/). There, virtual parts play the body, so the head moves and the LEDs light on the page.
+Move StackChan's head and light its side LEDs with commands on the serial console. It uses the real servo driver in [tr_board](../../components/tr_board): serial bus packets on UART1 at 1 Mbaud, and the servo power through the PY32 in the body. The same image runs on the robot and in the [browser emulator](https://robotics.diegoromero.es/emulator/). There, virtual parts play the body, so the head moves and the LEDs light on the page.
 
 | | |
 | --- | --- |
@@ -18,14 +18,14 @@ Move StackChan's head and light its side LEDs with commands on the serial consol
 ## Build
 
 ```bash
-scripts/build.sh examples/stackchan/16-servos
+scripts/build.sh stackchan/evo-16-servo-console
 ```
 
-Output: `out/stackchan-16-servos-esp32s3.bin` (merged image) and `examples/stackchan/16-servos/build/servos.bin` (app image for updates over Wi-Fi).
+Output: `out/stackchan-evo-16-servo-console-esp32s3.bin` (merged image) and `stackchan/evo-16-servo-console/build/servos.bin` (app image for updates over Wi-Fi).
 
 ## Run it
 
-**In the browser.** Open the [emulator](https://robotics.diegoromero.es/emulator/), keep the chip on ESP32-S3 and drop `stackchan-16-servos-esp32s3.bin`. Type `move 30 60` in the console. The head servos appear next to the console and turn in one second. Then try `led 255 80 0`.
+**In the browser.** Open the [emulator](https://robotics.diegoromero.es/emulator/), keep the chip on ESP32-S3 and drop `stackchan-evo-16-servo-console-esp32s3.bin`. Type `move 30 60` in the console. The head servos appear next to the console and turn in one second. Then try `led 255 80 0`.
 
 **In native esp-emu.** Build the parts with `scripts/build-parts.sh` (or take `stackchan-body.wasm` and `cores3.wasm` from the release), put them next to this `board.json` and run:
 
@@ -37,7 +37,7 @@ Output: `out/stackchan-16-servos-esp32s3.bin` (merged image) and `examples/stack
 ```
 
 ```bash
-esp-emu --chip esp32s3 --firmware out/stackchan-16-servos-esp32s3.bin --cosim-board board.json
+esp-emu --chip esp32s3 --firmware out/stackchan-evo-16-servo-console-esp32s3.bin --cosim-board board.json
 ```
 
 Without `--cosim-board` there is no body, and the example says "no servos". Without `cores3` the servos work, but the LEDs have no 5 V: the firmware says so at boot and they stay dark.
@@ -45,7 +45,7 @@ Without `--cosim-board` there is no body, and the example says "no servos". With
 **On the robot.** Send it over Wi-Fi to a robot that runs another `tr_ota` example, then open the serial console over USB:
 
 ```bash
-curl -H "X-Token: <token>" --data-binary @examples/stackchan/16-servos/build/servos.bin http://stackchan.local/update
+curl -H "X-Token: <token>" --data-binary @stackchan/evo-16-servo-console/build/servos.bin http://stackchan.local/update
 ```
 
 | Command | What it does |
@@ -91,16 +91,16 @@ led: ESP_OK
 
 `app_main()` starts `tr_ota`, then `tr_servo_init()`. That finds the PY32 at I2C address 0x6F and sets up UART1 (TX GPIO 6, RX GPIO 7, 1 Mbaud). The first move turns on VM_EN, the servo power, and waits until both servos answer a read. A move is one write to the goal registers: position, time and speed. A read asks for 8 bytes from register 56: position, speed, load, voltage and temperature.
 
-In the browser, the emulator sends every byte on UART1 to the [stackchan-body](../../../parts/stackchan-body) part, a small WebAssembly module written in Rust. The part answers like the two servos (IDs 1 and 2) and moves them in emulated time. It also answers on I2C as the PY32, so the servos only answer while VM_EN is on, as on the robot. The PY32 also keeps the LED colors. A second part, [cores3](../../../parts/cores3), plays the AW9523 and the AXP2101 on the CoreS3: `tr_led_show()` checks for USB power, then turns on the body's 5 V. The page reads the angles, the colors and the 5 V from the parts, and draws the head and the LEDs.
+In the browser, the emulator sends every byte on UART1 to the [stackchan-body](../../parts/stackchan-body) part, a small WebAssembly module written in Rust. The part answers like the two servos (IDs 1 and 2) and moves them in emulated time. It also answers on I2C as the PY32, so the servos only answer while VM_EN is on, as on the robot. The PY32 also keeps the LED colors. A second part, [cores3](../../parts/cores3), plays the AW9523 and the AXP2101 on the CoreS3: `tr_led_show()` checks for USB power, then turns on the body's 5 V. The page reads the angles, the colors and the 5 V from the parts, and draws the head and the LEDs.
 
 ## Try next
 
 - Change the `nod` steps, or add a `shake` command.
 - Turn the torque off and read the servos while you turn the head by hand (on the robot).
-- [04-face](../04-face) draws a face that follows the head.
+- [04-face](../evo-04-face-emu) draws a face that follows the head.
 
 ## Note (2026-11-29)
 
-`tr_board` changed during the CoreS3 Lite work: the AXP2101 charging setup, a lock on the AW9523 pins, screen clipping and locking, audio that can retry a failed start, and `TR_TOF_TOO_CLOSE`. This example builds with it, but it is not tested on StackChan yet. See [tr_board](../../../components/tr_board/README.md#on-a-cores3-lite-2026-11-29).
+`tr_board` changed during the CoreS3 Lite work: the AXP2101 charging setup, a lock on the AW9523 pins, screen clipping and locking, audio that can retry a failed start, and `TR_TOF_TOO_CLOSE`. This example builds with it, but it is not tested on StackChan yet. See [tr_board](../../components/tr_board/README.md#on-a-cores3-lite-2026-11-29).
 
 2026-11-30: `tr_sensors_init()` now turns off the AXP2101's power-off on a DC-DC dip (REG 23 bits 0-4), as M5Unified sets the CoreS3. On the CoreS3 Lite loud speech on a low battery turned the board off. Not yet tested on StackChan.

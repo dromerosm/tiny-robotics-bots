@@ -1,6 +1,6 @@
 # 01-ota
 
-The StickS3 on the home Wi-Fi, with updates over Wi-Fi and rollback, a status screen, a bubble level and a panel. This is the base for every StickS3 app. Wi-Fi and updates are in [tr_ota](../../../components/tr_ota).
+The StickS3 on the home Wi-Fi, with updates over Wi-Fi and rollback, a status screen, a bubble level and a panel. This is the base for every StickS3 app. Wi-Fi and updates are in [tr_ota](../../components/tr_ota).
 
 - Name on the network: http://sticks3.local/
 - 8 MB of flash: two 3 MB app slots (`partitions.csv`, the same as the AtomS3 Lite's)
@@ -17,7 +17,7 @@ The StickS3 on the home Wi-Fi, with updates over Wi-Fi and rollback, a status sc
 | `GET /api/state` | The same as JSON |
 | `GET /` | tr_ota's status as text, with a battery line |
 
-[tr_stick](../../../components/tr_stick) is the board: the M5PM1 power chip, the BMI270 IMU and the buttons. It is shared with the other StickS3 apps. `screen.c` is the screen and `web.c` the panel. The M5PM1 registers, the screen settings and the start-up steps come from M5Stack's M5PM1 library, M5Unified and M5GFX (MIT license). The BMI270 setup is the same as tr_board's, with Bosch's config file (`bmi270_config.h`, BSD-3-Clause).
+[tr_stick](../../components/tr_stick) is the board: the M5PM1 power chip, the BMI270 IMU and the buttons. It is shared with the other StickS3 apps. `screen.c` is the screen and `web.c` the panel. The M5PM1 registers, the screen settings and the start-up steps come from M5Stack's M5PM1 library, M5Unified and M5GFX (MIT license). The BMI270 setup is the same as tr_board's, with Bosch's config file (`bmi270_config.h`, BSD-3-Clause).
 
 Notes from the stick:
 
@@ -32,19 +32,19 @@ Notes from the stick:
 ## Build and flash
 
 ```bash
-WIFI_ENV=path/to/wifi.env scripts/build.sh examples/sticks3/01-ota
+WIFI_ENV=path/to/wifi.env scripts/build.sh sticks3/evo-01-ota
 ```
 
 The first flash goes over USB. Put the stick in download mode first: hold the power button until the green LED blinks. The stick drops off USB when esptool resets it, so use `--before no-reset`:
 
 ```bash
-esptool --port /dev/cu.usbmodem101 --before no-reset --after watchdog-reset write-flash 0 out/sticks3-01-ota-esp32s3.bin
+esptool --port /dev/cu.usbmodem101 --before no-reset --after watchdog-reset write-flash 0 out/sticks3-evo-01-ota-esp32s3.bin
 ```
 
 At boot the stick prints its update token on the USB port. After that, send new apps over Wi-Fi:
 
 ```bash
-curl -m 300 -H "X-Token: <token>" --data-binary @examples/sticks3/01-ota/build/ota.bin http://sticks3.local/update
+curl -m 300 -H "X-Token: <token>" --data-binary @sticks3/evo-01-ota/build/ota.bin http://sticks3.local/update
 ```
 
 Tested on the stick on 2026-11-27: it joined the Wi-Fi in about 7 s, and an update over Wi-Fi took 7 s and came back valid on the other slot.

@@ -2,15 +2,15 @@
 
 StackChan's face on the real screen. At boot the head goes home (straight ahead, pitch 5°) and stays still. From the page at `http://stackchan.local/app` you can make it look around on its own, stop it, make it blink, or move the head by hand. The eyes follow where the head really points, and they blink every few seconds.
 
-The screen runs at 20 % to save power. After a minute with no touch, on battery, the robot sleeps: the screen and the servos go off, and a touch on the screen or the head wakes it. An open view (status, audio, camera) keeps it awake. See [tr_board](../../../components/tr_board#sleep).
+The screen runs at 20 % to save power. After a minute with no touch, on battery, the robot sleeps: the screen and the servos go off, and a touch on the screen or the head wakes it. An open view (status, audio, camera) keeps it awake. See [tr_board](../../components/tr_board#sleep).
 
-It brings together what 05 to 07 built: updates over Wi-Fi ([tr_ota](../../../components/tr_ota)), the screen and the servos ([tr_board](../../../components/tr_board)), and the page ([tr_web](../../../components/tr_web)).
+It brings together what 05 to 07 built: updates over Wi-Fi ([tr_ota](../../components/tr_ota)), the screen and the servos ([tr_board](../../components/tr_board)), and the page ([tr_web](../../components/tr_web)).
 
 | | |
 | --- | --- |
 | **Robot** | StackChan (CoreS3, ESP32-S3) |
 | **Level** | Intermediate |
-| **Emulator** | ✅ Native `esp-emu`, without screen and servos: it checks that Wi-Fi and the server start. [04-face](../04-face) shows the same face in the browser emulator |
+| **Emulator** | ✅ Native `esp-emu`, without screen and servos: it checks that Wi-Fi and the server start. [04-face](../evo-04-face-emu) shows the same face in the browser emulator |
 | **Hardware used** | Screen, touch, two head servos, PY32 (servo power, LEDs), microphones, camera, sensors, Wi-Fi |
 
 ## What you learn
@@ -22,17 +22,17 @@ It brings together what 05 to 07 built: updates over Wi-Fi ([tr_ota](../../../co
 ## Build
 
 ```bash
-WIFI_ENV=../../../m5stack/wifi.env scripts/build.sh examples/stackchan/08-face
+WIFI_ENV=../../../m5stack/wifi.env scripts/build.sh stackchan/evo-08-face
 ```
 
-Output: `out/stackchan-08-face-esp32s3.bin` (merged image) and `examples/stackchan/08-face/build/face.bin` (app image for updates over Wi-Fi).
+Output: `out/stackchan-evo-08-face-esp32s3.bin` (merged image) and `stackchan/evo-08-face/build/face.bin` (app image for updates over Wi-Fi).
 
 ## Run it
 
 Send it over Wi-Fi to a robot that runs another `tr_ota` example:
 
 ```bash
-curl -H "X-Token: <token>" --data-binary @examples/stackchan/08-face/build/face.bin http://stackchan.local/update
+curl -H "X-Token: <token>" --data-binary @stackchan/evo-08-face/build/face.bin http://stackchan.local/update
 ```
 
 Then open `http://stackchan.local/` in a browser. It goes to the page, which has a **Face** card.
@@ -43,11 +43,11 @@ Then open `http://stackchan.local/` in a browser. It goes to the page, which has
 | `POST /face?idle=0` or `idle=1` | Stop or start looking around. Token needed |
 | `POST /face?blink=1` | Blink once. Token needed |
 
-All of [07-head](../07-head)'s requests work too (`/head`, `/head/off`, `/i2c`, `/log`).
+All of [07-head](../evo-07-head-web)'s requests work too (`/head`, `/head/off`, `/i2c`, `/log`).
 
 ## The status screen
 
-Tap the mouth on the screen. The status screen of [tr_web](../../../components/tr_web#status-screen) opens, one section per page: Battery (with the time left and the sleep state), Robot, Network (with the **update token**), Touch and motion, and Room. **PREV** and **NEXT** at the bottom change the section, and a tap on the top bar closes it. The numbers change every second. The head stays still while it is open.
+Tap the mouth on the screen. The status screen of [tr_web](../../components/tr_web#status-screen) opens, one section per page: Battery (with the time left and the sleep state), Robot, Network (with the **update token**), Touch and motion, and Room. **PREV** and **NEXT** at the bottom change the section, and a tap on the top bar closes it. The numbers change every second. The head stays still while it is open.
 
 The token is shown here because only someone who holds the robot can see it. `tr_ota_token()` gives it to the example; never log it or send it over the network.
 
@@ -108,6 +108,6 @@ head: yaw -35.9, pitch 8.4 degrees
 
 ## Note (2026-11-29)
 
-`tr_board` changed during the CoreS3 Lite work: the AXP2101 charging setup, a lock on the AW9523 pins, screen clipping and locking, audio that can retry a failed start, and `TR_TOF_TOO_CLOSE`. This example builds with it, but it is not tested on StackChan yet. See [tr_board](../../../components/tr_board/README.md#on-a-cores3-lite-2026-11-29).
+`tr_board` changed during the CoreS3 Lite work: the AXP2101 charging setup, a lock on the AW9523 pins, screen clipping and locking, audio that can retry a failed start, and `TR_TOF_TOO_CLOSE`. This example builds with it, but it is not tested on StackChan yet. See [tr_board](../../components/tr_board/README.md#on-a-cores3-lite-2026-11-29).
 
 2026-11-30: `tr_sensors_init()` now turns off the AXP2101's power-off on a DC-DC dip (REG 23 bits 0-4), as M5Unified sets the CoreS3. On the CoreS3 Lite loud speech on a low battery turned the board off. Not yet tested on StackChan.

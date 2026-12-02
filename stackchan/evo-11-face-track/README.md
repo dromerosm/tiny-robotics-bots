@@ -1,10 +1,10 @@
 # StackChan 11: follow a face
 
-[09-wifi](../09-wifi) plus a camera that finds faces, and a head that follows them. The robot looks for faces about 12 times per second on the second core. When it sees one, the head turns toward it, and the eyes and mouth move toward the person first and come back to the center as the head catches up. Following is on at boot. With no face for 5 s, the head searches: it looks at a new part of the room every few seconds. With two or more faces, it follows the one with the biggest box (usually the closest person).
+[09-wifi](../evo-09-wifi-scan) plus a camera that finds faces, and a head that follows them. The robot looks for faces about 12 times per second on the second core. When it sees one, the head turns toward it, and the eyes and mouth move toward the person first and come back to the center as the head catches up. Following is on at boot. With no face for 5 s, the head searches: it looks at a new part of the room every few seconds. With two or more faces, it follows the one with the biggest box (usually the closest person).
 
 Tap the left eye to check it: the screen shows what the camera sees, with a green box on the face, a blue cross at the center and the blue dead zone around it. The head keeps following while this view is open.
 
-Everything else stays as in 09: the face, the Wi-Fi list on the right eye, the status screen on the mouth, sleep after a minute with no touch on battery ([tr_board](../../../components/tr_board#sleep)), updates over Wi-Fi ([tr_ota](../../../components/tr_ota)) and the page at `http://stackchan.local/app` ([tr_web](../../../components/tr_web)).
+Everything else stays as in 09: the face, the Wi-Fi list on the right eye, the status screen on the mouth, sleep after a minute with no touch on battery ([tr_board](../../components/tr_board#sleep)), updates over Wi-Fi ([tr_ota](../../components/tr_ota)) and the page at `http://stackchan.local/app` ([tr_web](../../components/tr_web)).
 
 This is the second version. The first one, 10-track, did the same with more battery. It was merged into this one on 2026-12-02, and its code is still in the git history. [Less battery](#less-battery-2026-11-02) lists what changed. Measurements below that do not say 11 were made with 10-track; the code they measure did not change.
 
@@ -24,17 +24,17 @@ This is the second version. The first one, 10-track, did the same with more batt
 ## Build
 
 ```bash
-WIFI_ENV=../../../m5stack/wifi.env scripts/build.sh examples/stackchan/11-track
+WIFI_ENV=../../../m5stack/wifi.env scripts/build.sh stackchan/evo-11-face-track
 ```
 
-Output: `out/stackchan-11-track-esp32s3.bin` (merged image) and `examples/stackchan/11-track/build/track11.bin` (app image for updates over Wi-Fi). The first build downloads esp-dl and the model.
+Output: `out/stackchan-evo-11-face-track-esp32s3.bin` (merged image) and `stackchan/evo-11-face-track/build/track11.bin` (app image for updates over Wi-Fi). The first build downloads esp-dl and the model.
 
 ## Run it
 
 Send it over Wi-Fi to a robot that runs another `tr_ota` example:
 
 ```bash
-curl -H "X-Token: <token>" --data-binary @examples/stackchan/11-track/build/track11.bin http://stackchan.local/update
+curl -H "X-Token: <token>" --data-binary @stackchan/evo-11-face-track/build/track11.bin http://stackchan.local/update
 ```
 
 | Tap | Screen | How to leave |
@@ -120,7 +120,7 @@ Then the rest of each frame. We timed each part on the robot:
 | Pauses to read the touch | 59 ms | one 10 ms tick |
 | **Frames per second** | **4.1** | **8.2** |
 
-- **The screen.** `tr_lcd` sends the screen in bands of 16 rows through a DMA buffer. With one buffer, it filled a band, sent it and waited, one band at a time. Now it has two: one goes out on SPI while the next one is filled. 32 ms is close to the limit of SPI at 40 MHz for 320 x 240 pixels (31 ms). This also helps the camera in [08-face](../08-face). It costs 10 KB more of internal DMA memory.
+- **The screen.** `tr_lcd` sends the screen in bands of 16 rows through a DMA buffer. With one buffer, it filled a band, sent it and waited, one band at a time. Now it has two: one goes out on SPI while the next one is filled. 32 ms is close to the limit of SPI at 40 MHz for 320 x 240 pixels (31 ms). This also helps the camera in [08-face](../evo-08-face). It costs 10 KB more of internal DMA memory.
 - **The touch.** The view read the touch 2 times with 30 ms pauses after each frame. Now it reads it once per frame at the top of the loop, as the face does. A tap still closes the view.
 
 Then we split the work over the two cores. What matters is how often the robot finds the face, because the head will follow it. The screen is only there to check.
@@ -176,7 +176,7 @@ Our first try (looks 1.2 s apart, 40 degrees per second, any spot in the range) 
 - **The model.** `face.cpp` makes one `HumanFaceDetect` (the MSR + MNP model) the first time the view opens. MSR finds candidate boxes in a smaller copy of the frame, and MNP checks each one at 48 x 48. esp-dl makes the smaller copy itself.
 - **The frame.** The camera gives RGB565 with the high byte first, which is `DL_IMAGE_PIX_TYPE_RGB565BE` in esp-dl, so the frame goes to the model as it is. The face task draws the boxes into the same frame, and the frame goes to the screen with `tr_lcd_blit()`.
 - **The two tasks.** See above. The finder runs while following is on or the view is open, and stops when the robot sleeps. Frames go to the screen only while the view is open.
-- **The rest.** As in [09-wifi](../09-wifi).
+- **The rest.** As in [09-wifi](../evo-09-wifi-scan).
 
 ## Less battery (2026-11-02)
 
@@ -200,7 +200,7 @@ Measured on our robot on 2026-11-02: on battery (3.8 to 3.9 V), no USB, sleep tu
 | Following off, face on the screen | 135 mA | not measured (no change there) |
 | Asleep | 63 mA | **32 mA** |
 
-- **Asleep** is now the same as [09-wifi](../09-wifi) (about 30 mA). The robot sleeps most of the time, so this saves the most battery.
+- **Asleep** is now the same as [09-wifi](../evo-09-wifi-scan) (about 30 mA). The robot sleeps most of the time, so this saves the most battery.
 - **Searching** uses 44 mA less: fewer finds, and no servo power while the head is still. While still at a search spot it read 93 mA.
 - **Following off** still has the camera on, at 135 mA. Stopping it there too is in the to-do.
 
@@ -232,6 +232,6 @@ The camera must not stop while a task still holds one of its frames. Two tasks c
 
 ## Note (2026-11-29)
 
-`tr_board` changed during the CoreS3 Lite work: the AXP2101 charging setup, a lock on the AW9523 pins, screen clipping and locking, audio that can retry a failed start, and `TR_TOF_TOO_CLOSE`. This example builds with it, but it is not tested on StackChan yet. See [tr_board](../../../components/tr_board/README.md#on-a-cores3-lite-2026-11-29).
+`tr_board` changed during the CoreS3 Lite work: the AXP2101 charging setup, a lock on the AW9523 pins, screen clipping and locking, audio that can retry a failed start, and `TR_TOF_TOO_CLOSE`. This example builds with it, but it is not tested on StackChan yet. See [tr_board](../../components/tr_board/README.md#on-a-cores3-lite-2026-11-29).
 
 2026-11-30: `tr_sensors_init()` now turns off the AXP2101's power-off on a DC-DC dip (REG 23 bits 0-4), as M5Unified sets the CoreS3. On the CoreS3 Lite loud speech on a low battery turned the board off. Not yet tested on StackChan.

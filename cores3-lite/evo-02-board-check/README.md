@@ -1,6 +1,6 @@
 # 02-check
 
-Checks every part of the CoreS3 Lite. The Lite has the same chips on the same pins as the CoreS3 in StackChan's head, but no body, so this app uses the shared [tr_board](../../../components/tr_board) as it is. It does not use [tr_web](../../../components/tr_web): that page is StackChan's (head, servos, side LEDs, head touch). The Lite has its own page in `web.c` and `panel.html`, with only the parts it has. Updates over Wi-Fi as in [01-ota](../01-ota).
+Checks every part of the CoreS3 Lite. The Lite has the same chips on the same pins as the CoreS3 in StackChan's head, but no body, so this app uses the shared [tr_board](../../components/tr_board) as it is. It does not use [tr_web](../../components/tr_web): that page is StackChan's (head, servos, side LEDs, head touch). The Lite has its own page in `web.c` and `panel.html`, with only the parts it has. Updates over Wi-Fi as in [01-ota](../evo-01-ota).
 
 | | |
 | --- | --- |
@@ -22,8 +22,8 @@ Checks every part of the CoreS3 Lite. The Lite has the same chips on the same pi
 `test.c` has the screen and audio tests, and keeps the last touch. `parts.c` has the clock, key and lux; it uses its own I2C handles at 400 kHz and reads each block in one transfer. `power.c` has the power control, and `web.c` the page. The page asks for the update token for the tone and the clock, and keeps it in the browser only.
 
 ```bash
-WIFI_ENV=path/to/wifi.env scripts/build.sh examples/cores3-lite/02-check
-curl -m 300 -H "X-Token: <token>" --data-binary @examples/cores3-lite/02-check/build/check.bin http://cores3-lite.local/update
+WIFI_ENV=path/to/wifi.env scripts/build.sh cores3-lite/evo-02-board-check
+curl -m 300 -H "X-Token: <token>" --data-binary @cores3-lite/evo-02-board-check/build/check.bin http://cores3-lite.local/update
 ```
 
 Build settings (tested on the board): CPU at 240 MHz, PSRAM at 80 MHz, an 8 KB camera DMA buffer and `-Os`. The camera JPEG went from 170 ms to 81 ms. `-O2` made the app 73 KB bigger and was no faster. Without tr_web the app is 1,035 KB.
@@ -59,4 +59,4 @@ The BMM150 sits in a steady field of about 1.5 mT, 30 times the Earth's: X about
 - **M5Stack's factory demo** (V0.15, flashed back from our backup) shows the same: its compass line stays still when the board turns.
 - **It is the magnets.** The Lite holds its back plate with magnets. M5Stack's 3D files of the Lite ([M5_Hardware](https://github.com/m5stack/M5_Hardware/tree/master/Products/K128-Lite_CoreS3-Lite/Structures)) show four pockets in that plate, which is fixed with the four M3 screws and also holds the battery. The [CoreS3 Lite docs](https://docs.m5stack.com/en/core/CoreS3-Lite) have a section "BMM150 Magnetic Interference": magnets may give abnormal readings, so remove them. The store page lists the compass with no warning. On 2026-11-29 we found no issue or forum thread about it.
 
-The driver and the whole diagnosis moved to [tr_bmm150](../../../components/tr_bmm150), for the boards whose compass works (or a Lite with its magnets taken out). With the magnets out, add it back here: `tr_bmm150_init()` after `tr_sensors_init()`, then `tr_bmm150_read()`.
+The driver and the whole diagnosis moved to [tr_bmm150](../../components/tr_bmm150), for the boards whose compass works (or a Lite with its magnets taken out). With the magnets out, add it back here: `tr_bmm150_init()` after `tr_sensors_init()`, then `tr_bmm150_read()`.

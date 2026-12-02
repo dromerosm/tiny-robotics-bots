@@ -18,16 +18,16 @@ Read the battery level and see if BALA2 Fire is charging. The M5Stack Fire has a
 ## Build
 
 ```bash
-scripts/build.sh examples/bala2-fire/02-battery
+scripts/build.sh bala2-fire/evo-02-battery
 ```
 
-Output: `out/bala2-fire-02-battery-esp32.bin`
+Output: `out/bala2-fire-evo-02-battery-esp32.bin`
 
 ## Run it
 
-- **Robot:** `esptool --chip esp32 write-flash 0x0 out/bala2-fire-02-battery-esp32.bin`, then open a serial monitor at 115200 baud. The serial monitor needs the USB cable. That cable also charges the battery, so here you only see "charging" or "full". To see "on battery", show the state on the screen (see Try next).
+- **Robot:** `esptool --chip esp32 write-flash 0x0 out/bala2-fire-evo-02-battery-esp32.bin`, then open a serial monitor at 115200 baud. The serial monitor needs the USB cable. That cable also charges the battery, so here you only see "charging" or "full". To see "on battery", show the state on the screen (see Try next).
 - **Browser:** open https://robotics.diegoromero.es/emulator/, pick **ESP32 · BALA2 Fire** and drop the `.bin`. There is no IP5306 in the emulator, so you see simulated values.
-- **QEMU:** with ESP-IDF installed, run `idf.py -C examples/bala2-fire/02-battery qemu monitor`.
+- **QEMU:** with ESP-IDF installed, run `idf.py -C bala2-fire/evo-02-battery qemu monitor`.
 
 ## Expected output
 

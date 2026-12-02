@@ -19,16 +19,16 @@ An interactive command line on the serial port, built with ESP-IDF's `console` c
 ## Build
 
 ```bash
-scripts/build.sh examples/stackchan/02-console
+scripts/build.sh stackchan/evo-02-console
 ```
 
-Output: `out/stackchan-02-console-esp32s3.bin`
+Output: `out/stackchan-evo-02-console-esp32s3.bin`
 
 ## Run it
 
 - **Browser:** drop the `.bin` on https://robotics.diegoromero.es/emulator/ and type `help`.
-- **Native emulator:** `scripts/smoke.sh examples/stackchan/02-console`
-- **Robot:** flash it with `esptool --chip esp32s3 write-flash 0x0 out/stackchan-02-console-esp32s3.bin`. A terminal that supports escape sequences (for example `idf.py monitor` or PuTTY) also gives you history and tab completion.
+- **Native emulator:** `scripts/smoke.sh stackchan/evo-02-console`
+- **Robot:** flash it with `esptool --chip esp32s3 write-flash 0x0 out/stackchan-evo-02-console-esp32s3.bin`. A terminal that supports escape sequences (for example `idf.py monitor` or PuTTY) also gives you history and tab completion.
 
 ## Expected output
 
@@ -61,4 +61,4 @@ Each command is a function with the usual `int cmd(int argc, char **argv)` signa
 ## Try next
 
 - Add a command with typed arguments using `argtable3` (included in ESP-IDF), for example `look <pan> <tilt>` for a future servo example.
-- Continue with [03-tasks](../03-tasks).
+- Continue with [03-tasks](../evo-03-tasks).

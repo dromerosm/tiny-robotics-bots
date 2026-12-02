@@ -1,6 +1,6 @@
 # StackChan 15: follow a face, then talk
 
-[14-record](../14-record), plus a head that follows your face while nobody talks to the robot. The face tracking comes from [11-track](../11-track) and the talk from [12-talk](../12-talk). Here they are in the same firmware.
+[14-record](../evo-14-record), plus a head that follows your face while nobody talks to the robot. The face tracking comes from [11-track](../evo-11-face-track) and the talk from [12-talk](../evo-12-talk). Here they are in the same firmware.
 
 They can't run at the same time. Motors make noise in the microphones. The face finder and the echo canceller need the same core, and both need internal RAM. So they take turns:
 
@@ -16,7 +16,7 @@ The speaker is also louder than in 14-record: volume 75 instead of 60, with less
 | **Level** | Advanced |
 | **Emulator** | ✅ Native `esp-emu`, without screen, camera, servos and audio: it checks that Wi-Fi and the server start |
 | **Hardware used** | Camera (GC0308), two head servos, both microphones (ES7210), speaker (AW88298), 8 MB PSRAM, screen, touch, head touch |
-| **Also needs** | The same as 14-record: the Workers in [workers/talk-key](../../../workers/talk-key) and [workers/rec](../../../workers/rec), and their URLs and tokens in `wifi.env` |
+| **Also needs** | The same as 14-record: the Workers in [workers/talk-key](../../workers/talk-key) and [workers/rec](../../workers/rec), and their URLs and tokens in `wifi.env` |
 
 ## What you learn
 
@@ -42,7 +42,7 @@ a talk:    talk.c calls the quiet hook -> track_quiet(): finder stops, camera an
 - **One microphone.** The echo canceller works on microphone a only. On both microphones it takes 136 KB of internal RAM, and on one 92 KB. Those 44 KB are what the camera and the model need.
 - **The camera view.** Tap the left eye: the screen shows the camera, 320 x 240, with a box on each face the finder sees (green for the one the head follows) and the center of the frame. It is there to check that following works. With it open the finder works at full speed. It also works with following off: the camera runs, and the head stays still. A tap closes it. A talk, a recording or sleep closes it too, because the camera stops.
 - **The radar.** Tap above the eyes, or press **Radar** on the page. It needs the distance sensor on port A (a Unit ToF4M). The head turns from -80 to 80 degrees and back, 5 degrees every 150 ms, and the screen shows a dot for the distance at each angle: half a circle of 2 m, with a ring every 0.5 m. The distance and the angle are on top. The camera and the finder stop while it is open, because the radar moves the head. A tap closes it, and the head goes back to the middle. A talk, a recording or sleep closes it too. The dots are at the head's angle: if the sensor looks to one side, the picture is turned by that much. The code is in `radar.c`.
-- **The StickS3 remote.** With [sticks3/02-remote](../../sticks3/02-remote), you move the head by tilting the stick. The stick sends its tilt over ESP-NOW, on the channel of the home Wi-Fi, and `remote.c` listens. While the stick is in remote mode (a message in the last 1.5 s), following stops and the camera rests. While its KEY1 is held, the head goes to the tilt: roll turns it (1.5 degrees of yaw per degree, up to ±80), pitch makes it look up and down (from 5 to 60 degrees, 20 with the stick level). Let go of KEY1 and the head stays where it is. The head also stops if no live message comes for 300 ms. When the stick leaves remote mode, following starts again. The remote does nothing during a talk or a recording, or while the radar or the camera view is open. The stick and the robot are paired and the messages are encrypted, so StackChan takes them only from that stick (see [Pairing](../../sticks3/02-remote/README.md#pairing)). Build 15-follow with the same four `REMOTE_*` lines in the env file as the stick. `GET /` has a line with the messages received, lost, and dropped because they came from another address. On the robot, 2000 messages came in and none were lost, with the Wi-Fi's power save on. ESP-NOW takes about 1 KB of internal RAM.
+- **The StickS3 remote.** With [sticks3/02-remote](../../sticks3/evo-02-remote), you move the head by tilting the stick. The stick sends its tilt over ESP-NOW, on the channel of the home Wi-Fi, and `remote.c` listens. While the stick is in remote mode (a message in the last 1.5 s), following stops and the camera rests. While its KEY1 is held, the head goes to the tilt: roll turns it (1.5 degrees of yaw per degree, up to ±80), pitch makes it look up and down (from 5 to 60 degrees, 20 with the stick level). Let go of KEY1 and the head stays where it is. The head also stops if no live message comes for 300 ms. When the stick leaves remote mode, following starts again. The remote does nothing during a talk or a recording, or while the radar or the camera view is open. The stick and the robot are paired and the messages are encrypted, so StackChan takes them only from that stick (see [Pairing](../../sticks3/evo-02-remote/README.md#pairing)). Build 15-follow with the same four `REMOTE_*` lines in the env file as the stick. `GET /` has a line with the messages received, lost, and dropped because they came from another address. On the robot, 2000 messages came in and none were lost, with the Wi-Fi's power save on. ESP-NOW takes about 1 KB of internal RAM.
 - **The page** at `http://stackchan.local/app` makes its Face buttons from the lines of `GET /face`: **Start a talk**, **End the talk**, **Record**, **Stop recording**, **Follow faces**, **Don't follow**, **Blink**, and the views **Face**, **Status** and **Faces** (the camera view).
 - **`POST /face?follow=0`** stops following. The camera and the model give their memory back, unless the camera view is open. `follow=1` starts it again.
 - **Sleep.** The robot does not sleep by itself, but "Sleep now" on the page (`POST /sleep?now=1`) works. The finder, the camera, the servos and the screen stop, as in 11-track. The speaker, the microphones and I2S stop too (`tr_audio_pause()`), so the CPU can use light sleep. A touch wakes the robot. So does a talk or a recording started from the page.
@@ -95,15 +95,15 @@ The echo canceller works while microphone a stays below about 11000 rms. Above 1
 ## Build
 
 ```bash
-WIFI_ENV=../../../m5stack/wifi.env scripts/build.sh examples/stackchan/15-follow
+WIFI_ENV=../../../m5stack/wifi.env scripts/build.sh stackchan/evo-15-follow-talk
 ```
 
-Output: `out/stackchan-15-follow-esp32s3.bin` (merged image) and `examples/stackchan/15-follow/build/follow.bin` (app image for updates over Wi-Fi).
+Output: `out/stackchan-evo-15-follow-talk-esp32s3.bin` (merged image) and `stackchan/evo-15-follow-talk/build/follow.bin` (app image for updates over Wi-Fi).
 
 ## Run it
 
 ```bash
-curl -H "X-Token: <token>" --data-binary @examples/stackchan/15-follow/build/follow.bin http://stackchan.local/update
+curl -H "X-Token: <token>" --data-binary @stackchan/evo-15-follow-talk/build/follow.bin http://stackchan.local/update
 ```
 
 Stand in front of the robot: the head turns to you. Tap the left eye to see what the camera and the finder see. Touch the head to talk, and touch it again to end the talk. Tap the right eye to record. Tap above the eyes for the radar. The page has a button for each of these.
@@ -155,7 +155,7 @@ Not checked yet:
 
 ## The record (GET /track.csv)
 
-As in [11-track](../11-track#the-record-get-trackcsv): the last 16384 events, in PSRAM. A restart clears it. 15-follow adds these. They help to find out why the head moves so much before it centers a face:
+As in [11-track](../evo-11-face-track#the-record-get-trackcsv): the last 16384 events, in PSRAM. A restart clears it. 15-follow adds these. They help to find out why the head moves so much before it centers a face:
 
 - `age_ms` on each find: how old the frame was when the find ended, from the camera's own time stamp (taken when the frame starts).
 - `pose` lines: where both servos really are, read at each find with a face that does not move the head. A failed read (the servos have no power) takes 10 ms, so the reads stop until the next move.
@@ -252,7 +252,7 @@ A 15 s talk from `POST /talk?start=1`: the session opened in 4.3 s, 312 of 312 f
 
 ## Note (2026-11-29)
 
-`tr_board` changed during the CoreS3 Lite work: the AXP2101 charging setup, a lock on the AW9523 pins, screen clipping and locking, audio that can retry a failed start, and `TR_TOF_TOO_CLOSE`. On 2026-11-30 this example ran with those changes on StackChan: following, a talk, sleep and waking all worked (see above). See [tr_board](../../../components/tr_board/README.md#on-a-cores3-lite-2026-11-29).
+`tr_board` changed during the CoreS3 Lite work: the AXP2101 charging setup, a lock on the AW9523 pins, screen clipping and locking, audio that can retry a failed start, and `TR_TOF_TOO_CLOSE`. On 2026-11-30 this example ran with those changes on StackChan: following, a talk, sleep and waking all worked (see above). See [tr_board](../../components/tr_board/README.md#on-a-cores3-lite-2026-11-29).
 
 2026-11-30: `tr_audio_pause()` now lets GPIO0 go while paused, so the CoreS3's green LED (LED2, next to RESET, wired to GPIO0, which is also the audio MCLK) is off when there is no sound, and MCLK comes back on resume. Tested on the CoreS3 Lite (03-apps); not yet on StackChan.
 

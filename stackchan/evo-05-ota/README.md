@@ -9,7 +9,7 @@ StackChan joins your home Wi-Fi and takes new firmware over the network, so you 
 | **Emulator** | ✅ Native `esp-emu`: it joins the emulator's own Wi-Fi network and starts the web server. You can't send an update to it from your computer |
 | **Hardware used** | Wi-Fi, and the battery monitor in the body (INA226) |
 
-It also starts [tr_web](../../../components/tr_web), so the robot has the page at `http://stackchan.local/app` and sleeps when nobody uses it, as in the other examples (see [tr_board](../../../components/tr_board#sleep)).
+It also starts [tr_web](../../components/tr_web), so the robot has the page at `http://stackchan.local/app` and sleeps when nobody uses it, as in the other examples (see [tr_board](../../components/tr_board#sleep)).
 
 ## What you learn
 
@@ -30,13 +30,13 @@ SSID_02=second-network
 PWD_SSID_02=its-password
 ```
 
-Pass it with `WIFI_ENV`. `scripts/build.sh` gives its lines to the build as environment variables, and the `Kconfig` of [`tr_ota`](../../../components/tr_ota) reads them:
+Pass it with `WIFI_ENV`. `scripts/build.sh` gives its lines to the build as environment variables, and the `Kconfig` of [`tr_ota`](../../components/tr_ota) reads them:
 
 ```bash
-WIFI_ENV=../../../m5stack/wifi.env scripts/build.sh examples/stackchan/05-ota
+WIFI_ENV=../../../m5stack/wifi.env scripts/build.sh stackchan/evo-05-ota
 ```
 
-Output: `out/stackchan-05-ota-esp32s3.bin` (merged image for the first flash) and `examples/stackchan/05-ota/build/ota.bin` (app image for updates over Wi-Fi).
+Output: `out/stackchan-evo-05-ota-esp32s3.bin` (merged image for the first flash) and `stackchan/evo-05-ota/build/ota.bin` (app image for updates over Wi-Fi).
 
 The passwords end up in `sdkconfig`, `build/` and `out/`. Git ignores all three. Do not share those files.
 
@@ -47,7 +47,7 @@ Without `WIFI_ENV` (as in CI), the robot looks for esp-emu's built-in network, `
 **First time, over USB.** This also writes the new partition table, with two 5 MB app slots, the same as the factory firmware. It erases the factory firmware, so back it up first (see the StackChan notes, section 12).
 
 ```bash
-esptool --chip esp32s3 write-flash 0x0 out/stackchan-05-ota-esp32s3.bin
+esptool --chip esp32s3 write-flash 0x0 out/stackchan-evo-05-ota-esp32s3.bin
 ```
 
 Open the serial port and note the **update token**. It is made at random on the first boot and saved in the robot. It is shown only on the USB port, and it is not in the code. A new flash over USB erases it and makes a new one.
@@ -56,12 +56,12 @@ Open the serial port and note the **update token**. It is made at random on the 
 
 ```bash
 curl http://stackchan.local/
-curl -H "X-Token: <token>" --data-binary @examples/stackchan/05-ota/build/ota.bin http://stackchan.local/update
+curl -H "X-Token: <token>" --data-binary @stackchan/evo-05-ota/build/ota.bin http://stackchan.local/update
 ```
 
 The robot answers `ok, restarting` and is back after about 4 seconds, running from the other slot.
 
-**Native emulator:** `scripts/smoke.sh examples/stackchan/05-ota`
+**Native emulator:** `scripts/smoke.sh stackchan/evo-05-ota`
 
 ## Expected output
 
@@ -79,7 +79,7 @@ I (5951) ota: ready
 After an update over Wi-Fi:
 
 ```
-$ curl -H "X-Token: <token>" --data-binary @examples/stackchan/05-ota/build/ota.bin http://stackchan.local/update
+$ curl -H "X-Token: <token>" --data-binary @stackchan/evo-05-ota/build/ota.bin http://stackchan.local/update
 ok, restarting
 $ curl http://stackchan.local/
 ota v0.2.0-11-gfc74636-dirty, built Oct 31 2026 12:39:51, running from ota_1 (valid)
@@ -90,11 +90,11 @@ Wi-Fi: <network>, -43 dBm, channel 11, IP 192.168.1.x
 battery: 3.51 V, 0 mA (idle)
 ```
 
-The battery line comes from [tr_board](../../../components/tr_board). On USB it reads 0 mA; on battery about 116 mA, discharging. Its README says why the USB reading is not trusted yet.
+The battery line comes from [tr_board](../../components/tr_board). On USB it reads 0 mA; on battery about 116 mA, discharging. Its README says why the USB reading is not trusted yet.
 
 ## How it works
 
-All the code is in the [`tr_ota`](../../../components/tr_ota) component. This example only calls `tr_ota_start()`. Every example that runs on the robot uses it the same way, so the robot can always take the next update.
+All the code is in the [`tr_ota`](../../components/tr_ota) component. This example only calls `tr_ota_start()`. Every example that runs on the robot uses it the same way, so the robot can always take the next update.
 
 ### Wi-Fi
 
@@ -133,6 +133,6 @@ Anyone on your network can read `GET /`. Only someone with the token can update.
 
 ## Note (2026-11-29)
 
-`tr_board` changed during the CoreS3 Lite work: the AXP2101 charging setup, a lock on the AW9523 pins, screen clipping and locking, audio that can retry a failed start, and `TR_TOF_TOO_CLOSE`. This example builds with it, but it is not tested on StackChan yet. See [tr_board](../../../components/tr_board/README.md#on-a-cores3-lite-2026-11-29).
+`tr_board` changed during the CoreS3 Lite work: the AXP2101 charging setup, a lock on the AW9523 pins, screen clipping and locking, audio that can retry a failed start, and `TR_TOF_TOO_CLOSE`. This example builds with it, but it is not tested on StackChan yet. See [tr_board](../../components/tr_board/README.md#on-a-cores3-lite-2026-11-29).
 
 2026-11-30: `tr_sensors_init()` now turns off the AXP2101's power-off on a DC-DC dip (REG 23 bits 0-4), as M5Unified sets the CoreS3. On the CoreS3 Lite loud speech on a low battery turned the board off. Not yet tested on StackChan.

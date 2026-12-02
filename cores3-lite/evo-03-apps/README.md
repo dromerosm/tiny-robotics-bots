@@ -7,7 +7,7 @@ A small menu on the CoreS3 Lite's screen: four apps as icons in a 2 × 2 grid, w
 | **Status** | Two pages; swipe to change. **Status:** battery, power, Wi-Fi, IP, uptime, chip temperature and the time; below, three settings kept across restarts: brightness (Auto, or 10 to 100 %), volume, and low power (CPU at 80 MHz, light sleep when idle). **Sensors:** a bubble level from the accelerometer (lying flat or standing up; green within 1 degree of level), pitch and roll, pan from the gyroscope (tap the level to set it to 0), the light in lux, the proximity sensor, the temperatures (BMI270 / chip) and the battery voltage |
 | **Wi-Fi** | The networks around, strongest first: name, channel, signal bars, a lock when it has a password, and dBm. Tap Scan to look again (about 2.5 s) |
 | **Photocall** | **Slideshow:** the five photos, a new one every 5 s; tap or swipe for the next. **Photo booth:** the camera in a white frame on one of the photos, like a mirror. Swipe to change the photo, tap to take a picture: 3, 2, 1, shutter. The picture stays 2.5 s on the screen, and `http://cores3-lite.local/photo.jpg` serves it |
-| **Talk** | A spoken conversation, as StackChan's [12-talk](../../stackchan/12-talk): GPT-Live (`gpt-live-1`) through our Worker ([talk-key](../../../workers/talk-key)), which hands searches to `gpt-6-luna`. A face: grey eyes with no talk, pale blue while it connects, blue once it listens; the mouth opens with the voice, and it blinks. Tap to start, tap to end (it also ends after 5 minutes) |
+| **Talk** | A spoken conversation, as StackChan's [12-talk](../../stackchan/evo-12-talk): GPT-Live (`gpt-live-1`) through our Worker ([talk-key](../../workers/talk-key)), which hands searches to `gpt-6-luna`. A face: grey eyes with no talk, pale blue while it connects, blue once it listens; the mouth opens with the voice, and it blinks. Tap to start, tap to end (it also ends after 5 minutes) |
 
 The menu shows the time, the Wi-Fi signal and the battery at the bottom.
 
@@ -36,7 +36,7 @@ The bubble of the level redraws only the place it left and the place it goes (`g
 The photos are never built into the app or kept in git. They live in a flash partition of their own (`photos`, 1 MB, see `partitions.csv`), and `photos.sh` sends them over Wi-Fi:
 
 ```bash
-examples/cores3-lite/03-apps/photos.sh path/to/photos
+cores3-lite/evo-03-apps/photos.sh path/to/photos
 ```
 
 It takes the first five pictures in the folder (JPG, HEIC, PNG...) and makes each one 320 × 240:
@@ -59,19 +59,19 @@ The board shows the photos straight from flash, with no JPEG decoding and no cop
 ## Build and flash
 
 ```bash
-WIFI_ENV=path/to/wifi.env scripts/build.sh examples/cores3-lite/03-apps
+WIFI_ENV=path/to/wifi.env scripts/build.sh cores3-lite/evo-03-apps
 ```
 
 Send it over Wi-Fi as the other examples:
 
 ```bash
-curl -m 300 -H "X-Token: <token>" --data-binary @examples/cores3-lite/03-apps/build/apps.bin http://cores3-lite.local/update
+curl -m 300 -H "X-Token: <token>" --data-binary @cores3-lite/evo-03-apps/build/apps.bin http://cores3-lite.local/update
 ```
 
 The `photos` partition is in this example's `partitions.csv`, but a board that came from 01-ota or 02-check still has tr_ota's table, and a partition table only changes over USB. So when the table has no `photos`, the app declares the same partition at run time, at the same place (`esp_partition_register_external` on the main flash, from 0xA00000, just after ota_1, where tr_ota's table leaves the flash free). No USB flash is needed, and the photos stay where they are if the board later gets this table over USB:
 
 ```bash
-esptool --port /dev/cu.usbmodem101 write-flash 0 out/cores3-lite-03-apps-esp32s3.bin
+esptool --port /dev/cu.usbmodem101 write-flash 0 out/cores3-lite-evo-03-apps-esp32s3.bin
 ```
 
 That merged image erases NVS, so the update token changes; the board prints the new one on the USB port. The app slots are the same as in tr_ota's table, so 01-ota and 02-check can still be sent over Wi-Fi.

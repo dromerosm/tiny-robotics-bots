@@ -22,7 +22,7 @@ Keep BALA2 upright and move as little as possible. It starts from M5Stack's bala
 ## Build
 
 ```bash
-WIFI_ENV=../../../m5stack/wifi.env scripts/build.sh examples/bala2-fire/06-balance
+WIFI_ENV=../../../m5stack/wifi.env scripts/build.sh bala2-fire/evo-06-balance
 ```
 
 `WIFI_ENV` is optional. It points to a file outside the repo with up to two home networks:
@@ -34,16 +34,16 @@ SSID_02=second-network
 PWD_SSID_02=its-password
 ```
 
-`scripts/build.sh` passes these lines to the build, and the [bala2_link](../../../components/bala2_link) component reads them. The passwords end up in `sdkconfig`, `build/` and `out/`, which git ignores. ESP-IDF reads them only when `sdkconfig` is made, so delete `sdkconfig` after you change the file. Without `WIFI_ENV` (as in CI), the robot always makes its own network.
+`scripts/build.sh` passes these lines to the build, and the [bala2_link](../../components/bala2_link) component reads them. The passwords end up in `sdkconfig`, `build/` and `out/`, which git ignores. ESP-IDF reads them only when `sdkconfig` is made, so delete `sdkconfig` after you change the file. Without `WIFI_ENV` (as in CI), the robot always makes its own network.
 
-Output: `out/bala2-fire-06-balance-esp32.bin` (merged image for the first flash and the emulator) and `examples/bala2-fire/06-balance/build/balance.bin` (app image for updates over Wi-Fi).
+Output: `out/bala2-fire-evo-06-balance-esp32.bin` (merged image for the first flash and the emulator) and `bala2-fire/evo-06-balance/build/balance.bin` (app image for updates over Wi-Fi).
 
 ## Run it
 
 **First time, over USB.** This also writes the new partition table, with two 3 MB app slots for updates:
 
 ```bash
-esptool --chip esp32 write-flash 0x0 out/bala2-fire-06-balance-esp32.bin
+esptool --chip esp32 write-flash 0x0 out/bala2-fire-evo-06-balance-esp32.bin
 ```
 
 Keep the robot lying still while it starts: it measures the gyro offset.
@@ -55,12 +55,12 @@ The robot also has a **key**: 12 random characters, made on the first boot and s
 Be on the same network as the robot, then:
 
 ```bash
-python3 examples/bala2-fire/06-balance/tools/bala2_link.py --log run.csv
+python3 bala2-fire/evo-06-balance/tools/bala2_link.py --log run.csv
 ```
 
 The tool finds the robot as `bala2.local`, or at 192.168.4.1 (`--host` picks another address). It shows the telemetry (`t_ms,state,tilt,rate,speed,position,u,setpoint`, about 40 to 50 times a second) and sends what you type as commands. It also sends a heartbeat. If the robot hears nothing for 1 second, it stops the servo and keeps balancing in place. So closing the tool does not make the robot fall. To stop it, type `stop` or press button B.
 
-Wi-Fi, the updates and the web server are not in this example. They are in the shared component [bala2_link](../../../components/bala2_link), so every BALA2 firmware can have them. The numbers you can change, and the 200 Hz samples, come from a second one, [bala2_mon](../../../components/bala2_mon). A new firmware is on trial after an update: if it fails three starts, the robot goes back to the one before (see the component's README).
+Wi-Fi, the updates and the web server are not in this example. They are in the shared component [bala2_link](../../components/bala2_link), so every BALA2 firmware can have them. The numbers you can change, and the 200 Hz samples, come from a second one, [bala2_mon](../../components/bala2_mon). A new firmware is on trial after an update: if it fails three starts, the robot goes back to the one before (see the component's README).
 
 **From a phone.** Open `http://bala2.local/` (or the address on the robot's screen) in the phone's browser, on the same network. The page shows the state, the tilt, the speed and the battery, and it has:
 
@@ -86,7 +86,7 @@ The page is one file, `main/app.html`, built into the firmware. It asks the robo
 
 ```bash
 read -s BALA2_TOKEN && export BALA2_TOKEN
-python3 examples/bala2-fire/06-balance/tools/bala2_link.py --ota examples/bala2-fire/06-balance/build/balance.bin
+python3 bala2-fire/evo-06-balance/tools/bala2_link.py --ota bala2-fire/evo-06-balance/build/balance.bin
 ```
 
 Without the right token the robot answers 401, and it does not stop the motors. After the update it restarts. On its own network, the network goes away for a few seconds, and your computer may join another known network meanwhile.
@@ -101,9 +101,9 @@ Without the right token the robot answers 401, and it does not stop the motors. 
 
 ### The control law
 
-The tilt comes from a complementary filter (gyro plus accelerometer, as in [03](../03-imu-calibration)), with the gyro offset measured at every boot. 0 degrees is upright, and positive is leaning forward.
+The tilt comes from a complementary filter (gyro plus accelerometer, as in [03](../evo-03-imu-calibration)), with the gyro offset measured at every boot. 0 degrees is upright, and positive is leaning forward.
 
-The base's motors behave as a **speed** command: the wheels reach the speed we ask for almost at once ([05](../05-speed-sweep)). So the law gives a wheel speed in m/s:
+The base's motors behave as a **speed** command: the wheels reach the speed we ask for almost at once ([05](../evo-05-speed-sweep)). So the law gives a wheel speed in m/s:
 
 ```
 goal    += v_drive * dt                                 m, where it should be
@@ -127,7 +127,7 @@ PWM      = at least ks for a still wheel, kr for a turning one
 - The rate for the D term goes through a low-pass filter (`rf`, 0.45, about 19 Hz).
 - **Tilt prediction (`tp`).** Off. The P term uses the tilt the robot will have `tp` seconds later: the tilt plus the rate times `tp`. The rate here is not filtered. In the math it is the same as more D (`kp` × `tp`) on the raw rate. It made the shake worse (test 34).
 - **Motor model (`mt`, `mk`).** Off. `v_model` is the speed the wheels should have now, if they follow the command with a lag of `mt` (80 ms, from test 11). With `mk` above 0 the law asks for more while the model is behind the command: the lag acts as `mt` / (1 + `mk`). It made the shake worse at every value (test 34). `v_model` is still worked out, to compare it with the real speed `v`.
-- **Dead band with two steps (`ks`, `kr`, `kst`).** A still wheel starts at PWM 90 to 100, and a turning wheel keeps going down to 50 to 60 ([05](../05-speed-sweep)). `ks` (90) is the least PWM for a wheel that stands still, and `kr` (55) for one that turns. A wheel stands still when the encoders gave no count for `kst` seconds (0.04). So a wheel that only changes direction gets no kick, but one that sticks in the dead band does. `ks` alone changed nothing. The two together shook a little less (test 34).
+- **Dead band with two steps (`ks`, `kr`, `kst`).** A still wheel starts at PWM 90 to 100, and a turning wheel keeps going down to 50 to 60 ([05](../evo-05-speed-sweep)). `ks` (90) is the least PWM for a wheel that stands still, and `kr` (55) for one that turns. A wheel stands still when the encoders gave no count for `kst` seconds (0.04). So a wheel that only changes direction gets no kick, but one that sticks in the dead band does. `ks` alone changed nothing. The two together shook a little less (test 34).
 - **`kp` by the floor (`as`, `amin`).** A shake meter runs all the time: the part of the rate between about 5 and 10 Hz, as a mean over about 1 s, in deg/s. While it reads more than `as` (11), `kp` goes down slowly, to `kp` × `amin` at most. Under `as` it comes back. With `kp` 3.0 the meter reads 8 to 9 on the carpet and 13 to 16 on the hard floor. So `kp` stays at 3.0 on the carpet and goes down to about 2.5 on the hard floor (test 34). A push shakes the robot too. So `kp` does not change while the robot moves faster than `av` (0.15 m/s), nor in the 2 s after that. `as` 0 turns it off.
 
 The telemetry and the 200 Hz samples show `v_model`, `shake` (the meter) and `kp_eff` (the `kp` in use).
@@ -226,7 +226,7 @@ The robot should rather fall over than drive away.
 - It only starts after it was lying down (more than 38 degrees), and then held upright and still for 1 second, right side up. Then the speed limit ramps up over 1 second. The other ways to start are `kick ... 1`, `up` and `au`, all from lying down (see [Stand up and lie down](#stand-up-and-lie-down)). `au` is off after each restart.
 - It never starts upside down. The tilt of the balance cannot tell 18 degrees from upright from 18 degrees from upside down. On 2026-11-16 the robot lay on its head after a test, and the start saw "18 degrees, still for 1 s": it began to balance with the wheels in the air, until "too fast" stopped it. Now the start also needs the 3-axis estimate to say that up is up.
 - It stops, and stays stopped, if the tilt goes past 25 degrees, if it is more than 0.3 m from where it should be (where it started, or where a `drive` order has moved that place to), if it goes faster than 0.4 m/s for 0.3 s, if the I2C bus fails three times in a row, if the loop runs late, or on button B.
-- The base keeps the last speed it got ([04](../04-wheels)). So the robot sends 0 at boot, and repeats 0 while it waits. A stuck loop resets the chip (task watchdog, 1 s).
+- The base keeps the last speed it got ([04](../evo-04-wheels)). So the robot sends 0 at boot, and repeats 0 while it waits. A stuck loop resets the chip (task watchdog, 1 s).
 - It never starts if the IMU cannot be read at boot.
 - If the computer goes quiet for 1 second, or the home Wi-Fi drops, the robot keeps balancing in place and the screen says `balancing, link lost`. It used to cut the motors, and a healthy robot fell over for it. The position loop holds it where it started, and the stop rules above still work. The robot joins the network again by itself.
 - Wi-Fi power saving is off, except in charge mode (see below). With it on, the robot answered pings late (up to 1.7 s) and lost one packet in three. One second without a packet stops the balance, so a slow link can stop it for no reason.
@@ -267,7 +267,7 @@ A Unit ToF4M (a VL53L1X laser distance sensor) on the Fire's Grove port A lets t
 `tools/explorer.py` drives the robot one order at a time, so an AI agent (Claude, in our case) can explore a room with it. An agent needs seconds between two orders, and a `drive` order ends in half a second. So each command of this tool does one whole thing, waits until the robot is still, prints one line of JSON and ends.
 
 ```bash
-python3 examples/bala2-fire/06-balance/tools/explorer.py scan
+python3 bala2-fire/evo-06-balance/tools/explorer.py scan
 ```
 
 | Command | What it does |
@@ -341,17 +341,17 @@ The other start values (`clear_mm`, `tof_offset_mm`, `look_sign`) are still gues
 `tools/sim_robot.py` is a stand-in for the robot in a flat world of walls. It answers `GET /state` and `POST /cmd` like the firmware, with the same `drive` rules. It also copies the trouble we saw in tests 38 to 41: it stops a few cm before its goal, it sways, its heading drifts, its distances are a bit off, the sensor sees a cone, and low things stop the wheels where the sensor sees nothing. `GET /truth` gives the real place and the world.
 
 ```bash
-python3 examples/bala2-fire/06-balance/tools/sim_robot.py --port 8099 --world rooms
+python3 bala2-fire/evo-06-balance/tools/sim_robot.py --port 8099 --world rooms
 ```
 
 ```bash
-BALA2_HOST=127.0.0.1:8099 python3 examples/bala2-fire/06-balance/tools/explorer.py explore --steps 3
+BALA2_HOST=127.0.0.1:8099 python3 bala2-fire/evo-06-balance/tools/explorer.py explore --steps 3
 ```
 
 `tools/explorer_test.py` runs it all: it starts the stand-in in a world of two rooms, measures the model, explores until no edge is left, and compares the map and the pose with the truth. `--speed 5` makes the stand-in's clock run 5 times faster, and `BALA2_TIME_SCALE=5` does the same for the tool; the test sets both.
 
 ```bash
-python3 examples/bala2-fire/06-balance/tools/explorer_test.py
+python3 bala2-fire/evo-06-balance/tools/explorer_test.py
 ```
 
 What the test gave on 2026-11-13, in the world of two rooms (the stand-in's heading is 2 degrees off per turn, and its distances 3%):
@@ -373,14 +373,14 @@ The stand-in does not balance, and its sensor is a perfect cone. The real sensor
 
 ### The explorer against the firmware in QEMU
 
-QEMU has no Wi-Fi radio for the ESP32, but it has an Ethernet card. A second build of this firmware uses that card for its link (`sdkconfig.qemu`, see [bala2_link](../../../components/bala2_link)). So the tool can talk to the firmware itself: its own `drive` rules, its brake, its commands and its web server. The stand-in only copies those by hand.
+QEMU has no Wi-Fi radio for the ESP32, but it has an Ethernet card. A second build of this firmware uses that card for its link (`sdkconfig.qemu`, see [bala2_link](../../components/bala2_link)). So the tool can talk to the firmware itself: its own `drive` rules, its brake, its commands and its web server. The stand-in only copies those by hand.
 
 In that build the simulated robot takes its orders from outside, not from a script. It has two wheels now, so it turns. It has no world: its distance sensor reads what the command `simtof <mm>` gives it (-1 for nothing). `tools/qemu_world.py` is the world. It stands between the tool and the firmware, moves the robot through the same walls as the stand-in, and tells the firmware 10 times a second what the sensor sees.
 
 Build it, and copy the image where your QEMU run scripts look for it (`.work/fw/balance-net/build/flash.bin`, made 16 MB long with `truncate -s 16M`):
 
 ```bash
-VARIANT=qemu scripts/build.sh examples/bala2-fire/06-balance
+VARIANT=qemu scripts/build.sh bala2-fire/evo-06-balance
 ```
 
 Start QEMU there, with the firmware's port 80 at port 8099 of your computer:
@@ -392,15 +392,15 @@ PORT=8099 ./run-native.sh balance-net 2400
 Then the world, and the tool through it:
 
 ```bash
-python3 examples/bala2-fire/06-balance/tools/qemu_world.py --robot 127.0.0.1:8099
+python3 bala2-fire/evo-06-balance/tools/qemu_world.py --robot 127.0.0.1:8099
 ```
 
 ```bash
-BALA2_HOST=127.0.0.1:8142 python3 examples/bala2-fire/06-balance/tools/explorer.py scan
+BALA2_HOST=127.0.0.1:8142 python3 bala2-fire/evo-06-balance/tools/explorer.py scan
 ```
 
 ```bash
-python3 examples/bala2-fire/06-balance/tools/explorer_test.py --robot 127.0.0.1:8142
+python3 bala2-fire/evo-06-balance/tools/explorer_test.py --robot 127.0.0.1:8142
 ```
 
 What it gave on 2026-11-14:

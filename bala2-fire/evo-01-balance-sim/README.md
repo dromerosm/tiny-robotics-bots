@@ -14,21 +14,21 @@ A PID loop that balances a simulated two-wheeled robot. The physics of an invert
 - The model of a self-balancing robot: `theta'' = (g·sin θ − a·cos θ) / L`
 - How P, I and D each help: `kp` beats gravity, `kd` damps the motion, `ki` removes offsets
 - A fixed-rate 200 Hz control loop with `vTaskDelayUntil()` and 1 ms ticks
-- Using a shared component ([tr_pid](../../../components/tr_pid)) from an example
+- Using a shared component ([tr_pid](../../components/tr_pid)) from an example
 
 ## Build
 
 ```bash
-scripts/build.sh examples/bala2-fire/01-balance-sim
+scripts/build.sh bala2-fire/evo-01-balance-sim
 ```
 
-Output: `out/bala2-fire-01-balance-sim-esp32.bin`
+Output: `out/bala2-fire-evo-01-balance-sim-esp32.bin`
 
 ## Run it
 
-- **Robot:** `esptool --chip esp32 write-flash 0x0 out/bala2-fire-01-balance-sim-esp32.bin`, then open a serial monitor at 115200 baud. The motors do not move: everything is simulated.
+- **Robot:** `esptool --chip esp32 write-flash 0x0 out/bala2-fire-evo-01-balance-sim-esp32.bin`, then open a serial monitor at 115200 baud. The motors do not move: everything is simulated.
 - **Browser:** open https://robotics.diegoromero.es/emulator/, pick **ESP32 · BALA2 Fire** and drop the `.bin`. It runs in QEMU, inside your browser.
-- **QEMU:** with ESP-IDF installed, run `idf.py -C examples/bala2-fire/01-balance-sim qemu monitor`. See [Espressif's QEMU guide](https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-guides/tools/qemu.html).
+- **QEMU:** with ESP-IDF installed, run `idf.py -C bala2-fire/evo-01-balance-sim qemu monitor`. See [Espressif's QEMU guide](https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-guides/tools/qemu.html).
 
 ## Expected output
 

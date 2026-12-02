@@ -25,16 +25,16 @@ sensor task  --(queue)-->  filter task  --(event group)-->  alert task
 ## Build
 
 ```bash
-scripts/build.sh examples/stackchan/03-tasks
+scripts/build.sh stackchan/evo-03-tasks
 ```
 
-Output: `out/stackchan-03-tasks-esp32s3.bin`
+Output: `out/stackchan-evo-03-tasks-esp32s3.bin`
 
 ## Run it
 
 - **Browser:** drop the `.bin` on https://robotics.diegoromero.es/emulator/.
-- **Native emulator:** `scripts/smoke.sh examples/stackchan/03-tasks`
-- **Robot:** `esptool --chip esp32s3 write-flash 0x0 out/stackchan-03-tasks-esp32s3.bin`
+- **Native emulator:** `scripts/smoke.sh stackchan/evo-03-tasks`
+- **Robot:** `esptool --chip esp32s3 write-flash 0x0 out/stackchan-evo-03-tasks-esp32s3.bin`
 
 ## Expected output
 

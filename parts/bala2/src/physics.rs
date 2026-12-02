@@ -1,6 +1,6 @@
 //! How the robot moves: a two-wheeled inverted pendulum, stepped in 0.5 ms
 //! steps of emulated time. Ported from `sim_step()` in
-//! examples/bala2-fire/06-balance, with the numbers its README measured on
+//! bala2-fire/evo-06-balance, with the numbers its README measured on
 //! our robot:
 //!
 //! - Each motor: a speed that grows from PWM 31 to 0.44 m/s at PWM 500 (with

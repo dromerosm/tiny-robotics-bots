@@ -2,7 +2,7 @@
 
 12-talk's spoken conversation, plus a recording mode. Tap the robot's right eye and it records the room: the face turns red, and the sound goes to our Worker in pieces of 10 s. Tap the eye again to stop. The face stays pale red until the last piece is uploaded.
 
-The face turns orange while the uploads fall behind: no network, or the Worker fails. It turns red again once they catch up. Red means "I record", orange means "I record, but the sound is not reaching R2 now". Later, the Mac app [Scribe](../../../tools/scribe) turns the recording into text and says who spoke when, all on the Mac.
+The face turns orange while the uploads fall behind: no network, or the Worker fails. It turns red again once they catch up. Red means "I record", orange means "I record, but the sound is not reaching R2 now". Later, the Mac app [Scribe](../../tools/scribe) turns the recording into text and says who spoke when, all on the Mac.
 
 The face, the audio, the echo canceller and the talk are 12-talk's as of commit `7ef1dae`. There is no talk while it records: a touch on the head does nothing.
 
@@ -12,7 +12,7 @@ The face, the audio, the echo canceller and the talk are 12-talk's as of commit 
 | **Level** | Advanced |
 | **Emulator** | ✅ Native `esp-emu`, without screen and audio: it checks that Wi-Fi and the server start |
 | **Hardware used** | Both microphones (ES7210), speaker (AW88298, silent while it records), screen, touch, head touch |
-| **Also needs** | The Worker in [workers/rec](../../../workers/rec), and `REC_URL` and `REC_TOKEN` in `wifi.env`. For talks, the same as 12-talk |
+| **Also needs** | The Worker in [workers/rec](../../workers/rec), and `REC_URL` and `REC_TOKEN` in `wifi.env`. For talks, the same as 12-talk |
 
 ## How it works
 
@@ -53,15 +53,15 @@ The face, the audio, the echo canceller and the talk are 12-talk's as of commit 
 ## Build
 
 ```bash
-WIFI_ENV=../../../m5stack/wifi.env scripts/build.sh examples/stackchan/14-record
+WIFI_ENV=../../../m5stack/wifi.env scripts/build.sh stackchan/evo-14-record
 ```
 
-Output: `out/stackchan-14-record-esp32s3.bin` (merged image) and `examples/stackchan/14-record/build/record.bin` (app image for updates over Wi-Fi).
+Output: `out/stackchan-evo-14-record-esp32s3.bin` (merged image) and `stackchan/evo-14-record/build/record.bin` (app image for updates over Wi-Fi).
 
 ## Run it
 
 ```bash
-curl -H "X-Token: <token>" --data-binary @examples/stackchan/14-record/build/record.bin http://stackchan.local/update
+curl -H "X-Token: <token>" --data-binary @stackchan/evo-14-record/build/record.bin http://stackchan.local/update
 ```
 
 Then tap the right eye, or:
@@ -85,7 +85,7 @@ curl -X POST -H "X-Token: <token>" "http://stackchan.local/rec?stop=1"
 On 2026-11-07, on USB power, with the Mac's speaker nearby playing 4 clips from Google FLEURS (Spanish, 52 s):
 
 - 63 s recorded, 7 pieces uploaded, 0 s dropped, 1 retry (the dead connection in the table above, fixed since).
-- The WAV from the Worker went through the Python pipeline in [tools/transcribe](../../../tools/transcribe). WER 1.7 % on 117 words. The only errors were "del clima" for "de clima" and "Horavec" for "Oravec".
+- The WAV from the Worker went through the Python pipeline in [tools/transcribe](../../tools/transcribe). WER 1.7 % on 117 words. The only errors were "del clima" for "de clima" and "Horavec" for "Oravec".
 - Internal RAM while it records: about 12 KB free, lowest 7 KB (13 KB in 12-talk's talks). It is tight: watch it if you add features.
 - Internal RAM in a talk fell to 1 to 3 KB at some point (lowest seen). Talks still keep real time. The likely moment is the TLS handshake when a talk opens, which also loses about 50 frames of the echo canceller, as in 12-talk. Not measured yet.
 - Real time kept: 312 of 312 frames every 10 s.
@@ -112,6 +112,6 @@ Not checked yet:
 
 ## Note (2026-11-29)
 
-`tr_board` changed during the CoreS3 Lite work: the AXP2101 charging setup, a lock on the AW9523 pins, screen clipping and locking, audio that can retry a failed start, and `TR_TOF_TOO_CLOSE`. This example builds with it, but it is not tested on StackChan yet. See [tr_board](../../../components/tr_board/README.md#on-a-cores3-lite-2026-11-29).
+`tr_board` changed during the CoreS3 Lite work: the AXP2101 charging setup, a lock on the AW9523 pins, screen clipping and locking, audio that can retry a failed start, and `TR_TOF_TOO_CLOSE`. This example builds with it, but it is not tested on StackChan yet. See [tr_board](../../components/tr_board/README.md#on-a-cores3-lite-2026-11-29).
 
 2026-11-30: `tr_sensors_init()` now turns off the AXP2101's power-off on a DC-DC dip (REG 23 bits 0-4), as M5Unified sets the CoreS3. On the CoreS3 Lite loud speech on a low battery turned the board off. Not yet tested on StackChan.

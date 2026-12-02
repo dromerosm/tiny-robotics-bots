@@ -19,16 +19,16 @@ Calibrate the gyroscope every time the robot starts, then show the tilt angle on
 ## Build
 
 ```bash
-scripts/build.sh examples/bala2-fire/03-imu-calibration
+scripts/build.sh bala2-fire/evo-03-imu-calibration
 ```
 
-Output: `out/bala2-fire-03-imu-calibration-esp32.bin`. The first build downloads M5GFX 0.2.36.
+Output: `out/bala2-fire-evo-03-imu-calibration-esp32.bin`. The first build downloads M5GFX 0.2.36.
 
 ## Run it
 
-- **Robot:** `esptool --chip esp32 write-flash 0x0 out/bala2-fire-03-imu-calibration-esp32.bin`. Do not touch the robot for the first 2 seconds after it starts. The screen shows the offsets, then the tilt angle, live. The same data goes to the serial port at 115200 baud.
+- **Robot:** `esptool --chip esp32 write-flash 0x0 out/bala2-fire-evo-03-imu-calibration-esp32.bin`. Do not touch the robot for the first 2 seconds after it starts. The screen shows the offsets, then the tilt angle, live. The same data goes to the serial port at 115200 baud.
 - **Browser:** open https://robotics.diegoromero.es/emulator/, pick **ESP32 · BALA2 Fire** and drop the `.bin`. There is no IMU in the emulator, so the readings are simulated.
-- **QEMU:** with ESP-IDF installed, run `idf.py -C examples/bala2-fire/03-imu-calibration qemu monitor`.
+- **QEMU:** with ESP-IDF installed, run `idf.py -C bala2-fire/evo-03-imu-calibration qemu monitor`.
 
 ## Expected output
 
@@ -73,4 +73,4 @@ On 2026-10-30 we turned the robot by hand around the wheel axle: from lying on o
 
 ## Try next
 
-- Use this tilt instead of the simulation in [01-balance-sim](../01-balance-sim).
+- Use this tilt instead of the simulation in [01-balance-sim](../evo-01-balance-sim).

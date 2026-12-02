@@ -4,7 +4,7 @@ StackChan examples run in Espressif's [ESP Emulator](https://github.com/espressi
 
 ## Browser
 
-1. Build an example: `scripts/build.sh examples/stackchan/01-hello` (or `examples/bala2-fire/01-balance-sim`).
+1. Build an example: `scripts/build.sh stackchan/evo-01-hello` (or `bala2-fire/evo-01-balance-sim`).
 2. Open https://robotics.diegoromero.es/emulator/.
 3. Pick the chip (**ESP32-S3** for StackChan, **ESP32** for BALA2 Fire) and drop the `.bin` from `out/`. It starts on its own.
 4. Type commands in the input under the console and press Enter.
@@ -15,7 +15,7 @@ The firmware runs in your browser (WebAssembly) and is never uploaded.
 
 ```bash
 scripts/install-esp-emu.sh
-.tools/bin/esp-emu --chip esp32s3 --firmware out/stackchan-01-hello-esp32s3.bin
+.tools/bin/esp-emu --chip esp32s3 --firmware out/stackchan-evo-01-hello-esp32s3.bin
 ```
 
 Useful options:

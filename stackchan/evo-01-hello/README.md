@@ -22,16 +22,16 @@ Your first StackChan program. It boots, prints details about the chip, sends a h
 From the repository root:
 
 ```bash
-scripts/build.sh examples/stackchan/01-hello
+scripts/build.sh stackchan/evo-01-hello
 ```
 
-Output: `out/stackchan-01-hello-esp32s3.bin`
+Output: `out/stackchan-evo-01-hello-esp32s3.bin`
 
 ## Run it
 
 - **Browser:** open https://robotics.diegoromero.es/emulator/ and drop the `.bin`. Type `help` in the console input.
-- **Native emulator:** `scripts/smoke.sh examples/stackchan/01-hello`
-- **Robot:** `esptool --chip esp32s3 write-flash 0x0 out/stackchan-01-hello-esp32s3.bin`, then open a serial monitor at 115200 baud.
+- **Native emulator:** `scripts/smoke.sh stackchan/evo-01-hello`
+- **Robot:** `esptool --chip esp32s3 write-flash 0x0 out/stackchan-evo-01-hello-esp32s3.bin`, then open a serial monitor at 115200 baud.
 
 ## Expected output
 
@@ -66,4 +66,4 @@ The emulator reports 2 MB of flash; a real CoreS3 has 16 MB.
 ## Try next
 
 - Add a `led` command once you know which GPIO drives an LED on your board.
-- Continue with [02-console](../02-console), which replaces this hand-written parser with ESP-IDF's console component.
+- Continue with [02-console](../evo-02-console), which replaces this hand-written parser with ESP-IDF's console component.

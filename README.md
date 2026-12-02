@@ -40,46 +40,46 @@ Examples are numbered per robot, from simplest to most advanced. Start with `01`
 
 | # | Example | What you learn | Emulator |
 | --- | --- | --- | --- |
-| 01 | [hello](examples/stackchan/01-hello) | Boot, print to the serial console, read commands from UART | ✅ |
-| 02 | [console](examples/stackchan/02-console) | An interactive command line with ESP-IDF's `console` component | ✅ |
-| 03 | [tasks](examples/stackchan/03-tasks) | FreeRTOS tasks, queues and event groups: read, filter, react | ✅ |
-| 04 | [face](examples/stackchan/04-face) | Draw a face on the screen and move the head servos from the console | ✅ |
-| 05 | [ota](examples/stackchan/05-ota) | Join the home Wi-Fi and update over the air, with rollback | ✅ (Wi-Fi in esp-emu, no updates) |
-| 06 | [status](examples/stackchan/06-status) | Show the robot's status on the real screen, one section per page, and sleep when nobody uses it | ✅ (no screen in esp-emu) |
-| 07 | [head](examples/stackchan/07-head) | Read and move the head servos over Wi-Fi, from a page the robot serves | ✅ (no servos in esp-emu) |
-| 08 | [face](examples/stackchan/08-face) | The face on the real screen, a head that looks around, an audio analyzer and the camera, all from the page too | ✅ (no screen or servos in esp-emu) |
-| 09 | [wifi](examples/stackchan/09-wifi) | 08 without microphones and camera, the screen at 20 %, and the Wi-Fi networks around in the right eye | ✅ (no screen or servos in esp-emu) |
-| 11 | [track](examples/stackchan/11-track) | 09 plus face tracking: esp-dl finds faces on the second core, the head follows the biggest face and searches when there is none, and the eyes look at the person. Low battery use: fewer finds and no servo power while it searches, the camera off while it sleeps (32 mA asleep, 136 mA searching) | ✅ (no screen, camera or servos in esp-emu) |
-| 12 | [talk](examples/stackchan/12-talk) | Talk with the robot through OpenAI's GPT-Live, full duplex: speaker and both microphones at once, and esp-sr's echo canceller on both microphones (40 to 58 dB of echo removed). It hands searches to `gpt-6-luna`. The API key stays in a Cloudflare Worker | ✅ (no screen or audio in esp-emu) |
-| 14 | [record](examples/stackchan/14-record) | 12's talk plus a recording mode: tap the right eye and the robot records the room (36 dB gain, 90 Hz high-pass) and uploads it to R2 in pieces of 10 s, through a Cloudflare Worker. The face turns orange if the uploads fall behind. The Mac app [Scribe](tools/scribe) turns it into text with speakers | ✅ (no screen or audio in esp-emu) |
-| 15 | [follow](examples/stackchan/15-follow) | 14 plus 11's face tracking, by turns: the head follows your face while nobody talks, and for a talk or a recording the camera, the face model and the servos stop. The echo canceller works on one microphone, so it all fits in internal RAM. The speaker is louder, with less microphone gain | ✅ (no screen, camera, servos or audio in esp-emu) |
-| 16 | [servos](examples/stackchan/16-servos) | The head servos from the console, with the real driver: serial bus packets on UART1 and power through the PY32 | ✅ (in the browser a virtual body answers, so the head moves) |
+| 01 | [hello](stackchan/evo-01-hello) | Boot, print to the serial console, read commands from UART | ✅ |
+| 02 | [console](stackchan/evo-02-console) | An interactive command line with ESP-IDF's `console` component | ✅ |
+| 03 | [tasks](stackchan/evo-03-tasks) | FreeRTOS tasks, queues and event groups: read, filter, react | ✅ |
+| 04 | [face](stackchan/evo-04-face-emu) | Draw a face on the screen and move the head servos from the console | ✅ |
+| 05 | [ota](stackchan/evo-05-ota) | Join the home Wi-Fi and update over the air, with rollback | ✅ (Wi-Fi in esp-emu, no updates) |
+| 06 | [status](stackchan/evo-06-status) | Show the robot's status on the real screen, one section per page, and sleep when nobody uses it | ✅ (no screen in esp-emu) |
+| 07 | [head](stackchan/evo-07-head-web) | Read and move the head servos over Wi-Fi, from a page the robot serves | ✅ (no servos in esp-emu) |
+| 08 | [face](stackchan/evo-08-face) | The face on the real screen, a head that looks around, an audio analyzer and the camera, all from the page too | ✅ (no screen or servos in esp-emu) |
+| 09 | [wifi](stackchan/evo-09-wifi-scan) | 08 without microphones and camera, the screen at 20 %, and the Wi-Fi networks around in the right eye | ✅ (no screen or servos in esp-emu) |
+| 11 | [track](stackchan/evo-11-face-track) | 09 plus face tracking: esp-dl finds faces on the second core, the head follows the biggest face and searches when there is none, and the eyes look at the person. Low battery use: fewer finds and no servo power while it searches, the camera off while it sleeps (32 mA asleep, 136 mA searching) | ✅ (no screen, camera or servos in esp-emu) |
+| 12 | [talk](stackchan/evo-12-talk) | Talk with the robot through OpenAI's GPT-Live, full duplex: speaker and both microphones at once, and esp-sr's echo canceller on both microphones (40 to 58 dB of echo removed). It hands searches to `gpt-6-luna`. The API key stays in a Cloudflare Worker | ✅ (no screen or audio in esp-emu) |
+| 14 | [record](stackchan/evo-14-record) | 12's talk plus a recording mode: tap the right eye and the robot records the room (36 dB gain, 90 Hz high-pass) and uploads it to R2 in pieces of 10 s, through a Cloudflare Worker. The face turns orange if the uploads fall behind. The Mac app [Scribe](tools/scribe) turns it into text with speakers | ✅ (no screen or audio in esp-emu) |
+| 15 | [follow](stackchan/evo-15-follow-talk) | 14 plus 11's face tracking, by turns: the head follows your face while nobody talks, and for a talk or a recording the camera, the face model and the servos stop. The echo canceller works on one microphone, so it all fits in internal RAM. The speaker is louder, with less microphone gain | ✅ (no screen, camera, servos or audio in esp-emu) |
+| 16 | [servos](stackchan/evo-16-servo-console) | The head servos from the console, with the real driver: serial bus packets on UART1 and power through the PY32 | ✅ (in the browser a virtual body answers, so the head moves) |
 
 ### BALA2 Fire
 
 | # | Example | What you learn | Emulator |
 | --- | --- | --- | --- |
-| 01 | [balance-sim](examples/bala2-fire/01-balance-sim) | A PID loop that balances a simulated two-wheeled robot | ✅ |
-| 02 | [battery](examples/bala2-fire/02-battery) | Read the battery level and charging state from the IP5306 over I2C | ✅ (simulated values) |
-| 03 | [imu-calibration](examples/bala2-fire/03-imu-calibration) | Calibrate the gyro at each boot and show the tilt on the screen | ✅ (simulated readings) |
-| 04 | [wheels](examples/bala2-fire/04-wheels) | Turn each wheel on with the buttons and read the encoders | ✅ (demo) |
-| 05 | [speed-sweep](examples/bala2-fire/05-speed-sweep) | Measure real wheel speed (rpm, m/s) for each speed value | ✅ (motor model) |
-| 06 | [balance](examples/bala2-fire/06-balance) | Stay upright with a PID and a position loop; tune and update over Wi-Fi | ✅ (simulated robot, no Wi-Fi) |
+| 01 | [balance-sim](bala2-fire/evo-01-balance-sim) | A PID loop that balances a simulated two-wheeled robot | ✅ |
+| 02 | [battery](bala2-fire/evo-02-battery) | Read the battery level and charging state from the IP5306 over I2C | ✅ (simulated values) |
+| 03 | [imu-calibration](bala2-fire/evo-03-imu-calibration) | Calibrate the gyro at each boot and show the tilt on the screen | ✅ (simulated readings) |
+| 04 | [wheels](bala2-fire/evo-04-wheels) | Turn each wheel on with the buttons and read the encoders | ✅ (demo) |
+| 05 | [speed-sweep](bala2-fire/evo-05-speed-sweep) | Measure real wheel speed (rpm, m/s) for each speed value | ✅ (motor model) |
+| 06 | [balance](bala2-fire/evo-06-balance) | Stay upright with a PID and a position loop; tune and update over Wi-Fi | ✅ (simulated robot, no Wi-Fi) |
 
 ### CoreS3 Lite
 
 | # | Example | What you learn | Emulator |
 | --- | --- | --- | --- |
-| 01 | [ota](examples/cores3-lite/01-ota) | Join the home Wi-Fi and update over the air, with rollback | Not tried |
-| 02 | [check](examples/cores3-lite/02-check) | Check every part of the board with the shared StackChan code, on a page of its own, with tests for the screen, microphones, speaker, clock, power key and light | Not tried |
-| 03 | [apps](examples/cores3-lite/03-apps) | A menu of icons on the screen with four apps: status and settings, Wi-Fi scan, Photocall (a slideshow and a photo booth with the camera), and Talk (a spoken conversation, as StackChan's 12-talk). Photos in their own flash partition, sent over Wi-Fi | Not tried |
+| 01 | [ota](cores3-lite/evo-01-ota) | Join the home Wi-Fi and update over the air, with rollback | Not tried |
+| 02 | [check](cores3-lite/evo-02-board-check) | Check every part of the board with the shared StackChan code, on a page of its own, with tests for the screen, microphones, speaker, clock, power key and light | Not tried |
+| 03 | [apps](cores3-lite/evo-03-apps) | A menu of icons on the screen with four apps: status and settings, Wi-Fi scan, Photocall (a slideshow and a photo booth with the camera), and Talk (a spoken conversation, as StackChan's 12-talk). Photos in their own flash partition, sent over Wi-Fi | Not tried |
 
 ### StickS3
 
 | # | Example | What you learn | Emulator |
 | --- | --- | --- | --- |
-| 01 | [ota](examples/sticks3/01-ota) | Join the home Wi-Fi and update over the air, with rollback, a status screen, a bubble level and a panel. The base for every StickS3 app | Not tried |
-| 02 | [remote](examples/sticks3/02-remote) | Mini apps on the side button: a status screen and a remote for StackChan's head. Tilt the stick and the head follows, over ESP-NOW (StackChan listens in 15-follow) | No (no ESP-NOW and no power chip) |
+| 01 | [ota](sticks3/evo-01-ota) | Join the home Wi-Fi and update over the air, with rollback, a status screen, a bubble level and a panel. The base for every StickS3 app | Not tried |
+| 02 | [remote](sticks3/evo-02-remote) | Mini apps on the side button: a status screen and a remote for StackChan's head. Tilt the stick and the head follows, over ESP-NOW (StackChan listens in 15-follow) | No (no ESP-NOW and no power chip) |
 
 ### AtomS3 Lite
 
@@ -104,7 +104,7 @@ No examples yet.
 
 | Part | What it is |
 | --- | --- |
-| [stackchan-body](parts/stackchan-body) | StackChan's body for esp-emu, in Rust: the PY32 (servo power, side LEDs), the two head servos on the serial bus, the head touch and the battery monitor. The browser emulator runs it, so [16-servos](examples/stackchan/16-servos) moves the head with the real driver. Built by `scripts/build-parts.sh`, published with each release. |
+| [stackchan-body](parts/stackchan-body) | StackChan's body for esp-emu, in Rust: the PY32 (servo power, side LEDs), the two head servos on the serial bus, the head touch and the battery monitor. The browser emulator runs it, so [16-servos](stackchan/evo-16-servo-console) moves the head with the real driver. Built by `scripts/build-parts.sh`, published with each release. |
 | [cores3](parts/cores3) | Every chip on the CoreS3's internal bus: power, IO expander, touch, IMU and compass, clock, light sensor, and the control side of the amp, the microphones and the camera. Checked against tr_board, M5Unified/M5GFX and the official StackChan firmware, which boots on it. |
 | [ili9342](parts/ili9342) | The CoreS3's 320×240 screen on SPI. It reads the traffic itself, so M5GFX, `esp_lcd` and tr_lcd all draw on it. |
 | [ws2812](parts/ws2812) | WS2812 RGB LEDs on one data pin, read from the signal itself, so any driver works. The browser emulator uses it for the AtomS3 Lite's LED (GPIO 35). |
@@ -125,13 +125,13 @@ You need [Docker](https://docs.docker.com/get-docker/) and Git. ESP-IDF runs ins
 ```bash
 git clone https://github.com/dromerosm/tiny-robotics-bots.git
 cd tiny-robotics-bots
-scripts/build.sh examples/stackchan/01-hello
+scripts/build.sh stackchan/evo-01-hello
 ```
 
 The build writes one merged firmware image:
 
 ```
-out/stackchan-01-hello-esp32s3.bin
+out/stackchan-evo-01-hello-esp32s3.bin
 ```
 
 Already have ESP-IDF v6.1 installed? Run `. $IDF_PATH/export.sh` first and `scripts/build.sh` uses it instead of Docker.
@@ -152,8 +152,8 @@ The firmware runs in your browser and is never uploaded. More details, including
 
 ```bash
 scripts/install-esp-emu.sh                  # installs the pinned esp-emu in .tools/
-scripts/smoke.sh examples/stackchan/01-hello  # runs it and checks the output
-.tools/bin/esp-emu --chip esp32s3 --firmware out/stackchan-01-hello-esp32s3.bin
+scripts/smoke.sh stackchan/evo-01-hello  # runs it and checks the output
+.tools/bin/esp-emu --chip esp32s3 --firmware out/stackchan-evo-01-hello-esp32s3.bin
 ```
 
 ## Flash a real robot
@@ -162,7 +162,7 @@ Connect the robot over USB-C and flash the merged image at offset 0:
 
 ```bash
 pip install esptool
-esptool --chip esp32s3 write-flash 0x0 out/stackchan-01-hello-esp32s3.bin
+esptool --chip esp32s3 write-flash 0x0 out/stackchan-evo-01-hello-esp32s3.bin
 ```
 
 Use `--chip esp32` for BALA2 Fire. Then open a serial monitor at 115200 baud, for example `python -m serial.tools.miniterm /dev/ttyACM0 115200`.

@@ -12,10 +12,10 @@ Which image has which part depends on the example. The table says where each one
 | --- | --- | --- | --- | --- |
 | BMI270 config file (the IMU setup blob) | `components/tr_board/bmi270_config.h` | Bosch Sensortec GmbH, 2023 | BSD-3-Clause | [BMI270_SensorAPI](https://github.com/boschsensortec/BMI270_SensorAPI), through [M5Unified](https://github.com/m5stack/M5Unified) (MIT, M5Stack, 2021) |
 | BMM150 SensorAPI (compass driver) | `components/tr_bmm150/bmm150/` | Bosch Sensortec GmbH, 2020 | BSD-3-Clause | [BMM150_SensorAPI](https://github.com/boschsensortec/BMM150_SensorAPI), see `SOURCE.txt` there |
-| VL53L1X setup table, registers and start steps | `components/tr_board/tr_tof.c`, `examples/bala2-fire/06-balance/main/tof.c` | STMicroelectronics, 2018 | BSD-3-Clause | ST's VL53L1X Ultra Lite Driver ([STSW-IMG009](https://www.st.com/en/embedded-software/stsw-img009.html)) |
+| VL53L1X setup table, registers and start steps | `components/tr_board/tr_tof.c`, `bala2-fire/evo-06-balance/main/tof.c` | STMicroelectronics, 2018 | BSD-3-Clause | ST's VL53L1X Ultra Lite Driver ([STSW-IMG009](https://www.st.com/en/embedded-software/stsw-img009.html)) |
 | ILI9342E setup commands | `components/tr_board/tr_lcd.c` | Espressif Systems (Shanghai) Co., Ltd. | Apache-2.0 | [esp-bsp](https://github.com/espressif/esp-bsp), `bsp/m5stack_core_s3` |
 | 5x7 font | `components/tr_board/font5x7.h` | Adafruit Industries, 2012 | BSD (2-clause) | [Adafruit-GFX-Library](https://github.com/adafruit/Adafruit-GFX-Library), `glcdfont.c` |
-| Inter font (made into bitmaps) | `examples/cores3-lite/03-apps/main/font_inter.h` | The Inter Project Authors, 2016 | SIL Open Font License 1.1 | [Inter](https://github.com/rsms/inter) 4.001, see `examples/cores3-lite/03-apps/fonts/OFL.txt` |
+| Inter font (made into bitmaps) | `cores3-lite/evo-03-apps/main/font_inter.h` | The Inter Project Authors, 2016 | SIL Open Font License 1.1 | [Inter](https://github.com/rsms/inter) 4.001, see `cores3-lite/evo-03-apps/fonts/OFL.txt` |
 
 We also read other code to learn the registers and the start-up steps, and wrote our own from it. These are under the MIT license:
 

@@ -1,6 +1,6 @@
 # StackChan 07: move the head over Wi-Fi
 
-Read and move StackChan's two head servos from your computer or phone. The robot serves a small page, `http://stackchan.local/app`, with the status, the servos and the I2C chips, and sliders to move the head. The same actions also work with `curl`. Like every example that runs on the robot, it keeps the updates over Wi-Fi from [tr_ota](../../../components/tr_ota). The endpoints and the page live in [tr_web](../../../components/tr_web), so other examples can use them. After a minute with no use, on battery, the robot sleeps and the servos go off. A move from the page or `curl` wakes it first (see [tr_board](../../../components/tr_board#sleep)).
+Read and move StackChan's two head servos from your computer or phone. The robot serves a small page, `http://stackchan.local/app`, with the status, the servos and the I2C chips, and sliders to move the head. The same actions also work with `curl`. Like every example that runs on the robot, it keeps the updates over Wi-Fi from [tr_ota](../../components/tr_ota). The endpoints and the page live in [tr_web](../../components/tr_web), so other examples can use them. After a minute with no use, on battery, the robot sleeps and the servos go off. A move from the page or `curl` wakes it first (see [tr_board](../../components/tr_board#sleep)).
 
 | | |
 | --- | --- |
@@ -19,17 +19,17 @@ Read and move StackChan's two head servos from your computer or phone. The robot
 ## Build
 
 ```bash
-WIFI_ENV=../../../m5stack/wifi.env scripts/build.sh examples/stackchan/07-head
+WIFI_ENV=../../../m5stack/wifi.env scripts/build.sh stackchan/evo-07-head-web
 ```
 
-Output: `out/stackchan-07-head-esp32s3.bin` (merged image) and `examples/stackchan/07-head/build/head.bin` (app image for updates over Wi-Fi).
+Output: `out/stackchan-evo-07-head-web-esp32s3.bin` (merged image) and `stackchan/evo-07-head-web/build/head.bin` (app image for updates over Wi-Fi).
 
 ## Run it
 
 Send it over Wi-Fi to a robot that runs another `tr_ota` example:
 
 ```bash
-curl -H "X-Token: <token>" --data-binary @examples/stackchan/07-head/build/head.bin http://stackchan.local/update
+curl -H "X-Token: <token>" --data-binary @stackchan/evo-07-head-web/build/head.bin http://stackchan.local/update
 ```
 
 Then open `http://stackchan.local/app`, type the update token once (the page keeps it in your browser), and move the sliders. Or with `curl`:
@@ -85,10 +85,10 @@ The servos warmed from 22 °C to 25 °C over the test, and the voltage stayed at
 
 ## Try next
 
-- Put the face from [04-face](../04-face) on the real screen, and make the head follow it.
+- Put the face from [04-face](../evo-04-face-emu) on the real screen, and make the head follow it.
 
 ## Note (2026-11-29)
 
-`tr_board` changed during the CoreS3 Lite work: the AXP2101 charging setup, a lock on the AW9523 pins, screen clipping and locking, audio that can retry a failed start, and `TR_TOF_TOO_CLOSE`. This example builds with it, but it is not tested on StackChan yet. See [tr_board](../../../components/tr_board/README.md#on-a-cores3-lite-2026-11-29).
+`tr_board` changed during the CoreS3 Lite work: the AXP2101 charging setup, a lock on the AW9523 pins, screen clipping and locking, audio that can retry a failed start, and `TR_TOF_TOO_CLOSE`. This example builds with it, but it is not tested on StackChan yet. See [tr_board](../../components/tr_board/README.md#on-a-cores3-lite-2026-11-29).
 
 2026-11-30: `tr_sensors_init()` now turns off the AXP2101's power-off on a DC-DC dip (REG 23 bits 0-4), as M5Unified sets the CoreS3. On the CoreS3 Lite loud speech on a low battery turned the board off. Not yet tested on StackChan.

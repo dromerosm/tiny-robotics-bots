@@ -4,7 +4,7 @@ A spoken conversation with OpenAI's GPT-Live (`gpt-live-1`, voice `vesper`). It 
 
 Touch the head to start a talk, and touch it again to end it. A talk also ends by itself after 5 minutes. The face shows where the talk is: white eyes when it is off, yellow while it connects (3 to 4 s), and blue once the robot listens. While the robot speaks, its mouth opens with the loudness of its voice.
 
-The face is the one from [09-wifi](../09-wifi), without the Wi-Fi list. The head never moves, and there is no camera and no face model. Motors make noise in the microphones, and the echo canceller needs core 1 and the internal RAM.
+The face is the one from [09-wifi](../evo-09-wifi-scan), without the Wi-Fi list. The head never moves, and there is no camera and no face model. Motors make noise in the microphones, and the echo canceller needs core 1 and the internal RAM.
 
 | | |
 | --- | --- |
@@ -12,7 +12,7 @@ The face is the one from [09-wifi](../09-wifi), without the Wi-Fi list. The head
 | **Level** | Advanced |
 | **Emulator** | ✅ Native `esp-emu`, without screen and audio: it checks that Wi-Fi and the server start |
 | **Hardware used** | Speaker (AW88298), both microphones (ES7210), screen, touch, head touch |
-| **Also needs** | The Worker in [workers/talk-key](../../../workers/talk-key), and `TALK_URL` and `TALK_TOKEN` in `wifi.env` |
+| **Also needs** | The Worker in [workers/talk-key](../../workers/talk-key), and `TALK_URL` and `TALK_TOKEN` in `wifi.env` |
 
 ## How it works
 
@@ -64,15 +64,15 @@ Other fixes:
 ## Build
 
 ```bash
-WIFI_ENV=../../../m5stack/wifi.env scripts/build.sh examples/stackchan/12-talk
+WIFI_ENV=../../../m5stack/wifi.env scripts/build.sh stackchan/evo-12-talk
 ```
 
-Output: `out/stackchan-12-talk-esp32s3.bin` (merged image) and `examples/stackchan/12-talk/build/talk.bin` (app image for updates over Wi-Fi).
+Output: `out/stackchan-evo-12-talk-esp32s3.bin` (merged image) and `stackchan/evo-12-talk/build/talk.bin` (app image for updates over Wi-Fi).
 
 ## Run it
 
 ```bash
-curl -H "X-Token: <token>" --data-binary @examples/stackchan/12-talk/build/talk.bin http://stackchan.local/update
+curl -H "X-Token: <token>" --data-binary @stackchan/evo-12-talk/build/talk.bin http://stackchan.local/update
 ```
 
 Then touch the head, or:
@@ -109,6 +109,6 @@ Not checked yet:
 
 ## Note (2026-11-29)
 
-`tr_board` changed during the CoreS3 Lite work: the AXP2101 charging setup, a lock on the AW9523 pins, screen clipping and locking, audio that can retry a failed start, and `TR_TOF_TOO_CLOSE`. This example builds with it, but it is not tested on StackChan yet. See [tr_board](../../../components/tr_board/README.md#on-a-cores3-lite-2026-11-29).
+`tr_board` changed during the CoreS3 Lite work: the AXP2101 charging setup, a lock on the AW9523 pins, screen clipping and locking, audio that can retry a failed start, and `TR_TOF_TOO_CLOSE`. This example builds with it, but it is not tested on StackChan yet. See [tr_board](../../components/tr_board/README.md#on-a-cores3-lite-2026-11-29).
 
 2026-11-30: `tr_sensors_init()` now turns off the AXP2101's power-off on a DC-DC dip (REG 23 bits 0-4), as M5Unified sets the CoreS3. On the CoreS3 Lite loud speech on a low battery turned the board off. Not yet tested on StackChan.

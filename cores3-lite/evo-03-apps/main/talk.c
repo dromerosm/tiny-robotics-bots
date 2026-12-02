@@ -1,4 +1,4 @@
-// talk: see talk.h. A copy of examples/stackchan/12-talk/main/talk.c, plus
+// talk: see talk.h. A copy of stackchan/evo-12-talk/main/talk.c, plus
 // talk_suspend() and talk_resume() (marked 03-apps below): on the CoreS3 Lite
 // the audio runs only while the Talk app is open.
 //

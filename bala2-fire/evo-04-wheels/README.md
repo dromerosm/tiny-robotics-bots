@@ -20,16 +20,16 @@ Turn each wheel on with the Fire's buttons, and watch the encoders count. Button
 ## Build
 
 ```bash
-scripts/build.sh examples/bala2-fire/04-wheels
+scripts/build.sh bala2-fire/evo-04-wheels
 ```
 
-Output: `out/bala2-fire-04-wheels-esp32.bin`
+Output: `out/bala2-fire-evo-04-wheels-esp32.bin`
 
 ## Run it
 
-- **Robot:** `esptool --chip esp32 write-flash 0x0 out/bala2-fire-04-wheels-esp32.bin`. Press the buttons. The screen shows each wheel's state, speed, encoder count and turns. The same data goes to the serial port at 115200 baud.
+- **Robot:** `esptool --chip esp32 write-flash 0x0 out/bala2-fire-evo-04-wheels-esp32.bin`. Press the buttons. The screen shows each wheel's state, speed, encoder count and turns. The same data goes to the serial port at 115200 baud.
 - **Browser:** open https://robotics.diegoromero.es/emulator/, pick **ESP32 · BALA2 Fire** and drop the `.bin`. There is no base and there are no buttons, so it runs a demo: left wheel on, right wheel on, stop.
-- **QEMU:** with ESP-IDF installed, run `idf.py -C examples/bala2-fire/04-wheels qemu monitor`.
+- **QEMU:** with ESP-IDF installed, run `idf.py -C bala2-fire/evo-04-wheels qemu monitor`.
 
 ## Expected output
 

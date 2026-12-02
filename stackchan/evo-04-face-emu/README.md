@@ -7,7 +7,7 @@ StackChan's face on the screen, with head moves on the two servos. You control i
 | **Robot** | StackChan (CoreS3, ESP32-S3) |
 | **Level** | Intermediate |
 | **Emulator** | ✅ Browser (screen and servos) and native `esp-emu` (console only) |
-| **Hardware used** | None. It only works in the emulator for now (see [tr_emu](../../../components/tr_emu)) |
+| **Hardware used** | None. It only works in the emulator for now (see [tr_emu](../../components/tr_emu)) |
 
 ## What you learn
 
@@ -19,15 +19,15 @@ StackChan's face on the screen, with head moves on the two servos. You control i
 ## Build
 
 ```bash
-scripts/build.sh examples/stackchan/04-face
+scripts/build.sh stackchan/evo-04-face-emu
 ```
 
-Output: `out/stackchan-04-face-esp32s3.bin`
+Output: `out/stackchan-evo-04-face-emu-esp32s3.bin`
 
 ## Run it
 
 - **Browser:** drop the `.bin` on https://robotics.diegoromero.es/emulator/ (chip ESP32-S3). The screen and the head servos appear above the console.
-- **Native emulator:** `scripts/smoke.sh examples/stackchan/04-face`
+- **Native emulator:** `scripts/smoke.sh stackchan/evo-04-face-emu`
 
 ## Commands
 
