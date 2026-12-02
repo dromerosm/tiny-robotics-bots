@@ -25,7 +25,7 @@ This is [13-home](../13-home) with everything but the plugs taken out: no talk, 
 They come from one line in the env file passed to the build (`WIFI_ENV`), never from git. It is the same line as in 13-home:
 
 ```
-TUYA_DEVICES=Lounge,34,192.168.1.101,<id>,<key-hex>,1:Main:main,7:USB:usb;Desk,33,...,1:AP:Access_Point:ap,2:TV:TV
+TUYA_DEVICES=Lounge,34,192.168.1.a,<id>,<key-hex>,1:Main:main,7:USB:usb;Desk,33,...,1:AP:Access_Point:ap,2:TV:TV
 ```
 
 One device per `;`: name, protocol version (33 or 34), IP, device ID, local key in hex, then one `dp:label:name` per outlet. In Home, an outlet is called `<device> <name>`, for example "Desk TV". You can rename it there.
@@ -136,17 +136,17 @@ On the robot on 2026-11-14, from `GET /log`:
 ```
 I (2130) plugs: 3 devices
 I (2210) bridge: HomeKit bridge with 8 outlets, 0 paired
-I (5600) tr_ota: Wi-Fi: robot at 192.168.1.112, http://stackchan.local/
-I (5840) plugs: Lounge at 192.168.1.101 answers
-I (6300) plugs: Office at 192.168.1.103 answers
+I (5600) tr_ota: Wi-Fi: robot at 192.168.1.x, http://stackchan.local/
+I (5840) plugs: Lounge at 192.168.1.a answers
+I (6300) plugs: Office at 192.168.1.b answers
 ```
 
 And from a build with a wrong IP for one device, on purpose:
 
 ```
-Office (192.168.1.104): no connection (off, busy, or wrong IP)
-I (9631) plugs: Office moved from 192.168.1.104 to 192.168.1.103
-I (10281) plugs: Office at 192.168.1.103 answers
+Office (192.168.1.d): no connection (off, busy, or wrong IP)
+I (9631) plugs: Office moved from 192.168.1.d to 192.168.1.b
+I (10281) plugs: Office at 192.168.1.b answers
 ```
 
 From a Mac on the same network, `dns-sd -B _hap._tcp` lists `StackChan Bridge`.

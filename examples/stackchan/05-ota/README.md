@@ -71,7 +71,7 @@ On the robot, after the first flash over USB (token and network hidden):
 ota v0.2.0-8-g64097a7-dirty, built Oct 31 2026 11:54:50, running from ota_0 (valid)
 update token: <token>
 Wi-Fi: joining <network> (-35 dBm)
-Wi-Fi: robot at 192.168.1.110, http://stackchan.local/
+Wi-Fi: robot at 192.168.1.x, http://stackchan.local/
 update with: curl -H 'X-Token: <token>' --data-binary @build/ota.bin http://stackchan.local/update
 I (5951) ota: ready
 ```
@@ -86,7 +86,7 @@ ota v0.2.0-11-gfc74636-dirty, built Oct 31 2026 12:39:51, running from ota_1 (va
 uptime: 0 h 00 min 08 s
 last restart: restart from software (an update?)
 free memory: 253 KB (lowest since boot 250 KB)
-Wi-Fi: <network>, -43 dBm, channel 11, IP 192.168.1.110
+Wi-Fi: <network>, -43 dBm, channel 11, IP 192.168.1.x
 battery: 3.51 V, 0 mA (idle)
 ```
 

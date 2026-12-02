@@ -377,7 +377,7 @@ QEMU has no Wi-Fi radio for the ESP32, but it has an Ethernet card. A second bui
 
 In that build the simulated robot takes its orders from outside, not from a script. It has two wheels now, so it turns. It has no world: its distance sensor reads what the command `simtof <mm>` gives it (-1 for nothing). `tools/qemu_world.py` is the world. It stands between the tool and the firmware, moves the robot through the same walls as the stand-in, and tells the firmware 10 times a second what the sensor sees.
 
-Build it, and copy the image where the [emulator scripts](https://github.com/dromerosm/tiny-robotics/tree/main/bala2-fire/emulator) of the site's repo look for it (`.work/fw/balance-net/build/flash.bin`, made 16 MB long with `truncate -s 16M`):
+Build it, and copy the image where your QEMU run scripts look for it (`.work/fw/balance-net/build/flash.bin`, made 16 MB long with `truncate -s 16M`):
 
 ```bash
 VARIANT=qemu scripts/build.sh examples/bala2-fire/06-balance

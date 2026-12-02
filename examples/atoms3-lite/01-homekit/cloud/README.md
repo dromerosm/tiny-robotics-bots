@@ -1,6 +1,6 @@
 # home-energy: the bridge's energy history on Cloudflare
 
-The bridge keeps only the last 48 hours and 62 days. This Worker keeps all of it in D1, with a price table, and shows it at `energy.example.com`.
+The bridge keeps only the last 48 hours and 62 days. This Worker keeps all of it in D1, with a price table, and shows it on your own domain (`energy.example.com` in `wrangler.jsonc`; put yours there).
 
 - Every hour the bridge sends its `/api/energy` JSON to `POST /ingest`, with `Authorization: Bearer <INGEST_TOKEN>`.
 - Each hour and day is an upsert that keeps the larger value. If a send is lost, the next one covers it. A bridge that lost its history cannot lower what is stored.
@@ -44,6 +44,6 @@ npx wrangler@4.135.0 secret put INGEST_TOKEN
 npx wrangler@4.135.0 deploy
 ```
 
-Then add a Cloudflare Access application for `energy.example.com`, with a bypass for `/ingest`. Put its AUD tag in `ACCESS_AUD`. If you make the application again, its AUD changes, and `/api/*` answers 403 until you update it.
+Then add a Cloudflare Access application for your domain, with a bypass for `/ingest`. Put your team URL in `ACCESS_TEAM` and its AUD tag in `ACCESS_AUD`. If you make the application again, its AUD changes, and `/api/*` answers 403 until you update it.
 
-The zone has a WAF custom rule that challenges every HTTP/1.1 request. The bridge's HTTP client only speaks HTTP/1.1 and cannot pass a challenge, so it gets a 403. The first custom rule in the zone skips the rest for `POST energy.example.com/ingest`. The Worker's token still protects that path.
+The bridge's HTTP client only speaks HTTP/1.1 and cannot pass a challenge. If a WAF rule in your zone challenges such requests, the bridge gets a 403. Then add a rule that skips it for `POST /ingest` on your domain. The Worker's token still protects that path.

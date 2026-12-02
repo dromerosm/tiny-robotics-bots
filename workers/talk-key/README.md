@@ -30,7 +30,7 @@ From the robot, the Worker passes only audio (`session.input_audio.append`) and 
 
 ## Second Brain
 
-The robot can answer from Diego's Second Brain: his tech notes, achievements, site articles, reference sources, tasks and personal pages. It can only read.
+The robot can answer from a notes app (a "second brain") that runs as another Worker, `second-brain`. It can only read. That Worker is not in this repo: bring your own, with a `RobotBrain` entrypoint that has an `ask(question)` method.
 
 ```
 gpt-live-1 -> gpt-6-luna -- brain_ask(question) --> this Worker -- service binding --> second-brain (RobotBrain.ask)
@@ -40,7 +40,7 @@ gpt-live-1 -> gpt-6-luna -- brain_ask(question) --> this Worker -- service bindi
 - With the binding, the Worker adds the `brain_ask` tool and one line to each model's instructions. Without it, the session is the same as before.
 - The Worker runs the call itself. It reads the finished call from `gpt-6-luna` (a `response.output_item.done` inside a `response.event`), asks the Second Brain, sends the answer back (`response.item.create` with a `function_call_output`) and then `response.create`. When one response has several calls, it sends `response.create` once, after the last answer.
 - The robot never sees these events, and it can still send only audio and `session.close`. The firmware does not change.
-- The `second-brain` Worker decides what can be read (`ROBOT_DATABASES` in its `wrangler.jsonc`). People and Interactions are left out.
+- The `second-brain` Worker decides what can be read (for example with a list of allowed databases in its config). Leave private pages out.
 
 Deploy `second-brain` first, so the entrypoint exists, and then this Worker.
 

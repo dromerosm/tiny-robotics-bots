@@ -23,7 +23,7 @@ The face, the audio, the echo canceller and the talk are 12-talk's as of commit 
 They come from one line in the env file passed to the build (`WIFI_ENV`), never from git:
 
 ```
-TUYA_DEVICES=Lounge,34,192.168.1.101,<id>,<key-hex>,1:Main:main,7:USB:usb;Office,...;Desk,33,...,1:AP:Access_Point:ap,2:TV:TV,3:Mac:MacBook_Air,7:USB:usb
+TUYA_DEVICES=Lounge,34,192.168.1.a,<id>,<key-hex>,1:Main:main,7:USB:usb;Office,...;Desk,33,...,1:AP:Access_Point:ap,2:TV:TV,3:PC:Laptop,7:USB:usb
 ```
 
 One device per `;`: name, protocol version (33 or 34), IP, device ID, local key in hex, then one `dp:label:name` per outlet. `label` goes on the screen button, `name` is for the voice and the web (`_` for a space). `~/GitHub/home-iot` makes the line from its `devices.json` and the keys in `~/.secrets`:
@@ -94,7 +94,7 @@ curl -X POST -H "X-Token: <token>" "http://stackchan.local/home?dev=Desk&sw=TV&o
 | Endpoint | What |
 | --- | --- |
 | `GET /home` | Every device: each outlet on or off, and the power now |
-| `POST /home?dev=..&sw=..&on=0\|1` | Switch one outlet (token needed). `sw` takes the name or the label (`TV`, `MacBook+Air`, `usb`). Add `confirm=1` for the access point outlet |
+| `POST /home?dev=..&sw=..&on=0\|1` | Switch one outlet (token needed). `sw` takes the name or the label (`TV`, `Access+Point`, `usb`). Add `confirm=1` for the access point outlet |
 | `POST /face?view=home` | Open the Home screen |
 
 ## Expected output
@@ -107,7 +107,7 @@ I (3971) tr_ota: Wi-Fi: robot at 192.168.4.2, http://stackchan.local/
 I (5151) home: first read:
 Lounge: main on, usb on, 0.0 W.
 Office: main on, usb on, 13.7 W.
-Desk: Access Point off, TV on, MacBook Air on, usb off, 0.0 W.
+Desk: Access Point off, TV on, Laptop on, usb off, 0.0 W.
 ```
 
 ## How it works

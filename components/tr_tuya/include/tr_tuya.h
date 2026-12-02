@@ -21,7 +21,7 @@ extern "C" {
 
 typedef struct {
     const char *id;  // the device id (gwId), 20 or 22 characters
-    const char *ip;  // "192.168.1.101"
+    const char *ip;  // "192.168.1.x"
     uint8_t key[16]; // the local key
     int version;     // 33 or 34
 } tr_tuya_dev_t;

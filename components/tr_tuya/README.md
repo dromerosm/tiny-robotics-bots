@@ -5,7 +5,7 @@ Switches Tuya (Smart Life, GoSound) plugs on the home network, with no cloud. It
 ```c
 #include "tr_tuya.h"
 
-tr_tuya_dev_t plug = {.id = "bf79...", .ip = "192.168.1.103", .version = 34};
+tr_tuya_dev_t plug = {.id = "bf79...", .ip = "192.168.1.x", .version = 34};
 tr_tuya_key_from_hex(key_hex, plug.key);
 
 tr_tuya_dp_t dps[24];
@@ -56,7 +56,7 @@ scripts/test-host.sh
 ```bash
 cc -std=c11 -D_DEFAULT_SOURCE -D_DARWIN_C_SOURCE -Icomponents/tr_tuya/include \
    tests/host/tuya_cli.c components/tr_tuya/tr_tuya.c tests/host/tuya_crypto_host.c -o .tools/tuya_cli
-TUYA_KEY=<32 hex> .tools/tuya_cli 192.168.1.103 <id> 34
+TUYA_KEY=<32 hex> .tools/tuya_cli 192.168.1.x <id> 34
 ```
 
 Checked on 2026-11-02 from a Mac: status and switch on two SP112 plugs (3.4) and a power strip (3.3).

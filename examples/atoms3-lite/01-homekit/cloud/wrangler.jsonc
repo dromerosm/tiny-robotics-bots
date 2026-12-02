@@ -1,3 +1,5 @@
+// Set your own values before you deploy: the D1 id, your domain and your
+// Access team and AUD tag (see README.md).
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "home-energy",

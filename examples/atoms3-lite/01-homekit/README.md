@@ -66,7 +66,7 @@ The firmware needs one env file with the Wi-Fi networks and the plugs. Build it 
 E=$(mktemp) && chmod 600 $E
 cat ../../../m5stack/wifi.env > $E && echo >> $E
 python3 ~/GitHub/home-iot/scripts/stackchan_env.py >> $E
-echo "HOME_ENERGY_URL=https://energy.example.com/ingest" >> $E
+echo "HOME_ENERGY_URL=https://<your-domain>/ingest" >> $E
 sed -n 's/^INGEST_TOKEN=/HOME_ENERGY_TOKEN=/p' examples/atoms3-lite/01-homekit/cloud/.dev.vars.remote >> $E
 WIFI_ENV=$E scripts/build.sh examples/atoms3-lite/01-homekit
 rm $E
@@ -160,10 +160,10 @@ On the board on 2026-11-26, from `GET /log`, after the move:
 ```
 I (466) tr_ota: homekit v0.5.0-13-gfb27ae7-dirty, built Nov 26 2026 08:02:21, running from ota_0 (valid)
 I (676) bridge: HomeKit bridge with 8 outlets, 1 paired
-I (7736) tr_ota: Wi-Fi: robot at 192.168.1.111, http://bridge.local/
-I (10026) plugs: Lounge at 192.168.1.101 answers
-I (12026) plugs: Office at 192.168.1.103 answers
-I (13526) plugs: Desk at 192.168.1.102 answers
+I (7736) tr_ota: Wi-Fi: robot at 192.168.1.x, http://bridge.local/
+I (10026) plugs: Lounge at 192.168.1.a answers
+I (12026) plugs: Office at 192.168.1.b answers
+I (13526) plugs: Desk at 192.168.1.c answers
 I (13536) plugs: first read: 3 of 3 devices answer
 ```
 
@@ -189,7 +189,7 @@ Not checked yet:
   4. In Home, make a new Home called "Test", scan the QR there and tap **Add Anyway**. `/pair` must then say it is paired. Delete the "Test" Home at the end: that removes the test accessory and leaves the real Home alone.
   5. Erase the second Atom.
 - The other LED colors (red, blue, amber).
-- A whole day running: memory, and the Wi-Fi signal. The board joined `home-wifi` at -74 dBm, which is weak.
+- A whole day running: memory, and the Wi-Fi signal. The board joined the farthest access point at -74 dBm, which is weak.
 - The energy history kept across the move, against the numbers on StackChan.
 
 ## Try next

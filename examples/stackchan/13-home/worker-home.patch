@@ -31,12 +31,12 @@
 +    name: "set_switch",
 +    description:
 +      "Enciende o apaga una toma. Dispositivos: Lounge y Office (tomas main y usb), " +
-+      "Desk (tomas Access Point, TV, MacBook Air y usb).",
++      "Desk (tomas Access Point, TV, Laptop y usb).",
 +    parameters: {
 +      type: "object",
 +      properties: {
 +        device: { type: "string", description: "Lounge, Office o Desk" },
-+        switch: { type: "string", description: "main, usb, Access Point, TV o MacBook Air" },
++        switch: { type: "string", description: "main, usb, Access Point, TV o Laptop" },
 +        on: { type: "boolean", description: "true para encender, false para apagar" },
 +        confirmed: {
 +          type: "boolean",
