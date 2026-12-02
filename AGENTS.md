@@ -14,7 +14,16 @@ Rules for any agent (Claude Code, Codex, others) that works in this repo. People
 2. **Run the host tests:** `scripts/test-host.sh`.
 3. **Build what you changed:** `scripts/build.sh <device>/<evo>`. If you changed a shared component, build every evo that uses it.
 
-Push only when all three pass. After a push to `main`, check that CI passed: `gh run list --limit 1`.
+## Getting a change into `main`
+
+You cannot push to `main`. Nobody can, not even the owner. Every change goes through a pull request:
+
+1. Work on a branch, and pass the three checks above.
+2. Push the branch and open a pull request: `gh pr create --fill`.
+3. CI runs on the pull request. `Format, host tests, pins` and `Run in esp-emu` must pass.
+4. Merge it: `gh pr merge --squash --delete-branch`. Do this only after the owner says yes.
+
+Release tags (`v*`) cannot be moved or deleted once they are pushed. Check the commit before you tag it.
 
 ## Never commit
 
