@@ -30,7 +30,7 @@ From the robot, the Worker passes only audio (`session.input_audio.append`) and 
 
 ## Second Brain
 
-The robot can answer from a notes app (a "second brain") that runs as another Worker, `second-brain`. It can only read. That Worker is not in this repo: bring your own, with a `RobotBrain` entrypoint that has an `ask(question)` method.
+The robot can answer from a notes app (a "second brain") that runs as another Worker, `second-brain`. It can only read. That Worker is not in this repo. Use your own, with a `RobotBrain` entrypoint that has an `ask(question)` method.
 
 ```
 gpt-live-1 -> gpt-6-luna -- brain_ask(question) --> this Worker -- service binding --> second-brain (RobotBrain.ask)

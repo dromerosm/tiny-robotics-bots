@@ -4,7 +4,7 @@ The firmware images in this repo's releases (`*.bin`) and the virtual parts (`*.
 
 Our own code is under the MIT license in [LICENSE](LICENSE).
 
-Which image has which part depends on the example. The table says where each one is used. A part that the linker drops is not in the image, but we list it anyway when the example pulls it in.
+Which image has which part depends on the example. The table says where each one is used. If the linker drops a part, it is not in the image. We still list it when the example uses the library.
 
 ## Code and data copied into this repo
 
@@ -52,7 +52,7 @@ We also read other code to learn the registers and the start-up steps, and wrote
 
 "HomeKit bridges" means `atoms3-lite/01-homekit` and `stackchan/17-homekit`.
 
-M5GFX is MIT, Copyright (c) 2021 M5Stack. It contains LovyanGFX (FreeBSD License, Copyright (c) 2020 lovyan03), which in turn has code from Adafruit and TFT_eSPI, and small libraries in `src/lgfx/utility`: TJpgDec (Copyright (C) 2019 ChaN), pngle (MIT, Copyright (c) 2019 kikuchan), miniz (public domain, Unlicense), QR code (MIT, Copyright (c) 2017 Richard Moore) and QOI (MIT). LovyanGFX's `license.txt` is copied in full below.
+M5GFX is MIT, Copyright (c) 2021 M5Stack. It contains LovyanGFX (FreeBSD License, Copyright (c) 2020 lovyan03). LovyanGFX has code from Adafruit and TFT_eSPI, and small libraries in `src/lgfx/utility`: TJpgDec (Copyright (C) 2019 ChaN), pngle (MIT, Copyright (c) 2019 kikuchan), miniz (public domain, Unlicense), QR code (MIT, Copyright (c) 2017 Richard Moore) and QOI (MIT). LovyanGFX's `license.txt` is copied in full below.
 
 ## The virtual parts (`*.wasm`)
 

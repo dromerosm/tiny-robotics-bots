@@ -46,4 +46,4 @@ npx wrangler@4.135.0 deploy
 
 Then add a Cloudflare Access application for your domain, with a bypass for `/ingest`. Put your team URL in `ACCESS_TEAM` and its AUD tag in `ACCESS_AUD`. If you make the application again, its AUD changes, and `/api/*` answers 403 until you update it.
 
-The bridge's HTTP client only speaks HTTP/1.1 and cannot pass a challenge. If a WAF rule in your zone challenges such requests, the bridge gets a 403. Then add a rule that skips it for `POST /ingest` on your domain. The Worker's token still protects that path.
+The bridge's HTTP client only speaks HTTP/1.1 and cannot pass a challenge. If a WAF rule in your zone challenges such requests, the bridge gets a 403. In that case, add a rule that skips it for `POST /ingest` on your domain. The Worker's token still protects that path.

@@ -7,7 +7,7 @@
 
 **Website:** [robotics.diegoromero.es](https://robotics.diegoromero.es) · **Try the examples in your browser:** [ESP32 Emulator](https://robotics.diegoromero.es/emulator/)
 
-Small, focused ESP-IDF examples for two M5Stack robots: **StackChan** and **BALA2 Fire**. Each example teaches one idea, builds with one command and runs in your browser without the robot.
+Small, focused ESP-IDF examples for two M5Stack robots, **StackChan** and **BALA2 Fire**, and for three spare M5Stack controllers. Each example teaches one idea and builds with one command. Most of them also run in your browser, without the robot.
 
 They are part of [Tiny Robotics](https://robotics.diegoromero.es), a personal project to learn these robots inside out and push them to their limits.
 
@@ -28,7 +28,9 @@ They are part of [Tiny Robotics](https://robotics.diegoromero.es), a personal pr
 | --- | --- | --- | --- |
 | [StackChan](https://docs.m5stack.com/en/StackChan) | CoreS3 | ESP32-S3 | Yes, in the [browser](https://robotics.diegoromero.es/emulator/) and with native `esp-emu` |
 | [BALA2 Fire](https://docs.m5stack.com/en/app/Bala2-Fire) | M5Stack Fire | ESP32 | Yes, in the [browser](https://robotics.diegoromero.es/emulator/) (QEMU) and with [Espressif QEMU](https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-guides/tools/qemu.html) |
-| CoreS3 Lite (a spare controller, not a robot) | CoreS3 Lite | ESP32-S3 | Not yet |
+| [CoreS3 Lite](https://docs.m5stack.com/en/core/CoreS3-Lite) (a spare controller, not a robot) | CoreS3 Lite | ESP32-S3 | Not yet |
+| [StickS3](https://docs.m5stack.com/en/core/StickS3) (a spare controller: StackChan's remote) | StickS3 | ESP32-S3 | No |
+| [AtomS3 Lite](https://docs.m5stack.com/en/core/AtomS3-Lite) (a spare controller: the HomeKit bridge) | AtomS3 Lite | ESP32-S3 | Yes, with native `esp-emu` |
 
 ## Examples
 
@@ -54,7 +56,7 @@ Examples are numbered per robot, from simplest to most advanced. Start with `01`
 | 14 | [record](examples/stackchan/14-record) | 12's talk plus a recording mode: tap the right eye and the robot records the room (36 dB gain, 90 Hz high-pass) and uploads it to R2 in pieces of 10 s, through a Cloudflare Worker. The face turns orange if the uploads fall behind. The Mac app [Scribe](tools/scribe) turns it into text with speakers | ✅ (no screen or audio in esp-emu) |
 | 15 | [follow](examples/stackchan/15-follow) | 14 plus 11's face tracking, by turns: the head follows your face while nobody talks, and for a talk or a recording the camera, the face model and the servos stop. The echo canceller works on one microphone, so it all fits in internal RAM. The speaker is louder, with less microphone gain | ✅ (no screen, camera, servos or audio in esp-emu) |
 | 16 | [servos](examples/stackchan/16-servos) | The head servos from the console, with the real driver: serial bus packets on UART1 and power through the PY32 | ✅ (in the browser a virtual body answers, so the head moves) |
-| 17 | [homekit](examples/stackchan/17-homekit) | The robot as a HomeKit bridge for the Tuya plugs at home: each outlet shows up in Apple's Home app, and the robot follows a plug when its IP changes | ✅ (Wi-Fi and HomeKit start; pairing needs the real robot) |
+| 17 | [homekit](examples/stackchan/17-homekit) | The robot as a HomeKit bridge for the Tuya plugs at home: each outlet shows up in Apple's Home app, and the robot follows a plug when its IP changes. The bridge has since moved to the AtomS3 Lite ([01-homekit](examples/atoms3-lite/01-homekit)), to free the robot | ✅ (Wi-Fi and HomeKit start; pairing needs the real robot) |
 
 ### BALA2 Fire
 
@@ -75,16 +77,34 @@ Examples are numbered per robot, from simplest to most advanced. Start with `01`
 | 02 | [check](examples/cores3-lite/02-check) | Check every part of the board with the shared StackChan code, on a page of its own, with tests for the screen, microphones, speaker, clock, power key and light | Not tried |
 | 03 | [apps](examples/cores3-lite/03-apps) | A menu of icons on the screen with four apps: status and settings, Wi-Fi scan, Photocall (a slideshow and a photo booth with the camera), and Talk (a spoken conversation, as StackChan's 12-talk). Photos in their own flash partition, sent over Wi-Fi | Not tried |
 
+### StickS3
+
+| # | Example | What you learn | Emulator |
+| --- | --- | --- | --- |
+| 01 | [ota](examples/sticks3/01-ota) | Join the home Wi-Fi and update over the air, with rollback, a status screen, a bubble level and a panel. The base for every StickS3 app | Not tried |
+| 02 | [remote](examples/sticks3/02-remote) | Mini apps on the side button: a status screen and a remote for StackChan's head. Tilt the stick and the head follows, over ESP-NOW (StackChan listens in 15-follow) | No (no ESP-NOW and no power chip) |
+
+### AtomS3 Lite
+
+| # | Example | What you learn | Emulator |
+| --- | --- | --- | --- |
+| 01 | [homekit](examples/atoms3-lite/01-homekit) | A HomeKit bridge for the Tuya plugs at home, in a small box that is always on. Each outlet shows up in Apple's Home app. It keeps an energy history, and it can send it to a Cloudflare Worker | ✅ (Wi-Fi and HomeKit start; pairing needs the real board) |
+
 ### Shared components
 
 | Component | What it is |
 | --- | --- |
 | [tr_pid](components/tr_pid) | Portable PID controller with anti-windup and derivative on measurement. Unit-tested on the host. |
 | [tr_emu](components/tr_emu) | Virtual screen and head servos for StackChan. The browser emulator shows them next to the console. Emulator only for now. |
-| [tr_ota](components/tr_ota) | Home Wi-Fi, updates over Wi-Fi and rollback for StackChan. Every example that runs on the robot calls `tr_ota_start()`. |
+| [tr_ota](components/tr_ota) | Home Wi-Fi, updates over Wi-Fi and rollback for the ESP32-S3 boards: StackChan, CoreS3 Lite, StickS3 and AtomS3 Lite. Every example that runs on one of them calls `tr_ota_start()`. BALA2 Fire uses `bala2_link` instead. |
 | [tr_board](components/tr_board) | StackChan board parts: screen, touch, head servos, side LEDs, microphones, camera, battery and the other sensors. Also sleep: after a minute with no touch, on battery, it turns off what nobody uses, and a touch wakes it. It also runs on the CoreS3 Lite, which has no body. Changed on 2026-11-29 for that work, not yet tested on StackChan: see [its README](components/tr_board/README.md#on-a-cores3-lite-2026-11-29). |
 | [tr_web](components/tr_web) | The robot's web page (`http://stackchan.local/app`), the head and sleep endpoints, and the status screen on the robot. Every example that runs on the robot uses it. |
 | [tr_bmm150](components/tr_bmm150) | The BMM150 compass behind the BMI270 (CoreS3), with Bosch's driver: setup, trim correction and self-tests. Not used yet: the CoreS3 Lite's magnets saturate its compass. |
+| [tr_stick](components/tr_stick) | The StickS3 board: the M5PM1 power chip (battery, USB, charging, screen power) and the two buttons. |
+| [tr_remote](components/tr_remote) | The message a remote (the StickS3) sends to a robot over ESP-NOW: the stick's tilt, which each robot maps to its own joints. |
+| [tr_tuya](components/tr_tuya) | Switch Tuya plugs on the home network with no cloud (local protocol 3.3 and 3.4), and read what is on and the power. Unit-tested on the host. |
+| [bala2_link](components/bala2_link) | Wi-Fi, updates over Wi-Fi and a small web server for BALA2 Fire (ESP32), all with one key. |
+| [bala2_mon](components/bala2_mon) | Watch and tune a BALA2 Fire firmware from a computer or a phone while it runs, over `bala2_link`. |
 
 ### Virtual parts for the emulator
 
@@ -129,7 +149,7 @@ To build everything: `scripts/build-all.sh`.
 ### In the browser
 
 1. Open **https://robotics.diegoromero.es/emulator/**.
-2. Pick the chip (**ESP32-S3** for StackChan, **ESP32** for BALA2 Fire) and drop the `.bin` from `out/`.
+2. Pick the chip (**ESP32-S3** for StackChan and the other S3 boards, **ESP32** for BALA2 Fire) and drop the `.bin` from `out/`.
 3. It starts on its own. Type commands in the input under the console.
 
 The firmware runs in your browser and is never uploaded. More details, including the limits, are in [docs/emulator.md](docs/emulator.md).
@@ -161,11 +181,17 @@ Use `--chip esp32` for BALA2 Fire. Then open a serial monitor at 115200 baud, fo
 examples/
   stackchan/NN-name/     ESP-IDF project for StackChan (ESP32-S3)
   bala2-fire/NN-name/    ESP-IDF project for BALA2 Fire (ESP32)
-components/              Shared, portable components used by the examples
+  cores3-lite/NN-name/   ESP-IDF project for the CoreS3 Lite (ESP32-S3)
+  sticks3/NN-name/       ESP-IDF project for the StickS3 (ESP32-S3)
+  atoms3-lite/NN-name/   ESP-IDF project for the AtomS3 Lite (ESP32-S3)
+components/              Shared components used by the examples
+parts/                   Virtual parts for esp-emu, in Rust (built to .wasm)
+workers/                 Cloudflare Workers the robots talk to
+tools/                   Mac tools (speech to text for the recordings)
 tests/host/              Unit tests that run on your computer (no ESP-IDF)
-scripts/                 build, build-all, smoke, test-host, format, install-esp-emu
+scripts/                 build, build-all, build-parts, smoke, test-host, format, install-esp-emu
 docs/                    Emulator guide and example guidelines
-tools.env                Pinned ESP-IDF image and esp-emu version
+tools.env                Pinned ESP-IDF image, esp-emu and Rust versions
 ```
 
 Every example folder has:
@@ -183,10 +209,11 @@ On every push and pull request, CI:
 
 1. checks C formatting (`clang-format` 18.1.8),
 2. runs the host unit tests,
-3. builds every example with the pinned ESP-IDF image,
-4. runs each StackChan example in `esp-emu` and checks its output.
+3. tests the virtual parts and builds them to WebAssembly,
+4. builds every example with the pinned ESP-IDF image,
+5. runs each example that has a `smoke.env` in `esp-emu` and checks its output (it skips the chips esp-emu does not support).
 
-Tagged releases (`v*`) publish every firmware image, with SHA-256 checksums, on the [Releases](https://github.com/dromerosm/tiny-robotics-bots/releases) page.
+Tagged releases (`v*`) publish every firmware image (`.bin`), the virtual parts (`.wasm`), [LICENSE](LICENSE), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and SHA-256 checksums on the [Releases](https://github.com/dromerosm/tiny-robotics-bots/releases) page.
 
 ## Contributing
 
@@ -194,6 +221,15 @@ Ideas, fixes and new examples are welcome. Please read [CONTRIBUTING.md](CONTRIB
 
 ## License and trademarks
 
-The code in this repository is released under the [MIT License](LICENSE).
+The code in this repository is released under the [MIT License](LICENSE). The firmware images also contain code from other projects, under their own licenses. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-This is a personal learning project. It is not affiliated with, sponsored by or endorsed by M5Stack or Espressif. M5Stack, StackChan, BALA2 and related product names belong to M5Stack Technology Co., Ltd. Espressif, ESP32 and ESP-IDF are trademarks of Espressif Systems. They are used here only to identify the hardware and tools.
+This is a personal learning project. It is not affiliated with, sponsored by or endorsed by any of the companies named here. Their names are used only to identify the products, tools and services the examples work with.
+
+- M5Stack, StackChan, BALA2, CoreS3, StickS3, AtomS3 and related product names belong to M5Stack Technology Co., Ltd.
+- Espressif, ESP32 and ESP-IDF are trademarks of Espressif Systems (Shanghai) Co., Ltd.
+- Apple, HomeKit, iPhone, Siri, Apple TV and Mac are trademarks of Apple Inc. The HomeKit examples use Espressif's open HomeKit SDK. They are not MFi certified and are for personal use only.
+- Tuya and Smart Life belong to Tuya Inc.
+- OpenAI and GPT belong to OpenAI.
+- Bosch Sensortec, BMI270 and BMM150 belong to Bosch Sensortec GmbH.
+- STMicroelectronics and VL53L1X belong to STMicroelectronics.
+- Cloudflare and Workers belong to Cloudflare, Inc.
