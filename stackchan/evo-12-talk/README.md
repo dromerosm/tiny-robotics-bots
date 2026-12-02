@@ -1,6 +1,6 @@
 # StackChan 12: talk with the robot
 
-A spoken conversation with OpenAI's GPT-Live (`gpt-live-1`, voice `vesper`). It is full duplex: the microphones stay open while the robot speaks, so you can cut it off. Echo cancelling runs on both microphones, so the robot does not hear itself. When it needs to look something up, GPT-Live hands the task to `gpt-6-luna`, which can search the web.
+A spoken conversation with OpenAI's GPT-Live (`gpt-live-1.1`, voice `vesper`). It is full duplex: the microphones stay open while the robot speaks, so you can cut it off. Echo cancelling runs on both microphones, so the robot does not hear itself. When it needs to look something up, GPT-Live hands the task to `gpt-6-luna`, which can search the web.
 
 Touch the head to start a talk, and touch it again to end it. A talk also ends by itself after 5 minutes. The face shows where the talk is: white eyes when it is off, yellow while it connects (3 to 4 s), and blue once the robot listens. While the robot speaks, its mouth opens with the loudness of its voice.
 
@@ -25,7 +25,7 @@ speaker <- audio task (core 0) -> 4 inputs of the ES7210
                 v
            send task: every 40 ms, base64, WebSocket
                                              |
-  robot's voice <- play buffer <- WebSocket <- our Worker <- GPT-Live (gpt-live-1)
+  robot's voice <- play buffer <- WebSocket <- our Worker <- GPT-Live (gpt-live-1.1)
                                                                 |  hands off tasks
                                                                 v
                                                      gpt-6-luna, web search

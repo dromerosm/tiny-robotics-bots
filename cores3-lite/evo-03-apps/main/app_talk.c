@@ -1,4 +1,4 @@
-// Talk: a spoken conversation, as StackChan's 12-talk: GPT-Live (gpt-live-1)
+// Talk: a spoken conversation, as StackChan's 12-talk: GPT-Live (gpt-live-1.1)
 // through our Worker (workers/talk-key), which hands searches to gpt-6-luna.
 // Tap to start a talk, tap again to end it (it also ends after 5 minutes).
 //

@@ -19,7 +19,7 @@ The Worker starts the session itself (`session.start`), so the robot can't chang
 
 | Setting | Value |
 | --- | --- |
-| Voice model | `gpt-live-1`, full duplex: it listens while it speaks, and it stops when you talk over it |
+| Voice model | `gpt-live-1.1`, full duplex: it listens while it speaks, and it stops when you talk over it |
 | Voice | `vesper` |
 | Audio | 16-bit PCM at 16 kHz both ways, the robot's own rate |
 | Instructions | In Spanish: always speak Spanish, short answers, hand off what needs a search |
@@ -33,7 +33,7 @@ From the robot, the Worker passes only audio (`session.input_audio.append`) and 
 The robot can answer from a notes app (a "second brain") that runs as another Worker, `second-brain`. It can only read. That Worker is not in this repo. Use your own, with a `RobotBrain` entrypoint that has an `ask(question)` method.
 
 ```
-gpt-live-1 -> gpt-6-luna -- brain_ask(question) --> this Worker -- service binding --> second-brain (RobotBrain.ask)
+gpt-live-1.1 -> gpt-6-luna -- brain_ask(question) --> this Worker -- service binding --> second-brain (RobotBrain.ask)
 ```
 
 - `wrangler.jsonc` binds `BRAIN` to the `RobotBrain` entrypoint of the `second-brain` Worker. There is no token and no URL in between.

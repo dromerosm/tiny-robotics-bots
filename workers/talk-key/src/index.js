@@ -6,7 +6,7 @@
 // ways. The robot never sees the key. The Worker also starts the session
 // with our settings, so the robot can't change the model, the voice or the
 // delegation:
-// - gpt-live-1 talks and listens, full duplex;
+// - gpt-live-1.1 talks and listens, full duplex;
 // - when it needs to look something up or think, it hands the task to
 //   gpt-6-luna (Responses delegation), with web search. Add its tools in
 //   SESSION.delegation.responses.tools.
@@ -21,7 +21,7 @@
 // service binding to the second-brain Worker, so the robot's firmware does not
 // change. That entry can only read, and only the databases second-brain allows.
 const SESSION = {
-  model: "gpt-live-1",
+  model: "gpt-live-1.1",
   // In Spanish, so the model stays in Spanish.
   instructions:
     "Eres StackChan, un robot pequeño que vive en un escritorio. " +

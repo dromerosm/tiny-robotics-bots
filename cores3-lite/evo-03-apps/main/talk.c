@@ -13,12 +13,12 @@
 //   microphones are averaged into one sound;
 // - send: during a talk, every SEND_MS it sends the cleaned sound;
 // - session: opens the WebSocket to our Worker (workers/talk-key), which
-//   opens the session with GPT-Live (gpt-live-1) and passes the messages
+//   opens the session with GPT-Live (gpt-live-1.1) and passes the messages
 //   both ways, and closes it at the end. The WebSocket client's own task
 //   receives the robot's voice, which goes to the play buffer.
 //
 // Everything is 16 kHz, so there is no rate conversion. Full duplex: the
-// microphones stay open while the robot speaks, and gpt-live-1 itself stops
+// microphones stay open while the robot speaks, and gpt-live-1.1 itself stops
 // when you talk over it. Its voice comes in real time, so there is little
 // to drop. When it needs to look something up, it hands the task to
 // gpt-6-luna (set in the Worker).

@@ -3,7 +3,7 @@
 //   Status    the board's state, and brightness, volume and low power
 //   Wi-Fi     the networks around
 //   Photocall a slideshow of five photos, and a photo booth with the camera
-//   Talk      a spoken conversation, as StackChan: gpt-live-1, with gpt-6-luna
+//   Talk      a spoken conversation, as StackChan: gpt-live-1.1, with gpt-6-luna
 //             for searches, through our Worker (workers/talk-key)
 //
 // Updates over Wi-Fi with tr_ota, as the other examples. The photos live in
