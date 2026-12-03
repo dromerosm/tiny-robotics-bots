@@ -1,0 +1,13 @@
+# The same as components/tr_ota/partitions.csv (two 5 MB app slots, so the
+# other CoreS3 Lite examples can still be sent over Wi-Fi), plus 1 MB for the
+# slideshow photos, and 512 KB for a private avatar skin. The photos are uploaded over Wi-Fi (photos.sh), never
+# built into the app. A board still on tr_ota's table gets the same partition
+# at run time (photos.c), so this table is not needed to start.
+# Name,   Type, SubType,  Offset,   Size
+nvs,      data, nvs,      0x9000,   0x4000
+otadata,  data, ota,      0xd000,   0x2000
+phy_init, data, phy,      0xf000,   0x1000
+ota_0,    app,  ota_0,    0x20000,  0x4f0000
+ota_1,    app,  ota_1,    0x510000, 0x4f0000
+photos,   data, 0x40,     0xa00000, 0x100000
+skin,     data, 0x41,     0xb00000, 0x80000
