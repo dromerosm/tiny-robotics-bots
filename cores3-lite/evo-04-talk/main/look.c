@@ -21,7 +21,7 @@
 static const char *TAG = "look";
 
 // The steps of the last picture, in ms, for GET /talk (look_info).
-static char info[96];
+static char info[128];
 
 const char *look_info(void)
 {
@@ -32,7 +32,7 @@ const char *look_info(void)
 #define SETTLE_FRAMES 4
 #define JPEG_QUALITY  75
 
-esp_err_t look_capture(uint8_t **jpg, size_t *len)
+esp_err_t look_capture(uint8_t **jpg, size_t *len, void (*hold)(bool on))
 {
     *jpg = NULL;
     *len = 0;
@@ -71,11 +71,21 @@ esp_err_t look_capture(uint8_t **jpg, size_t *len)
         .fb_location = CAMERA_FB_IN_PSRAM,
         .grab_mode = CAMERA_GRAB_LATEST,
     };
+    // Frames come only while the audio is paused (see talk.c), and only if
+    // the camera also started while it was paused (measured: started with
+    // the audio on, no frame came even with the audio paused after). So the
+    // audio is off from the start to the frame we keep, not for the JPEG.
+    if (hold) {
+        hold(true);
+    }
     const int64_t ti = esp_timer_get_time();
     err = esp_camera_init(&cfg);
     int at = snprintf(info, sizeof(info), "power %lld, init %lld, frames", (ti - t0) / 1000,
                       (esp_timer_get_time() - ti) / 1000);
     if (err != ESP_OK) {
+        if (hold) {
+            hold(false);
+        }
         ESP_LOGW(TAG, "camera: %s", esp_err_to_name(err));
         return err;
     }
@@ -94,11 +104,22 @@ esp_err_t look_capture(uint8_t **jpg, size_t *len)
             break;
         }
     }
+    if (hold) {
+        hold(false);
+    }
     const int64_t t1 = esp_timer_get_time();
+    if (at > 0 && at < (int)sizeof(info) - 16) {
+        at += snprintf(info + at, sizeof(info) - at, "; audio off %lld", (t1 - ti) / 1000);
+    }
     bool ok = false;
     if (fb) {
+        const int64_t tj = esp_timer_get_time();
         ok = fmt2jpg(fb->buf, fb->len, fb->width, fb->height, PIXFORMAT_RGB565, JPEG_QUALITY, jpg,
                      len);
+        if (at > 0 && at < (int)sizeof(info) - 12) {
+            at += snprintf(info + at, sizeof(info) - at, ", JPEG %lld",
+                           (esp_timer_get_time() - tj) / 1000);
+        }
         ESP_LOGI(TAG, "%dx%d, JPEG %u bytes; camera %lld ms, JPEG %lld ms", fb->width, fb->height,
                  (unsigned)*len, (t1 - t0) / 1000, (esp_timer_get_time() - t1) / 1000);
         esp_camera_fb_return(fb);
@@ -123,7 +144,7 @@ static esp_err_t look_get(httpd_req_t *req)
     }
     uint8_t *jpg = NULL;
     size_t len = 0;
-    const esp_err_t err = look_capture(&jpg, &len);
+    const esp_err_t err = look_capture(&jpg, &len, NULL);
     if (err != ESP_OK) {
         tr_ota_send_error(req, "503 Service Unavailable", esp_err_to_name(err));
         return ESP_OK;

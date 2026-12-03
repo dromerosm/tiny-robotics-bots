@@ -626,9 +626,9 @@ static bool send_image(const char *json, size_t len)
 
 // 04-talk: the camera gives no frames while the audio (I2S) runs. Measured
 // on the board on 2026-12-03, in the Talk app with no talk: with the audio
-// paused, a 640 x 480 frame every 99 ms; with it running, none in 4 s. So the
-// audio pauses for the picture (about 1.5 s, while gpt-6-luna works and nobody
-// speaks), as talk_suspend() does, but the talk stays open.
+// paused, a 640 x 480 frame every 99 ms; with it running, none in 4 s. So
+// look_capture() pauses the audio from the camera's start to the frame it
+// keeps (not for the JPEG), as talk_suspend() does, but the talk stays open.
 static void audio_hold(bool hold)
 {
     if (hold) {
@@ -657,13 +657,7 @@ static void look_task(void *arg)
         // say so instead of failing inside it.
         esp_err_t err = ESP_ERR_NO_MEM;
         if (heap_caps_get_free_size(MALLOC_CAP_INTERNAL) >= 20 * 1024) {
-            if (look_hold) {
-                audio_hold(true);
-            }
-            err = look_capture(&jpg, &len);
-            if (look_hold) {
-                audio_hold(false);
-            }
+            err = look_capture(&jpg, &len, look_hold ? audio_hold : NULL);
         }
         char *msg = NULL;
         size_t msg_len = 0;
