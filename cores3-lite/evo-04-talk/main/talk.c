@@ -42,6 +42,7 @@
 #include "talk.h"
 
 #include <math.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -781,6 +782,23 @@ static float echo_removed(void)
     return 10 * log10f(((float)mic + 1) / ((float)out + 1));
 }
 
+// 04-talk: add to text at n and return the new end, never past the buffer
+// (snprintf returns what it wanted to write, which may be more than fits).
+static int append(char *text, size_t size, int n, const char *fmt, ...)
+{
+    if (n < 0 || (size_t)n >= size - 1) {
+        return n;
+    }
+    va_list ap;
+    va_start(ap, fmt);
+    const int r = vsnprintf(text + n, size - n, fmt, ap);
+    va_end(ap);
+    if (r < 0) {
+        return n;
+    }
+    return (size_t)(n + r) >= size ? (int)size - 1 : n + r;
+}
+
 esp_err_t talk_get(httpd_req_t *req)
 {
     static char text[1024];
@@ -804,15 +822,18 @@ esp_err_t talk_get(httpd_req_t *req)
         (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024,
         (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024,
         (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024);
+    if (n >= (int)sizeof(text)) {
+        n = sizeof(text) - 1;
+    }
     if (env_n > 0 && test == TEST_NONE) {
-        n += snprintf(text + n, sizeof(text) - n, "last test: onset delay per input (samples):");
+        n = append(text, sizeof(text), n, "last test: onset delay per input (samples):");
         for (int l = 0; l < 4; l++) {
-            n += snprintf(text + n, sizeof(text) - n, " %d",
-                          t_onset[l] >= 0 && t_play_onset >= 0 ? t_onset[l] - t_play_onset : -1);
+            n = append(text, sizeof(text), n, " %d",
+                       t_onset[l] >= 0 && t_play_onset >= 0 ? t_onset[l] - t_play_onset : -1);
         }
-        n += snprintf(text + n, sizeof(text) - n, "\n");
+        n = append(text, sizeof(text), n, "\n");
         if (env_out_n > (2 * RATE) / frame) {
-            n += snprintf(text + n, sizeof(text) - n, "echo removed: %.1f dB\n", echo_removed());
+            n = append(text, sizeof(text), n, "echo removed: %.1f dB\n", echo_removed());
         }
     }
     httpd_resp_sendstr_chunk(req, text);
@@ -824,7 +845,7 @@ esp_err_t talk_get(httpd_req_t *req)
             const int m = k ? env_out_n : env_n;
             n = 0;
             for (int i = 0; i < m && n < (int)sizeof(text) - 8; i += 2) {
-                n += snprintf(text + n, sizeof(text) - n, "%u ", e[i]);
+                n = append(text, sizeof(text), n, "%u ", e[i]);
             }
             snprintf(text + n, sizeof(text) - n, "\n");
             httpd_resp_sendstr_chunk(req, text);

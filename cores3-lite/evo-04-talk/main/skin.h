@@ -31,11 +31,11 @@ esp_err_t skin_start(void);
 int skin_generation(void);
 
 // Draw into the canvas (gfx); the caller sends it to the screen.
-void skin_draw_base(void);       // the whole screen
+void skin_draw_base(void);              // the whole screen
 void skin_draw_base_rows(int y, int h); // rows y to y + h - 1 of it
-void skin_draw_eyes(eyes_t e);   // only the eyes' rect
-void skin_draw_mouth(int n);     // 0 shut .. skin_mouths() - 1 wide open
-void skin_draw_icon(int cx, int cy); // the menu icon, centered on cx, cy
+void skin_draw_eyes(eyes_t e);          // only the eyes' rect
+void skin_draw_mouth(int n);            // 0 shut .. skin_mouths() - 1 wide open
+void skin_draw_icon(int cx, int cy);    // the menu icon, centered on cx, cy
 int skin_mouths(void);
 int skin_icon_h(void); // the menu icon's height
 skin_rect_t skin_eyes_rect(void);

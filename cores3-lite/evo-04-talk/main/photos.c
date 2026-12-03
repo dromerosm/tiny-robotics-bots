@@ -74,8 +74,12 @@ static esp_err_t list_get(httpd_req_t *req)
     char text[200];
     int at = 0;
     for (int i = 0; i < PHOTOS_MAX; i++) {
-        at += snprintf(text + at, sizeof(text) - at, "photo %d: %s\n", i,
-                       photos_get(i) ? "yes" : "empty");
+        const int r = snprintf(text + at, sizeof(text) - at, "photo %d: %s\n", i,
+                               photos_get(i) ? "yes" : "empty");
+        if (r < 0 || r >= (int)sizeof(text) - at) {
+            break; // never past the buffer (it fits: 5 short lines)
+        }
+        at += r;
     }
     httpd_resp_set_type(req, "text/plain");
     return httpd_resp_send(req, text, at);

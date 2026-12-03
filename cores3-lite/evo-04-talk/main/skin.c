@@ -51,10 +51,9 @@ static bool valid(const uint8_t *p, size_t len)
     memcpy(&h, p, sizeof(h));
     const size_t need = sizeof(h) + 2 * ((size_t)GFX_W * GFX_H + (size_t)h.n_eyes * h.ew * h.eh +
                                          (size_t)h.n_mouths * h.mw * h.mh + (size_t)h.iw * h.ih);
-    return memcmp(h.magic, "SKN1", 4) == 0 && h.size == need && need <= len &&
-           h.n_eyes == EYES_N && h.n_mouths >= 2 && h.n_mouths <= 8 && h.ex + h.ew <= GFX_W &&
-           h.ey + h.eh <= GFX_H && h.mx + h.mw <= GFX_W && h.my + h.mh <= GFX_H && h.iw <= 140 &&
-           h.ih <= 110;
+    return memcmp(h.magic, "SKN1", 4) == 0 && h.size == need && need <= len && h.n_eyes == EYES_N &&
+           h.n_mouths >= 2 && h.n_mouths <= 8 && h.ex + h.ew <= GFX_W && h.ey + h.eh <= GFX_H &&
+           h.mx + h.mw <= GFX_W && h.my + h.mh <= GFX_H && h.iw <= 140 && h.ih <= 110;
 }
 
 static void use(const uint8_t *p)
@@ -108,17 +107,18 @@ void skin_draw_mouth(int n)
 {
     const skin_hdr_t h = hdr();
     n = n < 0 ? 0 : n >= h.n_mouths ? h.n_mouths - 1 : n;
-    const uint8_t *p = cur + sizeof(h) +
-                       2 * (GFX_W * GFX_H + (size_t)h.n_eyes * h.ew * h.eh + (size_t)n * h.mw * h.mh);
+    const uint8_t *p =
+        cur + sizeof(h) +
+        2 * (GFX_W * GFX_H + (size_t)h.n_eyes * h.ew * h.eh + (size_t)n * h.mw * h.mh);
     blit(p, h.mx, h.my, h.mw, h.mh);
 }
 
 void skin_draw_icon(int cx, int cy)
 {
     const skin_hdr_t h = hdr();
-    const uint8_t *p = cur + sizeof(h) +
-                       2 * (GFX_W * GFX_H + (size_t)h.n_eyes * h.ew * h.eh +
-                            (size_t)h.n_mouths * h.mw * h.mh);
+    const uint8_t *p =
+        cur + sizeof(h) +
+        2 * (GFX_W * GFX_H + (size_t)h.n_eyes * h.ew * h.eh + (size_t)h.n_mouths * h.mw * h.mh);
     blit(p, cx - h.iw / 2, cy - h.ih / 2, h.iw, h.ih);
 }
 
@@ -167,7 +167,8 @@ static esp_err_t skin_post(httpd_req_t *req)
         return ESP_OK;
     }
     if (!del && (req->content_len < sizeof(skin_hdr_t) || req->content_len > SKIN_SIZE)) {
-        tr_ota_send_error(req, "400 Bad Request", "send a skin from make_skin.py (512 KB at most)\n");
+        tr_ota_send_error(req, "400 Bad Request",
+                          "send a skin from make_skin.py (512 KB at most)\n");
         return ESP_OK;
     }
     // The knight while the partition changes: never draw from erased flash.
