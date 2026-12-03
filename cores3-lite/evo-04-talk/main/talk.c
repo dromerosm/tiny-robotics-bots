@@ -142,15 +142,20 @@ static void ring_flush(ring_t *r)
 typedef enum { T_OFF, T_OPENING, T_OPEN, T_CLOSING } tstate_t;
 static volatile tstate_t state = T_OFF;
 static volatile bool close_asked;
-static volatile float level;                        // the robot's voice, 0..1
-static volatile float mic_level;                    // 04-talk: your voice, 0..1, cleaned
-static volatile bool thinking;                      // 04-talk: gpt-6-luna is on a task
-static char voice_name[16] = "vesper";              // 04-talk: for the next talk
-static volatile bool looking;                       // 04-talk: taking a picture for look
-static TaskHandle_t look_task_h;                    // 04-talk: takes and sends it
-static volatile bool look_hold = true;              // 04-talk: pause the audio for it (tests)
-static volatile int pictures;                       // 04-talk: pictures sent
-static char look_error[48];                         // 04-talk: the last picture's error
+static volatile float level;           // the robot's voice, 0..1
+static volatile float mic_level;       // 04-talk: your voice, 0..1, cleaned
+static volatile bool thinking;         // 04-talk: gpt-6-luna is on a task
+static char voice_name[16] = "vesper"; // 04-talk: for the next talk
+static volatile bool looking;          // 04-talk: taking a picture for look
+static TaskHandle_t look_task_h;       // 04-talk: takes and sends it
+static volatile bool look_hold = true; // 04-talk: pause the audio for it (tests)
+static volatile int pictures;          // 04-talk: pictures sent
+static char look_error[48];            // 04-talk: the last picture's error
+static volatile int look_wait_ms;      // 04-talk: how long it waited for quiet
+// 04-talk: before a picture, wait for the robot's voice to be quiet this
+// long, but no longer than LOOK_WAIT_MS (the Worker waits 15 s in all).
+#define LOOK_QUIET_MS 600
+#define LOOK_WAIT_MS  6000
 static volatile float rms_in[4], rms_play, rms_out; // over the last second
 static volatile int frames10, aec_us, io_us;        // frames per 10 s, times per frame
 static volatile int answers, delegations, deltas, sent_msgs, overruns, skips, gaps;
@@ -648,6 +653,25 @@ static void look_task(void *arg)
 {
     for (;;) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        // gpt-live-1.1 often says something ("vale, miro...") while gpt-6-luna
+        // already asks for the picture, and the picture pauses the audio. So
+        // first wait until the robot's voice has been quiet for LOOK_QUIET_MS
+        // (at most LOOK_WAIT_MS), and only then look.
+        const int64_t w0 = esp_timer_get_time();
+        int64_t quiet_since = w0;
+        for (;;) {
+            const int64_t now = esp_timer_get_time();
+            if (level > 0.02f) {
+                quiet_since = now;
+            } else if (now - quiet_since >= LOOK_QUIET_MS * 1000LL) {
+                break;
+            }
+            if (now - w0 >= LOOK_WAIT_MS * 1000LL || state != T_OPEN) {
+                break;
+            }
+            vTaskDelay(pdMS_TO_TICKS(20));
+        }
+        look_wait_ms = (int)((esp_timer_get_time() - w0) / 1000);
         looking = true;
         snprintf(look_error, sizeof(look_error), "taking...");
         const int64_t t0 = esp_timer_get_time();
@@ -941,8 +965,9 @@ esp_err_t talk_get(httpd_req_t *req)
     if (n >= (int)sizeof(text)) {
         n = sizeof(text) - 1;
     }
-    n = append(text, sizeof(text), n, "pictures sent (look): %d%s%s; last: %s\n", pictures,
-               look_error[0] ? ", last error: " : "", look_error, look_info());
+    n = append(text, sizeof(text), n, "pictures sent (look): %d%s%s; last: waited %d ms, %s\n",
+               pictures, look_error[0] ? ", last error: " : "", look_error, look_wait_ms,
+               look_info());
     if (env_n > 0 && test == TEST_NONE) {
         n = append(text, sizeof(text), n, "last test: onset delay per input (samples):");
         for (int l = 0; l < 4; l++) {

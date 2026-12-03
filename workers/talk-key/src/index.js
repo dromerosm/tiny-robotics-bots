@@ -85,7 +85,9 @@ const LOOK_TOOL = {
     additionalProperties: false,
   },
 };
-const LOOK_TIMEOUT_MS = 10000;
+// The robot first waits until it stops speaking (6 s at most), then takes
+// the picture (about 3 s), so give it 15 s.
+const LOOK_TIMEOUT_MS = 15000;
 
 // The GPT-Live voices for gpt-live-1.1 (OpenAI's API reference, read on
 // 2026-12-03). A robot can ask for one with ?voice=; any other name is
