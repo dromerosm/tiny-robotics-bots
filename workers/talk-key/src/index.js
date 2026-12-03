@@ -229,9 +229,12 @@ export default {
         picture = null;
       }
     });
-    // One picture from the robot: { jpeg } (base64) or { error }.
+    // One picture from the robot: { jpeg } (base64) or { error }. Calls that
+    // come while one is on its way share it, so no call takes another's
+    // picture or waits for a reply that never comes.
+    let inflight = null;
     const takePicture = () =>
-      new Promise((resolve) => {
+      (inflight ??= new Promise((resolve) => {
         const timer = setTimeout(() => {
           picture = null;
           resolve({ error: "la cámara no ha respondido" });
@@ -243,7 +246,9 @@ export default {
           },
         };
         robot.send(JSON.stringify({ type: "robot.capture" }));
-      });
+      }).finally(() => {
+        inflight = null;
+      }));
     // The output of one tool call: brain_ask's answer, or look's picture.
     const run = async (call) => {
       const t0 = Date.now();

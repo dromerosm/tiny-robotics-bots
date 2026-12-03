@@ -99,6 +99,11 @@ static int16_t *slots[SLOTS]; // mic a, mic b, reference: each FRAME samples
 static bool started;
 // 03-apps: while suspended, the audio task waits and the audio is paused.
 static volatile bool want_suspend, is_suspended;
+// 04-talk: the audio is paused for a picture (look). Kept apart from
+// want_suspend (the app's pause), so leaving the app during a picture still
+// ends the talk, and the picture's end never restarts the audio of an app
+// that has left.
+static volatile bool cam_hold;
 static SemaphoreHandle_t resume_sem;
 static volatile bool send_raw; // send microphone a as it is, to compare
 
@@ -193,7 +198,7 @@ static void audio_task(void *arg)
     int slot = 0, n_sum = 0, count = 0;
     int64_t sum[4] = {0}, sum_play = 0, t_io = 0, window = esp_timer_get_time();
     for (;;) {
-        if (want_suspend) { // 03-apps: stop here until talk_resume()
+        if (want_suspend || cam_hold) { // stop here until talk_resume() (and the picture)
             is_suspended = true;
             xSemaphoreTake(resume_sem, portMAX_DELAY);
             is_suspended = false;
@@ -637,15 +642,17 @@ static bool send_image(const char *json, size_t len)
 static void audio_hold(bool hold)
 {
     if (hold) {
-        want_suspend = true;
+        cam_hold = true;
         for (int i = 0; i < 20 && !is_suspended; i++) {
             vTaskDelay(pdMS_TO_TICKS(10));
         }
         tr_audio_pause(true);
     } else {
-        tr_audio_pause(false); // same rate, volume and gain as before
-        want_suspend = false;
-        xSemaphoreGive(resume_sem);
+        cam_hold = false;
+        if (!want_suspend) {       // the app still has the audio: start it again
+            tr_audio_pause(false); // same rate, volume and gain as before
+            xSemaphoreGive(resume_sem);
+        }
     }
 }
 
@@ -848,9 +855,12 @@ void talk_resume(void)
     if (!started || !want_suspend) {
         return;
     }
+    want_suspend = false;
+    if (cam_hold) {
+        return; // 04-talk: a picture is being taken; its end starts the audio
+    }
     tr_audio_pause(false);
     tr_audio_volume(VOLUME);
-    want_suspend = false;
     xSemaphoreGive(resume_sem);
 }
 
@@ -1036,8 +1046,7 @@ esp_err_t talk_post(httpd_req_t *req)
             look_hold = httpd_query_key_value(query, "hold", value, sizeof(value)) != ESP_OK ||
                         value[0] != '0';
             if (look_task_h && started) {
-                xTaskNotifyGive(look_task_h);
-                vTaskDelay(pdMS_TO_TICKS(4000));
+                xTaskNotifyGive(look_task_h); // answers at once; GET /talk shows the result
             }
         } else if (httpd_query_key_value(query, "test", value, sizeof(value)) == ESP_OK) {
             if (talk_start() == ESP_OK && state == T_OFF) {

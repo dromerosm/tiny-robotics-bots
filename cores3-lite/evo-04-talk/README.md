@@ -82,7 +82,7 @@ The folder holds `skin.json` and PNG files: `base.png` (320 × 240, with the eye
 | `POST /skin?delete=1` | Token needed. Back to the knight |
 | `GET /photos`, `POST /photos?n=0` | The slideshow photos, as in 03-apps (`photos.sh`) |
 | `GET /talk`, `POST /talk` | The talk's state and tests, as in 03-apps. `GET /talk` also shows the pictures sent and the time of each step of the last one |
-| `POST /talk?test=look` | Token needed. A picture now, as `look` takes it (`&hold=0` keeps the audio running, to see the problem above) |
+| `POST /talk?test=look` | Token needed. A picture now, as `look` takes it. It answers at once; `GET /talk` shows the result (`&hold=0` keeps the audio running, to see the problem above) |
 | `GET /look.jpg` | Token needed. A test picture at 640 × 480, from the menu (not with the Talk app open: the audio is running) |
 | `POST /ui?tap=x,y` or `?swipe=left\|right` | Token needed. A touch, for tests |
 | `GET /screen.jpg` | Token needed. What the apps last drew |
