@@ -15,6 +15,7 @@
 #include "power.h"
 #include "settings.h"
 #include "skin.h"
+#include "look.h"
 #include "sound.h"
 #include "status.h"
 #include "sensors.h"
@@ -34,6 +35,7 @@ void app_main(void)
     sensors_start();
     ESP_ERROR_CHECK(photos_start());
     ESP_ERROR_CHECK(skin_start());
+    ESP_ERROR_CHECK(look_start());
     ESP_ERROR_CHECK(power_start());
     // GET /talk and POST /talk (token): the talk's state and tests (talk.c).
     static const httpd_uri_t talk_uris[] = {

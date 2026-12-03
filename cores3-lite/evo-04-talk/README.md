@@ -36,6 +36,33 @@ GPT-Live (`gpt-live-1.1`) through our Worker ([talk-key](../../workers/talk-key)
 
 On the board (2026-12-03): a talk is live about 2 s after the tap, and the audio keeps real time (312 of 312 frames per 10 s). The echo canceller falls behind while the app opens and the talk connects (about 40 to 50 frames, before any sound is sent), and not once in the 30 s after that. Internal RAM: 42 KB free in a talk, 32 KB at the lowest.
 
+## Vision
+
+Ask "¿qué ves?" or show it something, and it answers from a picture. `gpt-live-1.1` cannot take pictures, but `gpt-6-luna` can, so the picture goes through a tool of luna's (`look`) that the Worker runs, like `brain_ask`:
+
+1. gpt-live-1.1 hands the question to gpt-6-luna, which calls `look`.
+2. The Worker asks the board for a picture over the talk's WebSocket (`robot.capture`).
+3. The board takes one 640 × 480 picture and sends it back as a JPEG of about 15 to 25 KB (`robot.image`, in base64).
+4. The Worker gives it to luna as the tool's output (`input_image`). Luna answers in text, and gpt-live-1.1 says it.
+
+gpt-live-1.1 often says something ("vale, miro…") while luna already asks for the picture, and the picture pauses the audio. So the board first waits until the knight's voice has been quiet for 600 ms (6 s at most), and only then looks. The Worker waits up to 15 s for the picture.
+
+The board asks for the tool with `?camera=1`, so StackChan's talks have no `look`. The camera is on only for that one picture, never as video. While it works, the knight narrows its eyes and the screen says "Looking...". The picture goes to OpenAI and is not kept.
+
+**The camera and the audio.** On this board the camera gives no frames while the audio (I2S) runs. In the Talk app with no talk, a frame came every 99 ms with the audio paused, and none in 4 s with it running. The camera must also *start* with the audio paused: started with the audio on, it gave no frames even after the audio stopped. So the board pauses the audio only from the camera's start to the frame it keeps, and the talk stays open. In three pictures in a live talk the audio was off for 1.1, 1.3 and 2.1 s (camera start about 350 ms, then 5 frames to let the exposure settle). The JPEG (about 800 ms) is made after the audio is back. Its copy task (esp32-camera's `cam_task`) also runs on core 1, away from Wi-Fi: on core 0, a picture in a live talk took more than 15 s even with the audio paused. **Brightness.** In a dim room the GC0308 reaches the driver's longest exposure (480 lines), so the picture stays dark whatever the exposure target. Two things help, both in `look.c`:
+
+- **Always:** before the JPEG, the levels are stretched in software (0.5 % of the pixels black and 0.5 % white, by at most 4 times so noise does not grow too much), with a gamma of 0.8. It takes about 160 to 190 ms, with the audio already back.
+- **Only in the dark** (the light sensor under 30 lux): the auto exposure may go up to 1440 lines, with a higher target. Frames are slower, so the audio is off longer: 3.1 s in the menu, and 4.8 s in one live talk where a frame was lost.
+
+In a dim room (4 lux) on 2026-12-03 the mean brightness went from 75 to 110 (of 255). `GET /look.jpg?ae=&exp=&settle=` sets them by hand for tests, and `auto` sets them back.
+
+tr_board's camera (`tr_cam_start`) is 320 × 240 and StackChan uses it as it is, so `look.c` starts the same camera with the same pins at the GC0308's full size, only for the picture.
+
+Checked on 2026-12-03:
+- The Worker with a test client acting as the board: it asked for a picture, got one with large text, and the answer was "Veo un cartel blanco que pone «HOLA» en rojo y «MUNDO 42» en azul".
+- The board in a live talk (`POST /talk?test=look`): the picture was sent, the audio was back in real time right after (312 of 312 frames per 10 s), and internal RAM went down to 22 KB.
+- Not checked yet: a spoken "¿qué ves?" to the board itself, end to end.
+
 ## The knight, and your own skin
 
 The built-in skin is an armoured knight's helmet. It is our own picture: OpenAI's image model (`gpt-image-2.6-flare`) made it on 2026-12-03 from the prompt in [`skin/knight-prompt.txt`](skin/knight-prompt.txt), which names no game, character or brand. In [`skin/knight.jpg`](skin/knight.jpg) its lenses and its breathing grille are dark. [`skin/knight.py`](skin/knight.py) lights them: red lenses that blink, look left, right and up, dim and squint, and a grille that glows more as the voice gets louder. [`skin/make_skin.py`](skin/make_skin.py) packs the layers into `main/skin_helmet.bin`, which is built into the app. To change it, edit `knight.py` (or the picture) and run both scripts again (they need Pillow):
@@ -61,7 +88,9 @@ The folder holds `skin.json` and PNG files: `base.png` (320 × 240, with the eye
 | `POST /skin` | Token needed. A skin from `make_skin.py` as the body. The header is written last, so a cut upload leaves no broken skin |
 | `POST /skin?delete=1` | Token needed. Back to the knight |
 | `GET /photos`, `POST /photos?n=0` | The slideshow photos, as in 03-apps (`photos.sh`) |
-| `GET /talk`, `POST /talk` | The talk's state and tests, as in 03-apps |
+| `GET /talk`, `POST /talk` | The talk's state and tests, as in 03-apps. `GET /talk` also shows the pictures sent and the time of each step of the last one |
+| `POST /talk?test=look` | Token needed. A picture now, as `look` takes it. It answers at once; `GET /talk` shows the result (`&hold=0` keeps the audio running, to see the problem above) |
+| `GET /look.jpg` | Token needed. A test picture at 640 × 480, from the menu (not with the Talk app open: the audio is running). `?ae=-2..2`, `?exp=<lines>`, `?settle=<frames>` for tests; `auto` for the normal choice |
 | `POST /ui?tap=x,y` or `?swipe=left\|right` | Token needed. A touch, for tests |
 | `GET /screen.jpg` | Token needed. What the apps last drew |
 | `GET /power`, `POST /power?off=1` | The AXP2101, and turning the board off |
@@ -87,13 +116,13 @@ It needs `TALK_URL` and `TALK_TOKEN` in the `WIFI_ENV` file, as 03-apps. A board
 | `voices.c` | The voice list for Settings |
 | `app_settings.c` | Settings: Status, Voice, Wi-Fi and Sensors |
 | `app_photo.c` | The slideshow |
-| `talk.c` | The talk (from 12-talk through 03-apps), plus `talk_hearing`, `talk_thinking` and `talk_set_voice` |
+| `talk.c` | The talk (from 12-talk through 03-apps), plus `talk_hearing`, `talk_thinking`, `talk_looking`, `talk_set_voice`, and the task that sends pictures |
+| `look.c` | One 640 × 480 picture as a JPEG |
 | `skin/` | `knight.jpg`, `knight-prompt.txt`, `knight.py`, `make_skin.py`, `skin.sh` |
 
 The rest (`gfx.c`, `sensors.c`, `status.c`, `photos.c`, `power.c`, `sound.c`, `settings.c`) comes from 03-apps. `settings.c` now also keeps the voice.
 
 ## Not done
 
-- **Vision.** `gpt-6-luna` can read images (JPEG, PNG or WebP in base64), and GPT-Live's delegation can give it one as a tool's output. `gpt-live-1.1` cannot take images itself. A `look` tool in the Worker that asks the board for a camera picture is the way to do it later.
 - **Seeing another board nearby** (ESP-NOW, as the StickS3 and StackChan do): for later.
 - Not planned: music and video, notifications, acting for you (mail, purchases), a fingerprint sensor.

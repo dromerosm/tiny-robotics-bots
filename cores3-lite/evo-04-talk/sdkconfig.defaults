@@ -72,3 +72,9 @@ CONFIG_FREERTOS_VTASKLIST_INCLUDE_COREID=y
 CONFIG_ESP_WIFI_IRAM_OPT=n
 CONFIG_ESP_WIFI_RX_IRAM_OPT=n
 CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=6
+# The camera's copy task (esp32-camera's cam_task) on core 1, away from Wi-Fi
+# (core 0, same priority), which is busy during a talk. With it on core 0, a
+# picture in a live talk took over 15 s even with the audio paused; on core 1
+# the audio was off for about 1.1 to 2.1 s (2026-12-03). The audio must still
+# pause (talk.c, look.c).
+CONFIG_CAMERA_CORE1=y
