@@ -30,7 +30,7 @@ Each device folder has a README with a status table: every evo, what it does, wh
 | --- | --- | --- | --- | --- | --- |
 | [StackChan](stackchan) | StackChan Core (CoreS3) | ESP32-S3 | 15 | evo-17-motion | Yes, in the [browser](https://robotics.diegoromero.es/emulator/) and with native `esp-emu` |
 | [BALA2 Fire](bala2-fire) | M5Stack Fire | ESP32 | 6 | not checked | Yes, in the [browser](https://robotics.diegoromero.es/emulator/) (QEMU) and with [Espressif QEMU](https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-guides/tools/qemu.html) |
-| [CoreS3 Lite](cores3-lite) (spare controller) | CoreS3 Lite | ESP32-S3 | 3 | evo-03-apps | Not yet |
+| [CoreS3 Lite](cores3-lite) (spare controller) | CoreS3 Lite | ESP32-S3 | 4 | evo-04-talk | Not yet |
 | [StickS3](sticks3) (spare controller: StackChan's remote) | StickS3 | ESP32-S3 | 2 | evo-02-remote | No |
 | [AtomS3 Lite](atoms3-lite) (spare controller) | AtomS3 Lite | ESP32-S3 | 0 | nothing yet | Yes, with native `esp-emu` |
 
@@ -40,7 +40,7 @@ Accessories that are not a device: [Unit ToF4M](accessories/tof4m) (laser distan
 
 ## Shared code
 
-Code that more than one evo needs lives in one place, outside the device folders. Each evo pulls in only what it needs. One copy is left: `talk.c` in CoreS3 Lite evo-03 is a copy of StackChan evo-12's. A shared `tr_talk` is for later.
+Code that more than one evo needs lives in one place, outside the device folders. Each evo pulls in only what it needs. One copy is left: `talk.c` in CoreS3 Lite evo-03 and evo-04 is a copy of StackChan evo-12's. A shared `tr_talk` is for later.
 
 ### Components
 
