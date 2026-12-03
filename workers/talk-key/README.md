@@ -21,7 +21,7 @@ The Worker starts the session itself (`session.start`), so the robot can't chang
 | --- | --- |
 | Voice model | `gpt-live-1.1`, full duplex: it listens while it speaks, and it stops when you talk over it |
 | Voice | `vesper`, or the one the robot asks for with `?voice=` (only names from `VOICES` in `src/index.js`, the 38 voices of `gpt-live-1.1`). A voice is fixed for the whole session |
-| Camera | With `?camera=1`, `gpt-6-luna` gets `look`: the Worker asks the robot for a picture (`robot.capture`), waits up to 15 s for `robot.image` (the robot first waits until it stops speaking) (a JPEG in base64), and gives it to luna as the tool's output, as an `input_image`. Without the parameter there is no `look` |
+| Camera | With `?camera=1`, `gpt-6-luna` gets `look`: the Worker asks the robot for a picture (`robot.capture`), waits up to 15 s for `robot.image`, a JPEG in base64 (the robot first waits until it stops speaking), and gives it to luna as the tool's output, as an `input_image`. Without the parameter there is no `look` |
 | Date and time | Each session adds today's date and the time in Spain (Europe/Madrid) to both models' instructions. The models do not know the date by themselves |
 | Audio | 16-bit PCM at 16 kHz both ways, the robot's own rate |
 | Instructions | In Spanish: always speak Spanish, short answers, hand off what needs a search |
