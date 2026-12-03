@@ -1,5 +1,5 @@
 idf_component_register(SRCS "main.c" "gfx.c" "ui.c" "settings.c" "sound.c" "status.c" "skin.c"
-                            "voices.c" "photos.c" "power.c" "talk.c" "app_talk.c" "sensors.c"
+                            "voices.c" "look.c" "photos.c" "power.c" "talk.c" "app_talk.c" "sensors.c"
                             "app_settings.c" "app_photo.c"
                        PRIV_INCLUDE_DIRS "../../../components/tr_board"
                        PRIV_REQUIRES tr_ota tr_board esp_http_server esp_wifi esp_netif esp_timer

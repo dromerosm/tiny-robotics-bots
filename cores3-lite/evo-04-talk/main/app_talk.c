@@ -14,6 +14,7 @@
 // - listening: open eyes, glancing left or right every few seconds;
 // - you speak: the eyes stay on you, no glances;
 // - gpt-6-luna is on a task: the eyes look up and around, as thinking;
+// - it takes a picture (the look tool): a narrow, close look;
 // - it speaks: the mouth follows the voice, and now and then a smile
 //   (squint) at a pause;
 // - blinks all the time: half, closed, half.
@@ -97,6 +98,9 @@ static eyes_t eyes_for(talk_mode_t m, int64_t now)
     }
     if (m == M_CONNECTING) {
         return (now / 400000) % 2 ? EYES_HALF : EYES_DIM; // waking up
+    }
+    if (talk_looking()) {
+        return EYES_SQUINT; // a close look while the camera works
     }
     if (talk_thinking()) {
         // Looking up and around: up, left, up, right, 0.5 s each.
@@ -228,6 +232,12 @@ static void tick(void)
         drawn_mode = -1;
     }
     const talk_mode_t m = mode_now();
+    // A picture for the look tool: say so, so the camera never works unseen.
+    static bool was_looking;
+    if (talk_looking() != was_looking) {
+        was_looking = talk_looking();
+        status(was_looking ? "Looking..." : "Listening. Tap to end");
+    }
     if ((int)m != drawn_mode && ready) {
         if (m == M_LIVE && drawn_mode == M_CONNECTING) {
             smile_end = now + 700000; // a smile to say hello

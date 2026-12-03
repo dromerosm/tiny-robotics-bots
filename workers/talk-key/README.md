@@ -21,13 +21,14 @@ The Worker starts the session itself (`session.start`), so the robot can't chang
 | --- | --- |
 | Voice model | `gpt-live-1.1`, full duplex: it listens while it speaks, and it stops when you talk over it |
 | Voice | `vesper`, or the one the robot asks for with `?voice=` (only names from `VOICES` in `src/index.js`, the 38 voices of `gpt-live-1.1`). A voice is fixed for the whole session |
+| Camera | With `?camera=1`, `gpt-6-luna` gets `look`: the Worker asks the robot for a picture (`robot.capture`), waits up to 10 s for `robot.image` (a JPEG in base64), and gives it to luna as the tool's output, as an `input_image`. Without the parameter there is no `look` |
 | Date and time | Each session adds today's date and the time in Spain (Europe/Madrid) to both models' instructions. The models do not know the date by themselves |
 | Audio | 16-bit PCM at 16 kHz both ways, the robot's own rate |
 | Instructions | In Spanish: always speak Spanish, short answers, hand off what needs a search |
 | Delegation | `gpt-6-luna` through Responses, with web search. Add its tools in `SESSION.delegation.responses.tools` in `src/index.js` |
 | Second Brain | With the `BRAIN` binding, `gpt-6-luna` also gets `brain_ask`. See below |
 
-From the robot, the Worker passes only audio (`session.input_audio.append`) and `session.close`. To the robot, it passes everything except the delegated model's own events (`response.event`). They are big, and the robot does not need them.
+From the robot, the Worker passes only audio (`session.input_audio.append`) and `session.close` to OpenAI. It keeps `robot.image` for `look`. To the robot, it passes everything except the delegated model's own events (`response.event`). They are big, and the robot does not need them.
 
 ## Second Brain
 
@@ -69,4 +70,5 @@ cd workers/talk-key && npx wrangler deploy
 - The robot token is in the firmware. Someone with the robot (or its flash) can open talks, and each talk costs money. To stop it, change `ROBOT_TOKEN`.
 - Cloudflare's bot check blocks some clients (Python's `urllib` got error 1010). The ESP32's clients and curl get through.
 - The Worker stays in the middle for the whole talk, which adds a little delay.
+- `look` takes a picture only when `gpt-6-luna` calls it, and its instructions say to call it only when the person asks. A web page found in a search could still try to make it call `look`. The picture goes only to OpenAI, and the board shows "Looking..." while the camera works. To turn it off, build the firmware without `camera=1`.
 - What `brain_ask` returns goes to OpenAI and the robot says it aloud. Anyone who can start a talk can ask. `gpt-6-luna` also searches the web, so a web page could try to make it ask the Second Brain and repeat the answer in a search. To turn it off, remove the binding and deploy.

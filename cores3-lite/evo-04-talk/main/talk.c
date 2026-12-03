@@ -33,6 +33,7 @@
 //   POST /talk?start=1|stop=1  open or end a talk (token needed)
 //   POST /talk?test=lanes      a 1 kHz tone: the level and delay on each input
 //   POST /talk?test=aec        6 s of noise bursts: how much echo is left
+//   POST /talk?test=look       04-talk: send a picture now, as the look tool does
 //   POST /talk?delay=N         reference delay in samples (the tone test
 //                              sets it from what it measures)
 //   POST /talk?send=aec|mic    send the cleaned sound, or microphone a as it is
@@ -62,6 +63,7 @@
 #include "sdkconfig.h"
 #include "tr_board.h"
 #include "tr_ota.h"
+#include "look.h"
 
 static const char *TAG = "talk";
 
@@ -144,6 +146,11 @@ static volatile float level;                        // the robot's voice, 0..1
 static volatile float mic_level;                    // 04-talk: your voice, 0..1, cleaned
 static volatile bool thinking;                      // 04-talk: gpt-6-luna is on a task
 static char voice_name[16] = "vesper";              // 04-talk: for the next talk
+static volatile bool looking;                       // 04-talk: taking a picture for look
+static TaskHandle_t look_task_h;                    // 04-talk: takes and sends it
+static volatile bool look_hold = true;              // 04-talk: pause the audio for it (tests)
+static volatile int pictures;                       // 04-talk: pictures sent
+static char look_error[48];                         // 04-talk: the last picture's error
 static volatile float rms_in[4], rms_play, rms_out; // over the last second
 static volatile int frames10, aec_us, io_us;        // frames per 10 s, times per frame
 static volatile int answers, delegations, deltas, sent_msgs, overruns, skips, gaps;
@@ -450,6 +457,12 @@ static void on_message(char *msg, int len)
             heard_at = esp_timer_get_time();
             words(heard, sizeof(heard), t, "you");
         }
+    } else if (strcmp(type, "robot.capture") == 0) {
+        // 04-talk: gpt-6-luna wants a picture (the look tool, in the Worker).
+        ESP_LOGI(TAG, "picture asked");
+        if (look_task_h) {
+            xTaskNotifyGive(look_task_h);
+        }
     } else if (strcmp(type, "session.delegation.created") == 0) {
         delegations++;
         thinking = true; // 04-talk
@@ -517,7 +530,8 @@ static void session_task(void *arg)
         // 04-talk: the voice goes in the URL; the Worker takes only names
         // from its own list. A voice is fixed for the whole session.
         static char uri[160];
-        snprintf(uri, sizeof(uri), "%s?voice=%s", CONFIG_TALK_URL, voice_name);
+        // camera=1: this board can send pictures (the look tool).
+        snprintf(uri, sizeof(uri), "%s?voice=%s&camera=1", CONFIG_TALK_URL, voice_name);
         const esp_websocket_client_config_t cfg = {
             .uri = uri,
             .headers = header,
@@ -595,6 +609,106 @@ static void send_task(void *arg)
         xSemaphoreGive(ws_lock);
     }
 }
+// 04-talk: on robot.capture, one picture to the Worker as
+// {"type":"robot.image","jpeg":"<base64>"}, or {"type":"robot.image","error":...}.
+// It runs at low priority, so the audio goes first; the echo canceller may
+// miss a few frames while the JPEG is made.
+static bool send_image(const char *json, size_t len)
+{
+    bool sent = false;
+    xSemaphoreTake(ws_lock, portMAX_DELAY);
+    if (ws && esp_websocket_client_is_connected(ws)) {
+        sent = esp_websocket_client_send_text(ws, json, len, pdMS_TO_TICKS(5000)) >= 0;
+    }
+    xSemaphoreGive(ws_lock);
+    return sent;
+}
+
+// 04-talk: the camera gives no frames while the audio (I2S) runs. Measured
+// on the board on 2026-12-03, in the Talk app with no talk: with the audio
+// paused, a 640 x 480 frame every 99 ms; with it running, none in 4 s. So the
+// audio pauses for the picture (about 1.5 s, while gpt-6-luna works and nobody
+// speaks), as talk_suspend() does, but the talk stays open.
+static void audio_hold(bool hold)
+{
+    if (hold) {
+        want_suspend = true;
+        for (int i = 0; i < 20 && !is_suspended; i++) {
+            vTaskDelay(pdMS_TO_TICKS(10));
+        }
+        tr_audio_pause(true);
+    } else {
+        tr_audio_pause(false); // same rate, volume and gain as before
+        want_suspend = false;
+        xSemaphoreGive(resume_sem);
+    }
+}
+
+static void look_task(void *arg)
+{
+    for (;;) {
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        looking = true;
+        snprintf(look_error, sizeof(look_error), "taking...");
+        const int64_t t0 = esp_timer_get_time();
+        uint8_t *jpg = NULL;
+        size_t len = 0;
+        // The camera driver needs some internal RAM (DMA); with too little,
+        // say so instead of failing inside it.
+        esp_err_t err = ESP_ERR_NO_MEM;
+        if (heap_caps_get_free_size(MALLOC_CAP_INTERNAL) >= 20 * 1024) {
+            if (look_hold) {
+                audio_hold(true);
+            }
+            err = look_capture(&jpg, &len);
+            if (look_hold) {
+                audio_hold(false);
+            }
+        }
+        char *msg = NULL;
+        size_t msg_len = 0;
+        if (err == ESP_OK) {
+            static const char head[] = "{\"type\":\"robot.image\",\"jpeg\":\"";
+            const size_t b64 = (len + 2) / 3 * 4;
+            msg = heap_caps_malloc(sizeof(head) + b64 + 4, MALLOC_CAP_SPIRAM);
+            size_t out = 0;
+            if (msg) {
+                memcpy(msg, head, sizeof(head) - 1);
+                mbedtls_base64_encode((unsigned char *)msg + sizeof(head) - 1, b64 + 1, &out, jpg,
+                                      len);
+                msg_len = sizeof(head) - 1 + out;
+                memcpy(msg + msg_len, "\"}", 2);
+                msg_len += 2;
+            } else {
+                err = ESP_ERR_NO_MEM;
+            }
+        }
+        free(jpg);
+        if (err == ESP_OK) {
+            if (send_image(msg, msg_len)) {
+                pictures++;
+            } else {
+                snprintf(look_error, sizeof(look_error), "not sent (%u bytes)", (unsigned)msg_len);
+            }
+            ESP_LOGI(TAG, "picture sent: %u bytes in %lld ms", (unsigned)msg_len,
+                     (esp_timer_get_time() - t0) / 1000);
+        } else {
+            char e[96];
+            const int n =
+                snprintf(e, sizeof(e), "{\"type\":\"robot.image\",\"error\":\"camera: %s\"}",
+                         esp_err_to_name(err));
+            send_image(e, n);
+            snprintf(look_error, sizeof(look_error), "%s", esp_err_to_name(err));
+            ESP_LOGW(TAG, "no picture: %s", esp_err_to_name(err));
+        }
+        heap_caps_free(msg);
+        if (err == ESP_OK && strcmp(look_error, "taking...") == 0) {
+            look_error[0] = 0;
+        }
+        looking = false;
+    }
+}
+
 // ---------------------------------------------------------------------------
 
 esp_err_t talk_start(void)
@@ -653,6 +767,9 @@ esp_err_t talk_start(void)
     // 03-apps: the stacks of the two tasks that need no speed in PSRAM, to
     // keep internal RAM for the AEC and TLS.
     xTaskCreatePinnedToCoreWithCaps(send_task, "send", 4096, NULL, 5, NULL, 0, MALLOC_CAP_SPIRAM);
+    // 04-talk: the look task, low priority; its stack in PSRAM (it writes no flash).
+    xTaskCreatePinnedToCoreWithCaps(look_task, "look", 6144, NULL, 2, &look_task_h, 1,
+                                    MALLOC_CAP_SPIRAM);
     xTaskCreatePinnedToCoreWithCaps(session_task, "talk", 6144, NULL, 4, &session, tskNO_AFFINITY,
                                     MALLOC_CAP_SPIRAM);
     started = true;
@@ -740,6 +857,11 @@ bool talk_hearing(void)
     return state == T_OPEN && live && mic_level > 0.08f;
 }
 
+bool talk_looking(void)
+{
+    return looking;
+}
+
 bool talk_thinking(void)
 {
     return state == T_OPEN && thinking;
@@ -825,6 +947,8 @@ esp_err_t talk_get(httpd_req_t *req)
     if (n >= (int)sizeof(text)) {
         n = sizeof(text) - 1;
     }
+    n = append(text, sizeof(text), n, "pictures sent (look): %d%s%s; last: %s\n", pictures,
+               look_error[0] ? ", last error: " : "", look_error, look_info());
     if (env_n > 0 && test == TEST_NONE) {
         n = append(text, sizeof(text), n, "last test: onset delay per input (samples):");
         for (int l = 0; l < 4; l++) {
@@ -887,7 +1011,16 @@ esp_err_t talk_post(httpd_req_t *req)
         if (httpd_query_key_value(query, "gain", value, sizeof(value)) == ESP_OK) {
             tr_audio_gain((float)atof(value));
         }
-        if (httpd_query_key_value(query, "test", value, sizeof(value)) == ESP_OK) {
+        if (httpd_query_key_value(query, "test", value, sizeof(value)) == ESP_OK &&
+            strcmp(value, "look") == 0) {
+            // 04-talk: a picture now, as if gpt-6-luna had asked (during a talk).
+            look_hold = httpd_query_key_value(query, "hold", value, sizeof(value)) != ESP_OK ||
+                        value[0] != '0';
+            if (look_task_h && started) {
+                xTaskNotifyGive(look_task_h);
+                vTaskDelay(pdMS_TO_TICKS(4000));
+            }
+        } else if (httpd_query_key_value(query, "test", value, sizeof(value)) == ESP_OK) {
             if (talk_start() == ESP_OK && state == T_OFF) {
                 start_test(strcmp(value, "aec") == 0 ? TEST_BURSTS : TEST_TONE);
                 const int ms = strcmp(value, "aec") == 0 ? 6500 : 2500;

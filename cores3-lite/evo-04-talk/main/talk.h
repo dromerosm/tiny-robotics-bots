@@ -28,6 +28,8 @@ float talk_level(void);
 // while gpt-6-luna works on a task (from its start to the first words).
 bool talk_hearing(void);
 bool talk_thinking(void);
+// 04-talk: true while it takes a picture for gpt-6-luna (the look tool).
+bool talk_looking(void);
 // 04-talk: the GPT-Live voice for the next talk (a name from voices.c). The
 // voice cannot change during a talk.
 void talk_set_voice(const char *name);
