@@ -49,7 +49,14 @@ gpt-live-1.1 often says something ("vale, miro…") while luna already asks for 
 
 The board asks for the tool with `?camera=1`, so StackChan's talks have no `look`. The camera is on only for that one picture, never as video. While it works, the knight narrows its eyes and the screen says "Looking...". The picture goes to OpenAI and is not kept.
 
-**The camera and the audio.** On this board the camera gives no frames while the audio (I2S) runs. In the Talk app with no talk, a frame came every 99 ms with the audio paused, and none in 4 s with it running. The camera must also *start* with the audio paused: started with the audio on, it gave no frames even after the audio stopped. So the board pauses the audio only from the camera's start to the frame it keeps, and the talk stays open. In three pictures in a live talk the audio was off for 1.1, 1.3 and 2.1 s (camera start about 350 ms, then 5 frames to let the exposure settle). The JPEG (about 800 ms) is made after the audio is back. Its copy task (esp32-camera's `cam_task`) also runs on core 1, away from Wi-Fi: on core 0, a picture in a live talk took more than 15 s even with the audio paused. tr_board's camera (`tr_cam_start`) is 320 × 240 and StackChan uses it as it is, so `look.c` starts the same camera with the same pins at the GC0308's full size, only for the picture.
+**The camera and the audio.** On this board the camera gives no frames while the audio (I2S) runs. In the Talk app with no talk, a frame came every 99 ms with the audio paused, and none in 4 s with it running. The camera must also *start* with the audio paused: started with the audio on, it gave no frames even after the audio stopped. So the board pauses the audio only from the camera's start to the frame it keeps, and the talk stays open. In three pictures in a live talk the audio was off for 1.1, 1.3 and 2.1 s (camera start about 350 ms, then 5 frames to let the exposure settle). The JPEG (about 800 ms) is made after the audio is back. Its copy task (esp32-camera's `cam_task`) also runs on core 1, away from Wi-Fi: on core 0, a picture in a live talk took more than 15 s even with the audio paused. **Brightness.** In a dim room the GC0308 reaches the driver's longest exposure (480 lines), so the picture stays dark whatever the exposure target. Two things help, both in `look.c`:
+
+- **Always:** before the JPEG, the levels are stretched in software (0.5 % of the pixels black and 0.5 % white, by at most 4 times so noise does not grow too much), with a gamma of 0.8. It takes about 160 to 190 ms, with the audio already back.
+- **Only in the dark** (the light sensor under 30 lux): the auto exposure may go up to 1440 lines, with a higher target. Frames are slower, so the audio is off longer: 3.1 s in the menu, and 4.8 s in one live talk where a frame was lost.
+
+In a dim room (4 lux) on 2026-12-03 the mean brightness went from 75 to 110 (of 255). `GET /look.jpg?ae=&exp=&settle=` sets them by hand for tests, and `auto` sets them back.
+
+tr_board's camera (`tr_cam_start`) is 320 × 240 and StackChan uses it as it is, so `look.c` starts the same camera with the same pins at the GC0308's full size, only for the picture.
 
 Checked on 2026-12-03:
 - The Worker with a test client acting as the board: it asked for a picture, got one with large text, and the answer was "Veo un cartel blanco que pone «HOLA» en rojo y «MUNDO 42» en azul".
@@ -83,7 +90,7 @@ The folder holds `skin.json` and PNG files: `base.png` (320 × 240, with the eye
 | `GET /photos`, `POST /photos?n=0` | The slideshow photos, as in 03-apps (`photos.sh`) |
 | `GET /talk`, `POST /talk` | The talk's state and tests, as in 03-apps. `GET /talk` also shows the pictures sent and the time of each step of the last one |
 | `POST /talk?test=look` | Token needed. A picture now, as `look` takes it. It answers at once; `GET /talk` shows the result (`&hold=0` keeps the audio running, to see the problem above) |
-| `GET /look.jpg` | Token needed. A test picture at 640 × 480, from the menu (not with the Talk app open: the audio is running) |
+| `GET /look.jpg` | Token needed. A test picture at 640 × 480, from the menu (not with the Talk app open: the audio is running). `?ae=-2..2`, `?exp=<lines>`, `?settle=<frames>` for tests; `auto` for the normal choice |
 | `POST /ui?tap=x,y` or `?swipe=left\|right` | Token needed. A touch, for tests |
 | `GET /screen.jpg` | Token needed. What the apps last drew |
 | `GET /power`, `POST /power?off=1` | The AXP2101, and turning the board off |
