@@ -71,5 +71,5 @@ Pinned in `versions.env`: esp-emu and the ESP-IDF Docker image. To update, chang
 
 ## Limits
 
-- The emulator supports ESP32-S3, not the original ESP32. For BALA2 Fire, see [`bala2-fire/emulator`](../../bala2-fire/emulator/README.md) (Espressif's QEMU, native and in the browser).
+- The emulator supports ESP32-S3, not the original ESP32. For BALA2 Fire, see [`bala2-fire/emulator`](../../bala2-fire/emulator/README.md) (Espressif's QEMU, native only; the site's browser emulator runs BALA2 Fire on esp-emu).
 - It does not model StackChan's board: no screen, servos, camera or real sensors. `--i2c-dev PORT:ADDR[,fill=0xNN][,reg=REG=VAL]` adds a simple I2C device that stores what you write and can start with preset registers, which helps firmware get past init. `run-cores3.sh` sets them up for you.
