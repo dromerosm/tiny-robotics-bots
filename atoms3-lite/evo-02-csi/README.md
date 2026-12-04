@@ -68,7 +68,7 @@ What we learned:
 - **Any walking shows up**, wherever it is in the room: above 45 in 94% of the seconds.
 - **Sitting still at the desk shows up too**, as a steady 50 to 55, well above the empty room. The Atom and the router are only 50 cm apart, so the strongest paths of the signal stay around the desk. A person sitting there is in those paths, and breathing moves the body a little.
 - **Standing still far from the desk does not show up.** It reads 31, the same as the empty room.
-- So today a score above 45 for a few seconds means: someone is moving, or someone is near the router. A person who stays still elsewhere is invisible. Moving the Atom away from the router (a longer link across the room) may change that; it is worth a test.
+- So today a high score for a few seconds means: someone is moving, or someone is near the router. A person who stays still elsewhere is invisible. Moving the Atom away from the router (a longer link across the room) may change that; it is worth a test.
 
 ### Third run: the Atom 2 m from the router
 
@@ -85,7 +85,21 @@ The same test, with the Atom moved across the room, about 2 m from the router.
 - **Sitting still at the desk no longer shows up.** The router is under the desk, and with the Atom 2 m away the body is no longer in the short path between them.
 - **The empty room read higher than a person sitting at the desk.** Just before the test, with the person at the desk, it read 33. When they left, it rose to about 42 and stayed there for the whole minute, until they came back. The person waited far from the door. We do not know the cause. Maybe a neighbour on the other side of the wall near the Atom, maybe a door or a device. A longer run will tell.
 
-To do next: a long empty-room run (for example 10 minutes, to catch the fridge, the neighbours and other noise, and to explain the third run), the same tests in another room, and a person sitting still away from the router.
+### Ten minutes of empty room
+
+Right after the third run, with the Atom still 2 m from the router, the room stayed empty for 10 minutes (600 scores, 100 frames per second, none lost):
+
+| Min | p10 | Median | p90 | p99 | Max |
+| --- | --- | --- | --- | --- | --- |
+| 27.3 | 28.2 | 28.7 | 29.3 | 32.5 | 36.4 |
+
+Each minute had a median between 28.6 and 29.0, and the signal stayed at -45 dBm. Not one second went above 40.
+
+So the steady 43 of the third run was not the room itself. Something was there during that minute only: the signal then was 8 dB weaker (-53 dBm), which fits a body or a door in the path. A neighbour behind the wall is still possible.
+
+**A first rule:** with this setup, a score above 40 for a few seconds means someone is moving in the room, or (with the Atom near the router) someone is at the desk. In 10 minutes of empty room it never happened.
+
+To do next: the same tests in another room, and a person sitting still away from the router.
 
 ## Limits
 
