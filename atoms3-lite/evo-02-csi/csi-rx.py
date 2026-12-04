@@ -44,8 +44,13 @@ def main():
 
     # The Atom sends to the address the request came from, and only over IPv4.
     ip = socket.getaddrinfo(a.host, 80, socket.AF_INET)[0][4][0]
+    # Listen only on the address this computer uses to reach the Atom.
+    probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    probe.connect((ip, 80))
+    local = probe.getsockname()[0]
+    probe.close()
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    sock.bind(("", a.port))
+    sock.bind((local, a.port))
     sock.settimeout(1.0)
     print(ask(ip, a.port, token))
 

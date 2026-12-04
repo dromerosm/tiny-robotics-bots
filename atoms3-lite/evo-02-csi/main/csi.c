@@ -89,10 +89,9 @@ static void on_csi(void *ctx, wifi_csi_info_t *info)
         .rssi = info->rx_ctrl.rssi,
         .channel = info->rx_ctrl.channel,
     };
-    memcpy(f.buf, info->buf, CSI_LEN);
-    if (info->first_word_invalid) {
-        memset(f.buf, 0, 4);
-    }
+    // The first 4 bytes may be invalid (a hardware limit): then leave them 0.
+    int skip = info->first_word_invalid ? 4 : 0;
+    memcpy(f.buf + skip, info->buf + skip, CSI_LEN - skip);
     if (xQueueSend(queue, &f, 0) != pdTRUE) {
         dropped++;
     }
