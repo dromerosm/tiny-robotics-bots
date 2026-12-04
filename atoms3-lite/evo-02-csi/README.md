@@ -70,7 +70,22 @@ What we learned:
 - **Standing still far from the desk does not show up.** It reads 31, the same as the empty room.
 - So today a score above 45 for a few seconds means: someone is moving, or someone is near the router. A person who stays still elsewhere is invisible. Moving the Atom away from the router (a longer link across the room) may change that; it is worth a test.
 
-To do next: a long empty-room run (for example 10 minutes, to catch the fridge, the neighbours and other noise), the same tests in another room, and a person sitting still away from the router.
+### Third run: the Atom 2 m from the router
+
+The same test, with the Atom moved across the room, about 2 m from the router.
+
+| Phase | Atom 50 cm away | Atom 2 m away |
+| --- | --- | --- |
+| Room empty | 31 (max 34) | 43 (40 to 51, steady) |
+| Sit still at the desk | 53 | 32 |
+| Walk around the room | 104 (94% above 45) | 63 (87% above 45) |
+| Stand still at the far end | 31 | 31 |
+
+- **Walking still shows up**, a little weaker.
+- **Sitting still at the desk no longer shows up.** The router is under the desk, and with the Atom 2 m away the body is no longer in the short path between them.
+- **The empty room read higher than a person sitting at the desk.** Just before the test, with the person at the desk, it read 33. When they left, it rose to about 42 and stayed there for the whole minute, until they came back. The person waited far from the door. We do not know the cause. Maybe a neighbour on the other side of the wall near the Atom, maybe a door or a device. A longer run will tell.
+
+To do next: a long empty-room run (for example 10 minutes, to catch the fridge, the neighbours and other noise, and to explain the third run), the same tests in another room, and a person sitting still away from the router.
 
 ## Limits
 
