@@ -42,31 +42,35 @@ curl -m 300 -H "X-Token: <token>" --data-binary @atoms3-lite/evo-02-csi/build/cs
 
 ## First tests
 
-On the Atom on 2026-12-04, about 2 m from the router at -43 dBm:
+On the Atom on 2026-12-04, in a room with a desk. The router is under the desk, and the Atom is on the desk, about 50 cm from it. The signal at the Atom is about -45 dBm.
 
 - 100 to 107 frames per second, none dropped on the Atom, none lost over UDP
-- the room still, before the walk test: the score stays at 31 to 33
+- the room still: the score stays at 30 to 33
 
-### Walk test
+### Walk tests
 
-One person, with spoken cues from the computer, about 3 minutes. The motion score once a second (median, and the 10th and 90th percentiles):
+One person, with spoken cues from the computer. The motion score once a second: the median, the 10th and 90th percentiles, and the share of seconds above 45.
 
-| Phase | Time | Median | p10 | p90 |
-| --- | --- | --- | --- | --- |
-| Room empty | 40 s | 35 | 31 | 195 |
-| Sit still near the Atom | 40 s | 152 | 81 | 221 |
-| Walk around the room | 40 s | 70 | 36 | 182 |
-| Walk between the Atom and the router | 30 s | 101 | 56 | 227 |
-| Stand still | 20 s | 56 | 35 | 147 |
+Second run, with cleaner phases:
+
+| Phase | Time | Median | p10 | p90 | Above 45 |
+| --- | --- | --- | --- | --- | --- |
+| Room empty | 60 s | 31 | 30 | 32 | 0% |
+| Sit still at the desk, over the router | 40 s | 53 | 50 | 96 | 100% |
+| Walk around the room, past the desk | 40 s | 104 | 55 | 247 | 94% |
+| Stand still at the far end of the room | 30 s | 31 | 29 | 43 | 6% |
+
+The first run had a shorter empty phase (40 s) with the person passing the Atom in it. Sitting at the desk gave a median of 152, and walking a median of 70.
 
 What we learned:
 
-- **A quiet empty room is very flat:** 30 to 33, second after second. In the empty phase there were two bursts of 160 to 240, each a few seconds long. We think they were the person leaving late and coming back early, walking past the Atom.
-- **A person in the room lifts the score** above 50 almost all the time: 98% of the seconds sitting still, 94% walking between the Atom and the router, 74% walking around the room.
-- **The score does not tell moving from still.** Sitting still next to the Atom gave the highest score of all. The body is close to the antenna, so breathing and small moves change the signal a lot. Walking far from the line between the Atom and the router changes it less.
-- So today the score is a **presence** signal, not a motion signal. A first rule: above 45 for a few seconds means someone is there.
+- **An empty room is very flat:** 30 to 34 for a whole minute.
+- **Any walking shows up**, wherever it is in the room: above 45 in 94% of the seconds.
+- **Sitting still at the desk shows up too**, as a steady 50 to 55, well above the empty room. The Atom and the router are only 50 cm apart, so the strongest paths of the signal stay around the desk. A person sitting there is in those paths, and breathing moves the body a little.
+- **Standing still far from the desk does not show up.** It reads 31, the same as the empty room.
+- So today a score above 45 for a few seconds means: someone is moving, or someone is near the router. A person who stays still elsewhere is invisible. Moving the Atom away from the router (a longer link across the room) may change that; it is worth a test.
 
-To do next: more empty-room time (the 40 s were too short to trust), the same test in another room, and a person still but far from the Atom.
+To do next: a long empty-room run (for example 10 minutes, to catch the fridge, the neighbours and other noise), the same tests in another room, and a person sitting still away from the router.
 
 ## Limits
 
