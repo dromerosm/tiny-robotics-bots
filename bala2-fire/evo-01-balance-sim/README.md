@@ -27,7 +27,7 @@ Output: `out/bala2-fire-evo-01-balance-sim-esp32.bin`
 ## Run it
 
 - **Robot:** `esptool --chip esp32 write-flash 0x0 out/bala2-fire-evo-01-balance-sim-esp32.bin`, then open a serial monitor at 115200 baud. The motors do not move: everything is simulated.
-- **Browser:** open https://robotics.diegoromero.es/emulator/, pick **ESP32 · BALA2 Fire** and drop the `.bin`. It runs in QEMU, inside your browser.
+- **Browser:** open https://robotics.diegoromero.es/emulator/, pick **BALA2 Fire · ESP32** and drop the `.bin`. It runs in Espressif's ESP Emulator, inside your browser.
 - **QEMU:** with ESP-IDF installed, run `idf.py -C bala2-fire/evo-01-balance-sim qemu monitor`. See [Espressif's QEMU guide](https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-guides/tools/qemu.html).
 
 ## Expected output
@@ -48,7 +48,7 @@ t=  5.21 s  tilt= -0.02 deg  rate=  -2.52 deg/s  wheel accel= -0.05 m/s^2
 I (...) balance: balanced at t=6.13 s
 ```
 
-This is the output of the release image in QEMU, the same engine the browser emulator uses. On the robot the numbers should match closely, because the ESP32 does the same float math.
+This is the output of the release image in QEMU. On the robot the numbers should match closely, because the ESP32 does the same float math.
 
 ## Tuning
 

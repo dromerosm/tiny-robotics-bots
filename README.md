@@ -29,7 +29,7 @@ Each device folder has a README with a status table: every evo, what it does, wh
 | Device | Controller | Chip | Evos | Runs now | Emulator |
 | --- | --- | --- | --- | --- | --- |
 | [StackChan](stackchan) | StackChan Core (CoreS3) | ESP32-S3 | 15 | evo-17-motion | Yes, in the [browser](https://robotics.diegoromero.es/emulator/) and with native `esp-emu` |
-| [BALA2 Fire](bala2-fire) | M5Stack Fire | ESP32 | 6 | not checked | Yes, in the [browser](https://robotics.diegoromero.es/emulator/) (QEMU) and with [Espressif QEMU](https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-guides/tools/qemu.html) |
+| [BALA2 Fire](bala2-fire) | M5Stack Fire | ESP32 | 6 | not checked | Yes, in the [browser](https://robotics.diegoromero.es/emulator/) (ESP Emulator) and with [Espressif QEMU](https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-guides/tools/qemu.html) |
 | [CoreS3 Lite](cores3-lite) (spare controller) | CoreS3 Lite | ESP32-S3 | 4 | evo-04-talk | Not yet |
 | [StickS3](sticks3) (spare controller: StackChan's remote) | StickS3 | ESP32-S3 | 2 | evo-02-remote | No |
 | [AtomS3 Lite](atoms3-lite) (spare controller) | AtomS3 Lite | ESP32-S3 | 0 | nothing yet | Yes, with native `esp-emu` |
@@ -166,13 +166,13 @@ On every push and pull request, CI:
 
 1. checks C formatting (`clang-format` 18.1.8),
 2. runs the host unit tests,
-3. tests the virtual parts and builds them to WebAssembly when `parts/` changes, and checks the QEMU WebAssembly build for BALA2 Fire (cached until its recipe changes),
+3. tests the virtual parts and builds them to WebAssembly when `parts/` changes,
 4. builds the evos the change touches, with the pinned ESP-IDF image,
 5. runs each of those evos that has a `smoke.env` in `esp-emu` and checks its output (it skips the chips esp-emu does not support).
 
 So CI stays fast for small changes. [`scripts/changed-evos.sh`](scripts/changed-evos.sh) picks the evos. A change inside one evo builds only that evo. A change to the docs builds nothing. A change to something shared (`components/`, `scripts/`, `tools.env`, the workflows) builds them all. A run started by hand from the Actions tab also builds them all, and so does every release.
 
-Tagged releases (`v*`) publish every firmware image (`<device>-evo-NN-<function>-<chip>.bin`), the virtual parts (`.wasm`), QEMU for the browser (`qemu-esp32-wasm.tar.gz`), [LICENSE](LICENSE), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and SHA-256 checksums on the [Releases](https://github.com/dromerosm/tiny-robotics-bots/releases) page.
+Tagged releases (`v*`) publish every firmware image (`<device>-evo-NN-<function>-<chip>.bin`), the virtual parts (`.wasm`), [LICENSE](LICENSE), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and SHA-256 checksums on the [Releases](https://github.com/dromerosm/tiny-robotics-bots/releases) page.
 
 ## Contributing
 

@@ -1,6 +1,6 @@
 # BALA2 Fire emulator
 
-Run firmware for the classic ESP32 (the ESP32-D0WDQ6 in BALA2 Fire's M5Stack Fire) without the robot. It uses Espressif's QEMU, with our own `bala2-fire` machine: the chip plus the robot around it (buttons, IMU, motor base, power chip, and a model of how the robot moves). It runs natively, under Node, or in the browser as WebAssembly. On the site, the emulator page (https://robotics.diegoromero.es/emulator/) runs it in the browser: pick **BALA2 Fire · ESP32**.
+Run firmware for the classic ESP32 (the ESP32-D0WDQ6 in BALA2 Fire's M5Stack Fire) without the robot. It uses Espressif's QEMU, with our own `bala2-fire` machine: the chip plus the robot around it (buttons, IMU, motor base, power chip, and a model of how the robot moves). It runs natively, or as WebAssembly under Node. The site no longer uses it: since 2026-12-04 its emulator page (https://robotics.diegoromero.es/emulator/) runs BALA2 Fire on Espressif's ESP Emulator, with the `bala2` part from [`parts/`](../../parts).
 
 Only the scripts live in git. Everything they create goes to `.work/`, which is ignored.
 
@@ -17,7 +17,6 @@ Only the scripts live in git. Everything they create goes to `.work/`, which is 
 ./build-native.sh      # build native QEMU (Linux, in Docker), as a baseline
 ./run-native.sh        # run hello_world in native QEMU
 ./build-wasm.sh        # build QEMU as WebAssembly (about 10 minutes the first time)
-./package-release.sh   # pack it into .work/release/qemu-esp32-wasm.tar.gz, as a release does
 ./run-wasm-node.sh     # run hello_world in the WebAssembly QEMU, under Node
 ```
 
@@ -34,9 +33,9 @@ With `PORT`, native QEMU gives the firmware a network. QEMU has no Wi-Fi radio f
 PORT=8099 ./run-native.sh balance-net 600
 ```
 
-Only TCP is passed on. The browser version has no network. The BALA2 firmware with this card is the `qemu` variant of [evo-06-balance](../evo-06-balance).
+Only TCP is passed on. The WebAssembly version has no network. The BALA2 firmware with this card is the `qemu` variant of [evo-06-balance](../evo-06-balance).
 
-`MACHINE=bala2-fire` runs our robot machine instead of Espressif's plain `esp32` machine, as the site does:
+`MACHINE=bala2-fire` runs our robot machine instead of Espressif's plain `esp32` machine:
 
 ```bash
 MACHINE=bala2-fire ./run-native.sh balance 60
@@ -66,7 +65,7 @@ The model of how the robot moves comes from `sim_step()` in [evo-06-balance](../
 
 QEMU properties (with `qom-get` and `qom-set`, over QMP or the monitor): on `/machine`, `button-a`, `button-b` and `button-c`; on `/machine/bala2`, `held`, `hold-angle` (degrees), `push` (degrees per second), `status` (the state as JSON) and the model's numbers (`body-l`, `couple`, `motor-tau`, `motor-delay-ms`, `m-s-per-pwm`); on `/machine/power`, `battery` and `charging`.
 
-**Time.** For firmware built with ESP-IDF 5 or newer, the site runs QEMU with `-icount shift=3,align=on`: emulated time comes from the instructions run, not from the computer's clock. On a slow computer the robot is slower, but its firmware never sees a late control loop. Without it, 06-balance often stopped with "loop late". Two changes in our QEMU make this work for an ESP32. With icount, both cores share one host thread. A core that waits for the other (ESP-IDF's DPORT access stall) could use up to 50 ms of emulated time each time; the time slice is now 50 µs. And when both cores are idle, emulated time never jumps past the next timer, even if the host thread wakes up late.
+**Time.** For firmware built with ESP-IDF 5 or newer, run QEMU with `-icount shift=3,align=on`: emulated time comes from the instructions run, not from the computer's clock. On a slow computer the robot is slower, but its firmware never sees a late control loop. Without it, 06-balance often stopped with "loop late". Two changes in our QEMU make this work for an ESP32. With icount, both cores share one host thread. A core that waits for the other (ESP-IDF's DPORT access stall) could use up to 50 ms of emulated time each time; the time slice is now 50 µs. And when both cores are idle, emulated time never jumps past the next timer, even if the host thread wakes up late.
 
 **The I2C controller.** M5Stack's `bala2.bin` uses an old Arduino I2C driver that starts a transfer with an empty FIFO and fills it from the interrupt. QEMU ran the whole command list at once and aborted. The controller now waits for the CPU to fill or drain the FIFO, as the chip does. This also fixes the stock `esp32` machine.
 
@@ -79,19 +78,15 @@ QEMU properties (with `qom-get` and `qom-set`, over QMP or the monitor): on `/ma
 
 `PHYS="body-l=0.07 couple=0.3"` tries other model numbers. `tests/sample_pcs.py` samples both cores' program counters, to find where a firmware waits.
 
-## In the browser
+## WebAssembly
 
-`build-wasm.sh` writes the build to `.work/wasm/`. `package-release.sh` packs it into one file, `qemu-esp32-wasm.tar.gz`, with the ESP32 ROMs, QEMU's license (`COPYING`) and `SOURCE.txt` (the exact source commit and the build recipe).
+`build-wasm.sh` writes the build to `.work/wasm/`, and `run-wasm-node.sh` runs it under Node. Releases no longer ship it, and CI no longer builds it.
 
-Each release of this repo ships that file, listed in `SHA256SUMS`. CI builds it too, with a cache that only rebuilds when `versions.env` or `build-wasm.sh` changes. The website takes the file from a release and serves it at `/emulator/qemu/`, so it never builds QEMU itself.
-
-The page needs cross-origin isolation, because QEMU uses threads. It sends `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`. It works in recent Chrome, Edge, Firefox and Safari.
-
-We first used `COEP: credentialless`, but Safari does not support it. Safari ignored the header, the page was not isolated, and QEMU did not start. With `require-corp`, every external file on the page must send CORP or CORS headers. The M5Stack images do not, so the emulator page shows the Components menu without them.
+Until 2026-12-04, each release had a `qemu-esp32-wasm.tar.gz` file and the site ran it in the browser. That needed cross-origin isolation (COOP and COEP headers), because QEMU uses threads. The ESP Emulator needs no threads and no isolation, so the site dropped QEMU.
 
 ## Versions
 
-Pinned in `versions.env`. The QEMU source is our public fork [dromerosm/eink-qemu](https://github.com/dromerosm/eink-qemu) of [eink-qemu](https://github.com/serialx/eink-qemu), at a fixed commit of branch `bala2-fire-devices`. It is upstream QEMU 11.1.2 with Espressif's ESP32 models and Kohei Tokunaga's WebAssembly backend ([qemu-wasm](https://github.com/ktock/qemu-wasm)), plus our changes above. QEMU is GPLv2: the release file carries the license, the exact source link and a list of our changes (`SOURCE.txt`), and the site serves them in `/emulator/qemu/`. Push a new commit to the fork before a release builds it.
+Pinned in `versions.env`. The QEMU source is our public fork [dromerosm/eink-qemu](https://github.com/dromerosm/eink-qemu) of [eink-qemu](https://github.com/serialx/eink-qemu), at a fixed commit of branch `bala2-fire-devices`. It is upstream QEMU 11.1.2 with Espressif's ESP32 models and Kohei Tokunaga's WebAssembly backend ([qemu-wasm](https://github.com/ktock/qemu-wasm)), plus our changes above. QEMU is GPLv2.
 
 To work on the fork, change `.work/src/qemu` (a checkout of the fork) and build it as it is with `QEMU_LOCAL=1 ./build-native.sh` or `QEMU_LOCAL=1 ./build-wasm.sh`. Without `QEMU_LOCAL`, the scripts check out the pinned commit and overwrite that tree.
 
@@ -103,6 +98,5 @@ To work on the fork, change `.work/src/qemu` (a checkout of the fork) and build 
 - PSRAM is 4 MB, not 8 MB. The ESP32 only maps 4 MB directly; the rest needs the himem API.
 - The chip reports silicon revision v0.0.
 - WebAssembly is slower than native. Boot to `app_main` takes about 1 second, but heavy flash work (like formatting a FAT partition) can be 10 times slower.
-- The browser version shows no CPU cores, GPIO or speed. With icount the robot runs a little slower than real time: about 0.7 times real speed in Chrome on our Mac.
 
 `PRIOR-ART.md` lists other ways to run ESP32 firmware in a browser, and what we can and cannot claim about this one.

@@ -4,7 +4,7 @@ A two-wheeled robot that balances on its own. Its controller is the M5Stack Fire
 
 - Notes on our robot: [docs/robot.md](docs/robot.md)
 - Notes on the controller: [docs/fire.md](docs/fire.md)
-- Run firmware without the robot: [emulator/](emulator/README.md) (QEMU, natively or in the browser)
+- Run firmware without the robot: [emulator/](emulator/README.md) (QEMU, natively). The site's browser emulator runs BALA2 Fire on esp-emu
 
 ## Evos
 
