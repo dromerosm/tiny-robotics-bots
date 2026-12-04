@@ -38,11 +38,11 @@
 
 static const char *TAG = "csi";
 
-#define PING_MS  10  // 100 pings a second
-#define WIN      100 // frames in the motion window, about 1 s
-#define SC       64  // LLTF subcarriers
-#define CSI_LEN  (SC * 2)
-#define QUEUE    32
+#define PING_MS 10  // 100 pings a second
+#define WIN     100 // frames in the motion window, about 1 s
+#define SC      64  // LLTF subcarriers
+#define CSI_LEN (SC * 2)
+#define QUEUE   32
 
 typedef struct {
     uint32_t time_us; // the chip's receive time
@@ -110,9 +110,14 @@ static void send_udp(int *sock, const frame_t *f, uint32_t seq)
             return;
         }
     }
-    packet_t p = {.magic = {'C', 'S', 'I', '1'}, .seq = seq, .time_us = f->time_us, .rssi = f->rssi, .channel = f->channel};
+    packet_t p = {.magic = {'C', 'S', 'I', '1'},
+                  .seq = seq,
+                  .time_us = f->time_us,
+                  .rssi = f->rssi,
+                  .channel = f->channel};
     memcpy(p.buf, f->buf, CSI_LEN);
-    struct sockaddr_in to = {.sin_family = AF_INET, .sin_port = htons(port), .sin_addr.s_addr = udp_ip};
+    struct sockaddr_in to = {
+        .sin_family = AF_INET, .sin_port = htons(port), .sin_addr.s_addr = udp_ip};
     sendto(*sock, &p, sizeof(p), 0, (struct sockaddr *)&to, sizeof(to));
 }
 
@@ -154,7 +159,8 @@ static esp_err_t start_radio(void)
     esp_ping_handle_t ping;
     ESP_RETURN_ON_ERROR(esp_ping_new_session(&pc, &cbs, &ping), TAG, "ping");
     ESP_RETURN_ON_ERROR(esp_ping_start(ping), TAG, "ping start");
-    ESP_LOGI(TAG, "on: pinging " IPSTR " every %d ms, channel %d", IP2STR(&ip.gw), PING_MS, ap.primary);
+    ESP_LOGI(TAG, "on: pinging " IPSTR " every %d ms, channel %d", IP2STR(&ip.gw), PING_MS,
+             ap.primary);
     return ESP_OK;
 }
 
@@ -232,16 +238,18 @@ static void csi_task(void *arg)
 
 static void csi_status(char *text, size_t size)
 {
-    snprintf(text, size, "csi: %d Hz, motion %.0f, rssi %d, frames %lu, dropped %lu, udp %s\n", rate_hz,
-             motion, rssi_now, (unsigned long)frames, (unsigned long)dropped, udp_port ? "on" : "off");
+    snprintf(text, size, "csi: %d Hz, motion %.0f, rssi %d, frames %lu, dropped %lu, udp %s\n",
+             rate_hz, motion, rssi_now, (unsigned long)frames, (unsigned long)dropped,
+             udp_port ? "on" : "off");
 }
 
 static esp_err_t get_csi(httpd_req_t *req)
 {
     char json[160];
-    snprintf(json, sizeof(json),
-             "{\"hz\":%d,\"motion\":%.1f,\"rssi\":%d,\"frames\":%lu,\"dropped\":%lu,\"udp_port\":%u}\n", rate_hz,
-             motion, rssi_now, (unsigned long)frames, (unsigned long)dropped, udp_port);
+    snprintf(
+        json, sizeof(json),
+        "{\"hz\":%d,\"motion\":%.1f,\"rssi\":%d,\"frames\":%lu,\"dropped\":%lu,\"udp_port\":%u}\n",
+        rate_hz, motion, rssi_now, (unsigned long)frames, (unsigned long)dropped, udp_port);
     httpd_resp_set_type(req, "application/json");
     return httpd_resp_sendstr(req, json);
 }
@@ -286,7 +294,8 @@ static esp_err_t post_udp(httpd_req_t *req)
         }
     }
     if (ip == 0) {
-        tr_ota_send_error(req, "400 Bad Request", "ask over IPv4 (use the Atom's IP, not atom2.local)\n");
+        tr_ota_send_error(req, "400 Bad Request",
+                          "ask over IPv4 (use the Atom's IP, not atom2.local)\n");
         return ESP_OK;
     }
     udp_ip = ip;
