@@ -4,13 +4,14 @@
     ATOM2_OTA_TOKEN=... ./csi-rx.py [--host atom2.local] [--csv out.csv]
 
 It asks the Atom (POST /csi/udp) to stream to this computer, prints one line a
-second, and stops the stream when you press Ctrl-C. Python's standard library
+second, and stops the stream on Ctrl-C or kill. Python's standard library
 only. The motion score is the same as the Atom's (see main/csi.c).
 """
 import argparse
 import csv
 import math
 import os
+import signal
 import socket
 import struct
 import time
@@ -54,6 +55,8 @@ def main():
         out = csv.writer(f)
         out.writerow(["t", "seq", "rssi"] + ["a%d" % k for k in range(SC)])
 
+    # kill (SIGTERM) stops the stream too, like Ctrl-C.
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
     win = deque(maxlen=100)
     count, lost, last_seq, second = 0, 0, None, time.time()
     try:

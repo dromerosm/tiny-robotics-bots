@@ -40,14 +40,33 @@ WIFI_ENV=path/to/wifi.env scripts/build.sh atoms3-lite/evo-02-csi
 curl -m 300 -H "X-Token: <token>" --data-binary @atoms3-lite/evo-02-csi/build/csi.bin http://atom2.local/update
 ```
 
-## First test
+## First tests
 
-On the Atom on 2026-12-04, 2 m from the router at -43 dBm:
+On the Atom on 2026-12-04, about 2 m from the router at -43 dBm:
 
-- 100 to 107 frames per second, none dropped on the Atom, none lost over UDP in 20 s
-- the motion score with a person sitting near the Atom: 40 to 70, with one jump to 114
+- 100 to 107 frames per second, none dropped on the Atom, none lost over UDP
+- the room still, before the walk test: the score stays at 31 to 33
 
-We still need a walk test, and a score for an empty room, to know what the numbers mean.
+### Walk test
+
+One person, with spoken cues from the computer, about 3 minutes. The motion score once a second (median, and the 10th and 90th percentiles):
+
+| Phase | Time | Median | p10 | p90 |
+| --- | --- | --- | --- | --- |
+| Room empty | 40 s | 35 | 31 | 195 |
+| Sit still near the Atom | 40 s | 152 | 81 | 221 |
+| Walk around the room | 40 s | 70 | 36 | 182 |
+| Walk between the Atom and the router | 30 s | 101 | 56 | 227 |
+| Stand still | 20 s | 56 | 35 | 147 |
+
+What we learned:
+
+- **A quiet empty room is very flat:** 30 to 33, second after second. In the empty phase there were two bursts of 160 to 240, each a few seconds long. We think they were the person leaving late and coming back early, walking past the Atom.
+- **A person in the room lifts the score** above 50 almost all the time: 98% of the seconds sitting still, 94% walking between the Atom and the router, 74% walking around the room.
+- **The score does not tell moving from still.** Sitting still next to the Atom gave the highest score of all. The body is close to the antenna, so breathing and small moves change the signal a lot. Walking far from the line between the Atom and the router changes it less.
+- So today the score is a **presence** signal, not a motion signal. A first rule: above 45 for a few seconds means someone is there.
+
+To do next: more empty-room time (the 40 s were too short to trust), the same test in another room, and a person still but far from the Atom.
 
 ## Limits
 
