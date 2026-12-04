@@ -1,8 +1,8 @@
 # AtomS3 Lite ×2
 
-Two small ESP32-S3 controllers with no screen and no battery. They are not part of either robot. The first one runs a home project that lives in another repo. The second one is free.
+Two small ESP32-S3 controllers with no screen and no battery. They are not part of either robot. The first one runs a home project that lives in another repo. The second one runs our evos, as `atom2` ([evo-01-ota](../evo-01-ota)).
 
-Ordered on 2026-11-15. The first one arrived and was checked over USB on 2026-11-26 (see [First check](#first-check-on-the-device)).
+Ordered on 2026-11-15. The first one arrived and was checked over USB on 2026-11-26 (see [First check](#first-check-on-the-device)). The second one got its first app on 2026-12-04.
 
 - Docs: https://docs.m5stack.com/en/core/AtomS3-Lite
 - Store: https://shop.m5stack.com/products/atoms3-lite-esp32s3-dev-kit
@@ -60,6 +60,8 @@ esptool -p /dev/cu.usbmodem101 write-flash 0 atoms3-lite-factory.bin
 ```
 
 The copy includes the NVS partition of this board, so use it on this Atom.
+
+The second Atom came with the same factory program. We saved and checked its full flash the same way on 2026-12-04, before the first flash. That copy is kept outside the repo (SHA-256 `82d308b6a11e29810ac0d229a259100ea5c86b361cc8459ca5ee3daac1f8985d`).
 
 ## Notes
 
