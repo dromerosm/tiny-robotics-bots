@@ -99,9 +99,18 @@ So the steady 43 of the third run was not the room itself. Something was there d
 
 **A first rule:** with this setup, a score above 40 for a few seconds means someone is moving in the room, or (with the Atom near the router) someone is at the desk. In 10 minutes of empty room it never happened.
 
-To do next: the same tests in another room, and a person sitting still away from the router.
-
 ## Limits
 
 - CSI is noisy. A score from one room may not hold in another.
 - The emulator has no real Wi-Fi radio, so this evo only makes sense on the Atom.
+
+## Next steps
+
+Cheap checks first. Each step must earn the next one.
+
+1. **More tests, no new code.** A person sitting still away from the router, the same tests in another room, and the door open and closed. Why: it shows whether the rule "above 40 for a few seconds" holds outside this room, and it may explain the -53 dBm minute of the third run.
+2. **Presence on the Atom.** The rule as a state on the Atom's web page, and the RGB LED to show it. Why: then the Atom works alone, with no computer and no `csi-rx.py`.
+3. **Breathing, on the computer.** Someone sits at the desk; look for a slow rhythm (0.1 to 0.5 Hz) in the saved CSV. Why: others have done it with normal Wi-Fi, and it needs no new firmware. Move it to the Atom only if it works.
+4. **Labels from a ToF4M.** A laser distance sensor across the room says when someone passes. Why: hours of labelled data, with nobody following voice cues. A trained model needs this first.
+5. **A second link.** Another board (the StickS3) in another corner. Why: another path through the room may catch the person who sits still at the far end.
+6. **Only then, something smarter.** A trained model, a comparison with Espressif's [esp-csi](https://github.com/espressif/esp-csi), and a presence sensor in the Home app. Why: none of them makes sense without the labels from step 4.
