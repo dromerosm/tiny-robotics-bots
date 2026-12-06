@@ -86,6 +86,6 @@ On the board on 2026-12-06:
 - In esp-emu, the network starts (`ap: up`).
 - The firewall and the lab page (2026-12-06, later): from home, the lab page at the board's home address answers 403. tr_ota's pages work as before. A StickS3 joined, got `192.168.4.2` by DHCP, and the firewall dropped 7 IPv4 and 7 IPv6 packets from it (none of them ping, DHCP or port 8080).
 
-- A phone joined the lab network (by the QR code) and opened the lab page (the owner, 2026-12-06).
+- A phone joined the lab network and opened the lab page (the owner, 2026-12-06).
 
 Not tested yet: a client joining each profile, the QR code with a phone, and the touch buttons.
