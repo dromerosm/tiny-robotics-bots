@@ -1,0 +1,58 @@
+CONFIG_IDF_TARGET="esp32s3"
+CONFIG_LOG_COLORS=y
+# 16 MB flash and two app slots, for updates over Wi-Fi (the same table as
+# every CoreS3 Lite evo, so an update from or to another evo works).
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="../../components/tr_ota/partitions.csv"
+# A new app must mark itself valid, or the bootloader goes back to the old one.
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+# Its own name on the network: http://cores3-lite.local/
+CONFIG_TR_OTA_HOSTNAME="cores3-lite"
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_QUAD=y
+CONFIG_SPIRAM_IGNORE_NOTFOUND=y
+# An IPv6 link-local address (tr_ota), so cores3-lite.local resolves at once
+# on macOS. Skip the duplicate check: with it the address never became valid.
+CONFIG_LWIP_IPV6_DUP_DETECT_ATTEMPTS=0
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+CONFIG_COMPILER_OPTIMIZATION_SIZE=y
+
+# The lab network. Every security mode the ESP32-S3 can offer as an access
+# point: WPA3-SAE (also on its own), OWE, and GCMP-256 for SAE-EXT-KEY.
+CONFIG_ESP_WIFI_ENABLE_WPA3_SAE=y
+CONFIG_ESP_WIFI_SOFTAP_SAE_SUPPORT=y
+CONFIG_ESP_WIFI_ENABLE_SAE_H2E=y
+CONFIG_ESP_WIFI_WPA3_COMPATIBLE_SUPPORT=y
+CONFIG_ESP_WIFI_ENABLE_WPA3_OWE_SOFTAP=y
+CONFIG_ESP_WIFI_GCMP_SUPPORT=y
+# No ESP-NOW keys: all 15 client slots of the access point stay free.
+CONFIG_ESP_WIFI_ESPNOW_MAX_ENCRYPT_NUM=0
+# The DHCP server tells us each client's name (DHCP option 12).
+CONFIG_LWIP_DHCPS_REPORT_CLIENT_HOSTNAME=y
+# No routing between the lab and the home network (the lwIP default, said
+# here so nobody turns it on by accident).
+CONFIG_LWIP_IP_FORWARD=n
+CONFIG_LWIP_IPV4_NAPT=n
+
+# tr_board links the camera driver. Only the GC0308 (smaller); this app
+# does not start the camera.
+CONFIG_OV7670_SUPPORT=n
+CONFIG_OV7725_SUPPORT=n
+CONFIG_NT99141_SUPPORT=n
+CONFIG_OV2640_SUPPORT=n
+CONFIG_OV3660_SUPPORT=n
+CONFIG_OV3640_SUPPORT=n
+CONFIG_OV5640_SUPPORT=n
+CONFIG_CAMERA_AF_SUPPORT=n
+CONFIG_GC2145_SUPPORT=n
+CONFIG_GC032A_SUPPORT=n
+CONFIG_BF3005_SUPPORT=n
+CONFIG_BF20A6_SUPPORT=n
+CONFIG_SC101IOT_SUPPORT=n
+CONFIG_SC030IOT_SUPPORT=n
+CONFIG_SC031GS_SUPPORT=n
+CONFIG_HM1055_SUPPORT=n
+CONFIG_HM0360_SUPPORT=n
+CONFIG_MEGA_CCM_SUPPORT=n
+CONFIG_GC0308_SUPPORT=y
