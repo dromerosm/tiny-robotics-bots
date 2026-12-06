@@ -8,13 +8,16 @@
 #include "esp_log.h"
 #include "esp_mac.h"
 #include "esp_netif.h"
+#include "esp_netif_net_stack.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
 #include "esp_wifi_ap_get_sta_list.h"
+#include "dhcpserver/dhcpserver.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "nvs.h"
+#include "firewall.h"
 #include "tr_ota_parts.h"
 
 static const char *TAG = "ap";
@@ -400,6 +403,16 @@ esp_err_t ap_start(void)
 {
     lock = xSemaphoreCreateMutex();
     netif = esp_netif_create_default_wifi_ap();
+    firewall_set_lab(esp_netif_get_netif_impl(netif));
+    // DHCP offers no router and no DNS server: the lab has no way out, and a
+    // phone keeps its mobile data for the Internet while it is on the lab.
+    dhcps_offer_t offer = 0;
+    esp_netif_dhcps_stop(netif);
+    if (esp_netif_dhcps_option(netif, ESP_NETIF_OP_SET, ESP_NETIF_ROUTER_SOLICITATION_ADDRESS,
+                               &offer, sizeof(offer)) != ESP_OK) {
+        ESP_LOGW(TAG, "DHCP: could not stop offering a router");
+    }
+    esp_netif_dhcps_start(netif);
     load(&now);
     if (check(&now)) {
         ESP_LOGW(TAG, "saved settings are not valid, using the defaults");

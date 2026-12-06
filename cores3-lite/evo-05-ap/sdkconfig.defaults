@@ -34,6 +34,10 @@ CONFIG_LWIP_DHCPS_REPORT_CLIENT_HOSTNAME=y
 # here so nobody turns it on by accident).
 CONFIG_LWIP_IP_FORWARD=n
 CONFIG_LWIP_IPV4_NAPT=n
+# mDNS only on the home network: the lab does not learn the board's name.
+CONFIG_MDNS_PREDEF_NETIF_AP=n
+# The IPv6 input hook that firewall.c replaces (the default one, said here).
+CONFIG_LWIP_HOOK_IP6_INPUT_DEFAULT=y
 
 # tr_board links the camera driver. Only the GC0308 (smaller); this app
 # does not start the camera.

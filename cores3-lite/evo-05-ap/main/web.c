@@ -15,6 +15,7 @@
 #include "esp_http_server.h"
 #include "esp_mac.h"
 #include "esp_netif.h"
+#include "firewall.h"
 #include "tr_ota.h"
 #include "tr_ota_parts.h"
 
@@ -92,6 +93,10 @@ static esp_err_t ap_get_handler(httpd_req_t *req)
     add(&t, "channel: %d\n", ap_channel());
     add(&t, "address: " IPSTR "/24\n", IP2STR(&ip));
     add(&t, "max clients: %d\n", s.max_clients);
+    firewall_counts_t fw;
+    firewall_counts(&fw);
+    add(&t, "firewall: dropped %lu IPv4 and %lu IPv6 from the lab, %lu IPv4 from home\n",
+        (unsigned long)fw.lab_v4, (unsigned long)fw.lab_v6, (unsigned long)fw.home_v4);
 
     ap_client_t c[AP_MAX_CLIENTS];
     const int count = ap_clients(c, AP_MAX_CLIENTS);

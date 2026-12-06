@@ -34,6 +34,17 @@ Not possible as an access point on this chip: WEP, WAPI, OWE transition mode, WP
 - **Middle:** the clients (MAC, signal, the end of their IP and the name they give over DHCP), then the last events: joins, leaves with the reason, wrong passwords, DHCP.
 - **Bottom:** `<` and `>` pick another profile. **Apply** switches to it. The profile name stays yellow, and nothing changes, until you tap Apply. Clients on the old network drop off when you apply.
 
+## For the lab clients
+
+A client on the lab network gets:
+
+- **An address** from the board's DHCP server (`192.168.4.2` and up). DHCP offers no router and no DNS server, because the lab has no way out. A phone then keeps its mobile data for the Internet.
+- **Ping** to `192.168.4.1`.
+- **A page** at `http://192.168.4.1:8080/`, read only. It shows the client's own connection (address, MAC, signal, DHCP name, time connected) and the network (name, security, channel, number of clients). It never shows the password or the other clients.
+- **`http://192.168.4.1:8080/me`**: the same as `key=value` lines (`ip`, `mac`, `rssi`, `name`, `connected_s`, `network`, `profile`, `channel`), for a board in the lab.
+
+Nothing else answers on the lab side.
+
 ## Over Wi-Fi
 
 From the home network, at `http://cores3-lite.local/`:
@@ -50,7 +61,12 @@ POST changes only what you give: `profile`, `ssid` (1 to 32 characters), `passwo
 ## How it works
 
 - **One radio, two networks.** The board stays on the home Wi-Fi (tr_ota, for updates) and runs the lab network at the same time. One radio means one channel, so the lab network uses the home network's channel. The `channel` setting counts only while the board is off the home network.
-- **No routing.** Clients get an address from the board's DHCP server (`192.168.4.x`) and can reach only the board. Nothing goes between the lab and the home network (`CONFIG_LWIP_IP_FORWARD=n`, no NAT). The web server (tr_ota's) answers only when a request names `cores3-lite.local` or the board's home address. So a lab client that opens `http://192.168.4.1/` gets `403 Forbidden`: `/ap` is for the home network. Lab clients can still ping `192.168.4.1`.
+- **The two networks stay apart.** Nothing is routed between them (`CONFIG_LWIP_IP_FORWARD=n`, no NAT). That alone is not enough: lwIP takes a packet for any of the board's addresses, on any interface. So a lab client could still reach the board's home address, and tr_ota's web server, by sending to it through the AP. A small firewall in lwIP's input hooks (`firewall.c`) stops this:
+  - From the lab, only ping, DHCP and TCP 8080 to the AP's own address get through. IPv6 from the lab is dropped (the lab has none).
+  - From home, a packet must be for the home address, so home devices cannot reach the AP's address or the lab page.
+  - The lab page also checks that each request comes from `192.168.4.x`, and mDNS runs only on the home network.
+  - `GET /ap` counts what the firewall dropped.
+- **Two web servers.** tr_ota's server (port 80: status, `/ap`, `/log`, updates) is for the home network. The lab page (port 8080, `lab.c`) is a server of its own, for the lab.
 - **Up to 15 clients**, the chip's limit. ESP-NOW is off, so its keys do not take client slots.
 - **The password stays out of the log.** The QR library logs the text it encodes, password included, and `GET /log` is open on the home network, so its log is turned off.
 
@@ -68,5 +84,6 @@ On the board on 2026-12-06:
 - The radio took all 13 profiles, and each one started (an `up:` event).
 - A Mac nearby saw the network as None (`open`), WPA Personal (`wpa`), WPA2 Personal (`wpa2`), WPA2/WPA3 Personal (`wpa2-wpa3`) and WPA3 Personal (`wpa3`).
 - In esp-emu, the network starts (`ap: up`).
+- The firewall and the lab page (2026-12-06, later): from home, the lab page at the board's home address answers 403. tr_ota's pages work as before. A StickS3 joined, got `192.168.4.2` by DHCP, and the firewall dropped 7 IPv4 and 7 IPv6 packets from it (none of them ping, DHCP or port 8080).
 
-Not tested yet: a client joining each profile, the QR code with a phone, and the touch buttons.
+Not tested yet: the lab page from a lab client, a client joining each profile, the QR code with a phone, and the touch buttons.
