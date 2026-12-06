@@ -65,7 +65,7 @@ POST changes only what you give: `profile`, `ssid` (1 to 32 characters), `passwo
   - From the lab, only ping, DHCP and TCP 8080 to the AP's own address get through. IPv6 from the lab is dropped (the lab has none).
   - From home, a packet must be for the home address, so home devices cannot reach the AP's address or the lab page.
   - The lab page also checks that each request comes from `192.168.4.x`, and mDNS runs only on the home network.
-  - `GET /ap` counts what the firewall dropped.
+  - `GET /ap` counts what the firewall dropped, and lists the last 8 packets it dropped from the lab (source, destination, protocol, port), to see why something is blocked.
 - **Two web servers.** tr_ota's server (port 80: status, `/ap`, `/log`, updates) is for the home network. The lab page (port 8080, `lab.c`) is a server of its own, for the lab.
 - **Up to 15 clients**, the chip's limit. ESP-NOW is off, so its keys do not take client slots.
 - **The password stays out of the log.** The QR library logs the text it encodes, password included, and `GET /log` is open on the home network, so its log is turned off.
@@ -86,4 +86,6 @@ On the board on 2026-12-06:
 - In esp-emu, the network starts (`ap: up`).
 - The firewall and the lab page (2026-12-06, later): from home, the lab page at the board's home address answers 403. tr_ota's pages work as before. A StickS3 joined, got `192.168.4.2` by DHCP, and the firewall dropped 7 IPv4 and 7 IPv6 packets from it (none of them ping, DHCP or port 8080).
 
-Not tested yet: the lab page from a lab client, a client joining each profile, the QR code with a phone, and the touch buttons.
+- A phone joined the lab network (by the QR code) and opened the lab page (the owner, 2026-12-06).
+
+Not tested yet: a client joining each profile, the QR code with a phone, and the touch buttons.

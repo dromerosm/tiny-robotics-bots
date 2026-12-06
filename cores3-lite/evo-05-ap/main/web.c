@@ -97,6 +97,14 @@ static esp_err_t ap_get_handler(httpd_req_t *req)
     firewall_counts(&fw);
     add(&t, "firewall: dropped %lu IPv4 and %lu IPv6 from the lab, %lu IPv4 from home\n",
         (unsigned long)fw.lab_v4, (unsigned long)fw.lab_v6, (unsigned long)fw.home_v4);
+    firewall_drop_t drops[8];
+    const int n_drops = firewall_last_drops(drops, 8);
+    for (int i = 0; i < n_drops; i++) {
+        esp_ip4_addr_t src = {.addr = drops[i].src}, dst = {.addr = drops[i].dst};
+        add(&t, "  dropped " IPSTR " > " IPSTR " proto %u port %u flags 0x%04x len %u/%u\n",
+            IP2STR(&src), IP2STR(&dst), drops[i].proto, drops[i].dport, drops[i].offset,
+            drops[i].len, drops[i].tot_len);
+    }
 
     ap_client_t c[AP_MAX_CLIENTS];
     const int count = ap_clients(c, AP_MAX_CLIENTS);

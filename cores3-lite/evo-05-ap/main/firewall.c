@@ -37,8 +37,46 @@ void firewall_counts(firewall_counts_t *out)
     out->home_v4 = counts.home_v4;
 }
 
+// The last packets dropped from the lab, to see why something is blocked.
+#define N_LAST 8
+static firewall_drop_t last[N_LAST];
+static volatile uint32_t last_count;
+
+static void remember(const struct pbuf *p)
+{
+    if (p->len < IP_HLEN) {
+        return;
+    }
+    const struct ip_hdr *h = (const struct ip_hdr *)p->payload;
+    firewall_drop_t d = {.src = h->src.addr, .dst = h->dest.addr, .proto = IPH_PROTO(h)};
+    d.offset = lwip_ntohs(IPH_OFFSET(h));
+    const uint16_t hlen = IPH_HL_BYTES(h);
+    d.len = p->len;
+    d.tot_len = p->tot_len;
+    if (p->len >= hlen + 4) {
+        const uint8_t *ports = (const uint8_t *)p->payload + hlen;
+        d.dport = (uint16_t)(ports[2] << 8 | ports[3]);
+    }
+    last[last_count % N_LAST] = d;
+    last_count++;
+}
+
+int firewall_last_drops(firewall_drop_t *out, int max)
+{
+    const uint32_t total = last_count;
+    int n = total < N_LAST ? (int)total : N_LAST;
+    n = n < max ? n : max;
+    for (int i = 0; i < n; i++) {
+        out[i] = last[(total - n + i) % N_LAST];
+    }
+    return n;
+}
+
 static int drop(struct pbuf *p, volatile uint32_t *count)
 {
+    if (count == &counts.lab_v4) {
+        remember(p);
+    }
     (*count)++;
     pbuf_free(p);
     return 1; // eaten: lwIP stops here

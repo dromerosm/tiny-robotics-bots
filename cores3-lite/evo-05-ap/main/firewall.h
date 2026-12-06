@@ -15,3 +15,13 @@ typedef struct {
     uint32_t home_v4; // IPv4 from home for an address that is not the home one
 } firewall_counts_t;
 void firewall_counts(firewall_counts_t *counts);
+
+// The last IPv4 packets dropped from the lab, oldest first (for GET /ap).
+typedef struct {
+    uint32_t src, dst; // network byte order
+    uint8_t proto;
+    uint16_t dport;  // 0 if there is none
+    uint16_t offset; // flags and fragment offset, host order
+    uint16_t len, tot_len;
+} firewall_drop_t;
+int firewall_last_drops(firewall_drop_t *out, int max);
