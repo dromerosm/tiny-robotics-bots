@@ -6,11 +6,15 @@
 // answers only clients of the lab network: the firewall lets no one else
 // reach the AP's address, and each request is checked again here.
 //
-//   GET /     a page for a browser
-//   GET /me   the same as key=value lines, for a board in the lab
+//   GET /        a page for a browser
+//   GET /me      the same as key=value lines, for a board in the lab
+//   GET /ca.pem  the lab CA, to trust the HTTPS servers (tls.c)
+//
+// tls.c serves the same pages over HTTPS on 443 and 8443.
 #include "lab.h"
 
 #include <stdio.h>
+#include <stdint.h>
 #include <string.h>
 #include "ap.h"
 #include "esp_http_server.h"
@@ -18,8 +22,11 @@
 #include "esp_mac.h"
 #include "esp_netif.h"
 #include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "firewall.h"
 #include "lwip/sockets.h"
+#include "tls.h"
 
 static const char *TAG = "lab";
 
@@ -99,6 +106,23 @@ static bool refuse(httpd_req_t *req)
     return true;
 }
 
+// How this request came: plain HTTP, HTTPS, or HTTPS with a client
+// certificate (and its name).
+static lab_transport_t transport(httpd_req_t *req, char *client, size_t size)
+{
+    const lab_transport_t mode = (lab_transport_t)(intptr_t)req->user_ctx;
+    client[0] = 0;
+    if (mode == LAB_MUTUAL_TLS) {
+        tls_client_name(httpd_req_to_sockfd(req), client, size);
+    }
+    return mode;
+}
+
+static const char *transport_key(lab_transport_t mode)
+{
+    return mode == LAB_MUTUAL_TLS ? "mtls" : mode == LAB_TLS ? "https" : "http";
+}
+
 static esp_err_t me_handler(httpd_req_t *req)
 {
     if (refuse(req)) {
@@ -117,6 +141,12 @@ static esp_err_t me_handler(httpd_req_t *req)
                       "mac=" MACSTR "\nrssi=%d\nname=%s\nconnected_s=%lu\n",
                       MAC2STR(peer.client.mac), peer.client.rssi, peer.client.name,
                       (unsigned long)(now - peer.client.joined_s));
+    }
+    char client[48];
+    const lab_transport_t mode = transport(req, client, sizeof(client));
+    n += snprintf(text + n, sizeof(text) - n, "transport=%s\n", transport_key(mode));
+    if (client[0]) {
+        n += snprintf(text + n, sizeof(text) - n, "client_cn=%s\n", client);
     }
     snprintf(text + n, sizeof(text) - n, "network=%s\nprofile=%s\nchannel=%d\n", s.ssid,
              ap_profile(s.profile)->key, ap_channel());
@@ -154,6 +184,14 @@ static esp_err_t page_handler(httpd_req_t *req)
     } else {
         snprintf(you, sizeof(you), "<tr><th>Address</th><td>" IPSTR "</td></tr>", IP2STR(&ip));
     }
+    char client[48], client_html[150], how[260];
+    const lab_transport_t mode = transport(req, client, sizeof(client));
+    escape(client_html, sizeof(client_html), client);
+    snprintf(how, sizeof(how), "<tr><th>Connection</th><td>%s%s%s</td></tr>",
+             mode == LAB_MUTUAL_TLS ? "HTTPS with a client certificate: "
+             : mode == LAB_TLS      ? "HTTPS"
+                                    : "HTTP, not encrypted",
+             client_html, "");
     ap_client_t c[AP_MAX_CLIENTS];
     const int clients = ap_clients(c, AP_MAX_CLIENTS);
 
@@ -172,6 +210,7 @@ static esp_err_t page_handler(httpd_req_t *req)
              "p{color:#c8ccd0}</style></head><body><h1>You are on the lab network</h1>"
              "<h2>Your connection</h2><table>");
     httpd_resp_sendstr_chunk(req, you);
+    httpd_resp_sendstr_chunk(req, how);
     char net[700];
     snprintf(net, sizeof(net),
              "</table><h2>The network</h2><table>"
@@ -185,9 +224,52 @@ static esp_err_t page_handler(httpd_req_t *req)
     httpd_resp_sendstr_chunk(
         req, "<p>This network is closed: it has no Internet and no way to the network the "
              "board itself uses. You can ping 192.168.4.1 and open this page. "
-             "<code>/me</code> gives the same data as plain text.</p></body></html>");
+             "<code>/me</code> gives the same data as plain text.</p>"
+             "<h2>TLS</h2><p>The same page is at <code>https://192.168.4.1/</code>, and with "
+             "mutual TLS at <code>https://192.168.4.1:8443/</code> (bring a client "
+             "certificate from the lab CA). To trust the server, install the lab CA: "
+             "<a href=\"http://192.168.4.1:8080/ca.pem\" style=\"color:#8cc8ff\">ca.pem</a>."
+             "</p></body></html>");
     httpd_resp_sendstr_chunk(req, NULL);
     return ESP_OK;
+}
+
+// GET /ca.pem: the lab CA, so a phone or a laptop can trust the HTTPS server.
+static esp_err_t ca_handler(httpd_req_t *req)
+{
+    if (refuse(req)) {
+        return ESP_OK;
+    }
+    static char pem[4100];
+    static SemaphoreHandle_t once;
+    if (!once) {
+        once = xSemaphoreCreateMutex();
+    }
+    xSemaphoreTake(once, portMAX_DELAY);
+    if (!tls_ca_copy(pem, sizeof(pem))) {
+        xSemaphoreGive(once);
+        httpd_resp_set_status(req, "404 Not Found");
+        httpd_resp_sendstr(req, "no lab CA on this board yet\n");
+        return ESP_OK;
+    }
+    httpd_resp_set_type(req, "application/x-x509-ca-cert");
+    httpd_resp_set_hdr(req, "Content-Disposition", "attachment; filename=\"cores3-lab-ca.pem\"");
+    httpd_resp_sendstr(req, pem);
+    xSemaphoreGive(once);
+    return ESP_OK;
+}
+
+void lab_register(httpd_handle_t server, lab_transport_t mode)
+{
+    void *ctx = (void *)(intptr_t)mode;
+    const httpd_uri_t uris[] = {
+        {.uri = "/", .method = HTTP_GET, .handler = page_handler, .user_ctx = ctx},
+        {.uri = "/me", .method = HTTP_GET, .handler = me_handler, .user_ctx = ctx},
+        {.uri = "/ca.pem", .method = HTTP_GET, .handler = ca_handler, .user_ctx = ctx},
+    };
+    for (size_t i = 0; i < sizeof(uris) / sizeof(uris[0]); i++) {
+        httpd_register_uri_handler(server, &uris[i]);
+    }
 }
 
 esp_err_t lab_start(void)
@@ -196,7 +278,7 @@ esp_err_t lab_start(void)
     cfg.server_port = LAB_PORT;
     cfg.ctrl_port = 32770; // tr_ota's server has the default one
     cfg.max_open_sockets = 4;
-    cfg.max_uri_handlers = 2;
+    cfg.max_uri_handlers = 3;
     cfg.lru_purge_enable = true;
     cfg.stack_size = 5120;
     httpd_handle_t server;
@@ -204,10 +286,7 @@ esp_err_t lab_start(void)
     if (err != ESP_OK) {
         return err;
     }
-    const httpd_uri_t page = {.uri = "/", .method = HTTP_GET, .handler = page_handler};
-    const httpd_uri_t me = {.uri = "/me", .method = HTTP_GET, .handler = me_handler};
-    httpd_register_uri_handler(server, &page);
-    httpd_register_uri_handler(server, &me);
+    lab_register(server, LAB_HTTP);
     ESP_LOGI(TAG, "lab page on port %d", LAB_PORT);
     return ESP_OK;
 }

@@ -6,9 +6,9 @@
 // tr_ota's web server) by sending to it through the AP. So, before lwIP looks
 // at a packet:
 //
-// - From the lab, only these get through: ping, DHCP and TCP to the lab page
-//   (LAB_PORT), and only to the AP's own address (or broadcast, for DHCP).
-//   No IPv6 at all: the lab network has none.
+// - From the lab, only these get through: ping, DHCP and TCP to the lab
+//   pages (LAB_PORT, and HTTPS on 443 and 8443), and only to the AP's own address (or broadcast,
+//   for DHCP). No IPv6 at all: the lab network has none.
 // - From home, a packet must be for the home address (strong host): the AP's
 //   address is not reachable from home.
 #include "firewall.h"
@@ -102,7 +102,7 @@ static bool lab_allowed(const struct pbuf *p, const struct ip_hdr *h, bool broad
         return dport == 67; // the DHCP server
     }
     if (proto == IP_PROTO_TCP) {
-        return dport == LAB_PORT && !broadcast;
+        return (dport == LAB_PORT || dport == 443 || dport == 8443) && !broadcast;
     }
     return false;
 }

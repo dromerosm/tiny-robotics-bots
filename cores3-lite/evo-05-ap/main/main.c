@@ -10,6 +10,7 @@
 #include "ap.h"
 #include "esp_err.h"
 #include "lab.h"
+#include "tls.h"
 #include "tr_board.h"
 #include "tr_ota.h"
 #include "ui.h"
@@ -19,10 +20,12 @@ void app_main(void)
 {
     ESP_ERROR_CHECK(tr_ota_add_status(ap_status));
     ESP_ERROR_CHECK(web_start());
+    ESP_ERROR_CHECK(tls_web_start());
     ESP_ERROR_CHECK(tr_ota_start());
     // Touch and the power chip (also needed before the screen).
     tr_sensors_init();
     ESP_ERROR_CHECK(ap_start());
     ESP_ERROR_CHECK(lab_start());
+    ESP_ERROR_CHECK(tls_start());
     ESP_ERROR_CHECK(ui_start());
 }

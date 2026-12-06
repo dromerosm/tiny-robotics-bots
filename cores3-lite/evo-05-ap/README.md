@@ -43,7 +43,27 @@ A client on the lab network gets:
 - **A page** at `http://192.168.4.1:8080/`, read only. It shows the client's own connection (address, MAC, signal, DHCP name, time connected) and the network (name, security, channel, number of clients). It never shows the password or the other clients.
 - **`http://192.168.4.1:8080/me`**: the same as `key=value` lines (`ip`, `mac`, `rssi`, `name`, `connected_s`, `network`, `profile`, `channel`), for a board in the lab.
 
+- **HTTPS** with the lab's own CA, for TLS tests:
+  - `https://192.168.4.1/` (port 443): the board proves who it is with a certificate for `192.168.4.1`.
+  - `https://192.168.4.1:8443/` (mutual TLS): the client must show a certificate from the lab CA too. `/me` then names it (`client_cn=`).
+  - `http://192.168.4.1:8080/ca.pem`: the lab CA, to install on a phone or a laptop so it trusts the board.
+
+  On every port, `/me` says how the client came in (`transport=http`, `https` or `mtls`).
+
 Nothing else answers on the lab side.
+
+## Certificates
+
+The lab has a CA of its own. [`tls/make-certs.sh`](tls/make-certs.sh) makes it, with the board's server certificate and one client certificate per name. Keys are EC P-256. They go to a folder outside this repo, because the folder holds private keys:
+
+```bash
+tls/make-certs.sh ~/.secrets/lab-tls sticks3 cores3 corep4x laptop
+CORES3_LITE_OTA_TOKEN=<token> tls/send-certs.sh ~/.secrets/lab-tls
+```
+
+[`tls/send-certs.sh`](tls/send-certs.sh) sends the CA, the server certificate and its key to the board over the home network, with the update token. The board keeps them in NVS (never in the firmware) and starts HTTPS at once. Run `make-certs.sh` again with new names to add clients: it keeps the CA. `GET /tls` shows what the board holds (never the key). `tls/send-certs.sh --delete` removes them all, and HTTPS stops.
+
+A board in the lab builds the CA into its firmware to check the server, and its own client certificate and key for port 8443.
 
 ## Over Wi-Fi
 
@@ -62,11 +82,11 @@ POST changes only what you give: `profile`, `ssid` (1 to 32 characters), `passwo
 
 - **One radio, two networks.** The board stays on the home Wi-Fi (tr_ota, for updates) and runs the lab network at the same time. One radio means one channel, so the lab network uses the home network's channel. The `channel` setting counts only while the board is off the home network.
 - **The two networks stay apart.** Nothing is routed between them (`CONFIG_LWIP_IP_FORWARD=n`, no NAT). That alone is not enough: lwIP takes a packet for any of the board's addresses, on any interface. So a lab client could still reach the board's home address, and tr_ota's web server, by sending to it through the AP. A small firewall in lwIP's input hooks (`firewall.c`) stops this:
-  - From the lab, only ping, DHCP and TCP 8080 to the AP's own address get through. IPv6 from the lab is dropped (the lab has none).
+  - From the lab, only ping, DHCP and TCP 8080, 443 and 8443 to the AP's own address get through. IPv6 from the lab is dropped (the lab has none).
   - From home, a packet must be for the home address, so home devices cannot reach the AP's address or the lab page.
   - The lab page also checks that each request comes from `192.168.4.x`, and mDNS runs only on the home network.
   - `GET /ap` counts what the firewall dropped, and lists the last 8 packets it dropped from the lab (source, destination, protocol, port), to see why something is blocked.
-- **Two web servers.** tr_ota's server (port 80: status, `/ap`, `/log`, updates) is for the home network. The lab page (port 8080, `lab.c`) is a server of its own, for the lab.
+- **Separate web servers.** tr_ota's server (port 80: status, `/ap`, `/tls`, `/log`, updates) is for the home network. The lab pages have servers of their own: port 8080 (`lab.c`), and 443 and 8443 (`tls.c`).
 - **Up to 15 clients**, the chip's limit. ESP-NOW is off, so its keys do not take client slots.
 - **The password stays out of the log.** The QR library logs the text it encodes, password included, and `GET /log` is open on the home network, so its log is turned off.
 

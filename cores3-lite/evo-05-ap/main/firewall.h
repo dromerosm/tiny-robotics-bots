@@ -3,7 +3,9 @@
 
 #include <stdint.h>
 
-#define LAB_PORT 8080 // the lab page (lab.c), the only TCP port open to the lab
+// The lab page (lab.c). With HTTPS on 443 and 8443 (tls.c), the only TCP
+// ports open to the lab.
+#define LAB_PORT 8080
 
 // The lab network's interface (a struct netif *). Until it is set, nothing
 // counts as lab traffic.
