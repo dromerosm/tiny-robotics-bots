@@ -471,7 +471,8 @@ static void tls_case(const lab_tls_case_t *c, lab_tls_result_t *r)
     r->ms = ms_since(t0, esp_timer_get_time());
     if (ok == 1) {
         r->connected = true;
-        static const char req[] = "GET /me HTTP/1.0\r\nHost: " AP_ADDR "\r\n\r\n";
+        static const char req[] =
+            "GET /me HTTP/1.0\r\nHost: " AP_ADDR "\r\nConnection: close\r\n\r\n";
         char body[512];
         int at = 0;
         if (esp_tls_conn_write(tls, req, sizeof(req) - 1) == sizeof(req) - 1) {
