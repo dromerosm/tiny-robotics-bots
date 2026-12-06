@@ -6,7 +6,12 @@
 #include "esp_err.h"
 #include "labtab.h"
 
-#define LAB_ALL (-2) // a test over every profile; LAB_AUTO and profile indexes in labtab.h
+#define LAB_ALL      (-2) // a test over every profile; LAB_AUTO and profile indexes in labtab.h
+#define LAB_TLS_TEST (-3) // auto join, then the four TLS cases
+
+#ifndef LAB_TLS
+#define LAB_TLS 0 // 1 when the lab's certificates are embedded (main/CMakeLists.txt)
+#endif
 
 typedef struct {
     bool busy;          // a test runs now
@@ -24,13 +29,16 @@ typedef struct {
 // Start the task and the web pages. Call before tr_ota_start().
 esp_err_t lab_start(void);
 // Start a test, if none runs: LAB_AUTO joins as the access point is now;
+// LAB_TLS_TEST does the same, then the TLS cases (needs LAB_TLS);
 // a profile index or LAB_ALL switches the access point first (needs the AP
 // token), and puts it back on its old profile at the end.
 void lab_test(int which);
-// "all", "auto" or the profile's key.
+// "all", "auto", "tls" or the profile's key.
 const char *lab_test_name(int which);
 void lab_get(lab_state_t *out);
 // A copy of the rows, one per profile. Returns how many.
 int lab_rows(lab_result_t *out, int max);
+// A copy of the TLS results, one per case. Returns how many.
+int lab_tls_rows(lab_tls_result_t *out, int max);
 // For the screen: called when something changes.
 void lab_on_change(void (*fn)(void));

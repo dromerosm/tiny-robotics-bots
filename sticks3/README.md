@@ -12,7 +12,7 @@ Each evo is one ESP-IDF project. It builds with `scripts/build.sh sticks3/<evo>`
 | --- | --- | --- | --- |
 | [evo-01-ota](evo-01-ota) | Home Wi-Fi, updates over the air, a status screen, a bubble level and a panel. The base for the other evos | tested on robot | tr_ota, tr_stick, tr_board (headers only) |
 | [evo-02-remote](evo-02-remote) | Mini apps on the side button. One is a remote: tilt the stick and StackChan's head follows, over ESP-NOW | tested on robot | tr_ota, tr_stick, tr_remote, tr_board (headers only) |
-| [evo-03-lab-client](evo-03-lab-client) | A Wi-Fi client for the CoreS3 Lite's lab network: joins each security profile and shows the result on the screen and on a page | **on the robot now** | tr_ota, tr_stick, tr_board (headers only) |
+| [evo-03-lab-client](evo-03-lab-client) | A Wi-Fi client for the CoreS3 Lite's lab network: joins each security profile, checks its HTTPS servers, and shows the results on the screen and on a page | **on the robot now** | tr_ota, tr_stick, tr_board (headers only) |
 
 Status:
 - **tested on robot:** checked on our stick, as its README says.

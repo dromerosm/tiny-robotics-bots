@@ -118,6 +118,9 @@ static void make_menu(bool can_run)
         menu[menu_n++] = LAB_ALL;
     }
     menu[menu_n++] = LAB_AUTO;
+    if (LAB_TLS) {
+        menu[menu_n++] = LAB_TLS_TEST;
+    }
     for (int i = 0; can_run && i < lab_profile_count(); i++) {
         menu[menu_n++] = i;
     }
@@ -126,7 +129,10 @@ static void make_menu(bool can_run)
 static const char *title_of(int which)
 {
     const lab_profile_t *p = lab_profile(which);
-    return p ? p->label : which == LAB_ALL ? "All profiles" : "Auto";
+    return p                       ? p->label
+           : which == LAB_ALL      ? "All profiles"
+           : which == LAB_TLS_TEST ? "TLS"
+                                   : "Auto";
 }
 
 // One try in four lines from y: verdict and auth, cipher, PMF and PWE,
@@ -179,6 +185,8 @@ static void draw_busy(const lab_state_t *s)
     fill(BLACK);
     if (s->test == LAB_ALL) {
         snprintf(line, sizeof line, "All %d/%d  %d ok", s->step, s->steps, s->ok);
+    } else if (s->test == LAB_TLS_TEST) {
+        snprintf(line, sizeof line, "TLS %d/%d", s->step, s->steps);
     } else {
         snprintf(line, sizeof line, "%s", title_of(s->test));
     }
@@ -208,6 +216,23 @@ static void draw_table(const lab_state_t *s)
     }
 }
 
+// TLS: the four cases against the AP, with the handshake times.
+static void draw_tls(void)
+{
+    char line[48];
+    text(4, 2, 2, BLUE, "TLS");
+    text(4 + 4 * 12, 2, 2, GREY, "443 / 8443");
+    lab_tls_result_t t[4];
+    const int n = lab_tls_rows(t, 4);
+    for (int i = 0; i < n; i++) {
+        const lab_tls_case_t *c = lab_tls_case(i);
+        lab_tls_row(c, &t[i], line, sizeof line);
+        const uint16_t color = !t[i].done ? GREY : lab_tls_as_expected(c, &t[i]) ? GREEN : RED;
+        text(4, 28 + i * 14, 1, color, line);
+    }
+    text(4, H - 19, 2, GREY, "side: next blue: go");
+}
+
 // Idle: the test KEY2 picked, what it does, and its last result.
 static void draw_pick(const lab_state_t *s, int which)
 {
@@ -217,8 +242,12 @@ static void draw_pick(const lab_state_t *s, int which)
         draw_table(s);
         return;
     }
+    if (which == LAB_TLS_TEST) {
+        draw_tls();
+        return;
+    }
     text(4, 2, 2, BLUE, title_of(which));
-    const char *what = which == LAB_ALL    ? "13 profiles, 2 min"
+    const char *what = which == LAB_ALL    ? "12 profiles, 4 min"
                        : which == LAB_AUTO ? "join, AP as it is"
                                            : "AP to it, then join";
     text(4, 21, 2, GREY, what);

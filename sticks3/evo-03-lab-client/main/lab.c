@@ -22,6 +22,7 @@
 #include "esp_log.h"
 #include "esp_netif.h"
 #include "esp_timer.h"
+#include "esp_tls.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
@@ -54,6 +55,7 @@ static volatile int64_t connected_us;
 static volatile wifi_auth_mode_t link_auth;
 static lab_state_t state;
 static lab_result_t rows[16];
+static lab_tls_result_t tls_rows[4];
 static void (*changed)(void);
 
 static const char *lab_ssid(void)
@@ -283,7 +285,7 @@ static void fail(lab_result_t *r, const char *why)
 }
 
 // Steps 1 to 4 above. r->profile and r->ap_set are set by the caller.
-static void try_join(lab_result_t *r)
+static void try_join(lab_result_t *r, void (*while_joined)(void))
 {
     r->done = true;
     wifi_ap_record_t home;
@@ -390,6 +392,9 @@ static void try_join(lab_result_t *r)
              lab_passed(r) ? "pass" : "FAIL", r->auth, r->cipher, r->rssi, (unsigned long)r->ip_ms,
              r->tries, r->first_reason, r->why[0] ? ", " : "", r->why);
 
+    if (while_joined && r->got_ip) {
+        while_joined();
+    }
     set_note("going back home");
     esp_wifi_disconnect();
     xEventGroupWaitBits(net, FAILED, pdFALSE, pdFALSE, pdMS_TO_TICKS(2000));
@@ -418,13 +423,135 @@ static void publish(const lab_result_t *r)
     notify();
 }
 
+// TLS ----------------------------------------------------------------------
+//
+// The lab's certificates are embedded at build time from LAB_TLS_DIR (see
+// main/CMakeLists.txt), never from git. Without them there is no TLS test.
+#if LAB_TLS
+extern const char ca_pem_start[] asm("_binary_ca_pem_start");
+extern const char ca_pem_end[] asm("_binary_ca_pem_end");
+extern const char wrong_ca_pem_start[] asm("_binary_wrong_ca_pem_start");
+extern const char wrong_ca_pem_end[] asm("_binary_wrong_ca_pem_end");
+extern const char client_pem_start[] asm("_binary_client_pem_start");
+extern const char client_pem_end[] asm("_binary_client_pem_end");
+extern const char client_key_start[] asm("_binary_client_key_start");
+extern const char client_key_end[] asm("_binary_client_key_end");
+
+#define AP_ADDR "192.168.4.1"
+
+// One case: the handshake, then GET /me over it.
+static void tls_case(const lab_tls_case_t *c, lab_tls_result_t *r)
+{
+    memset(r, 0, sizeof(*r));
+    r->done = true;
+    esp_tls_cfg_t cfg = {
+        .timeout_ms = 6000,
+        .common_name = AP_ADDR, // the server certificate has SAN IP:192.168.4.1
+    };
+    if (c->wrong_ca) {
+        cfg.cacert_pem_buf = (const unsigned char *)wrong_ca_pem_start;
+        cfg.cacert_pem_bytes = wrong_ca_pem_end - wrong_ca_pem_start;
+    } else {
+        cfg.cacert_pem_buf = (const unsigned char *)ca_pem_start;
+        cfg.cacert_pem_bytes = ca_pem_end - ca_pem_start;
+    }
+    if (c->client_cert) {
+        cfg.clientcert_pem_buf = (const unsigned char *)client_pem_start;
+        cfg.clientcert_pem_bytes = client_pem_end - client_pem_start;
+        cfg.clientkey_pem_buf = (const unsigned char *)client_key_start;
+        cfg.clientkey_pem_bytes = client_key_end - client_key_start;
+    }
+    esp_tls_t *tls = esp_tls_init();
+    if (!tls) {
+        r->err = ESP_ERR_NO_MEM;
+        return;
+    }
+    const int64_t t0 = esp_timer_get_time();
+    const int ok = esp_tls_conn_new_sync(AP_ADDR, strlen(AP_ADDR), c->port, &cfg, tls);
+    r->ms = ms_since(t0, esp_timer_get_time());
+    if (ok == 1) {
+        r->connected = true;
+        static const char req[] = "GET /me HTTP/1.0\r\nHost: " AP_ADDR "\r\n\r\n";
+        char body[512];
+        int at = 0;
+        if (esp_tls_conn_write(tls, req, sizeof(req) - 1) == sizeof(req) - 1) {
+            for (int n; at < (int)sizeof(body) - 1 &&
+                        (n = esp_tls_conn_read(tls, body + at, sizeof(body) - 1 - at)) > 0;) {
+                at += n;
+            }
+        }
+        body[at > 0 ? at : 0] = '\0';
+        // An open request still counts: some servers drop the TLS link at
+        // once after the answer, without a close message.
+        const char *text = strstr(body, "\r\n\r\n");
+        if (text) {
+            lab_parse_value(text + 4, "transport", r->transport, sizeof(r->transport));
+            lab_parse_value(text + 4, "client_cn", r->client_cn, sizeof(r->client_cn));
+        }
+    } else {
+        esp_tls_error_handle_t e = NULL;
+        int tls_err = 0, flags = 0;
+        if (esp_tls_get_error_handle(tls, &e) == ESP_OK && e) {
+            esp_tls_get_and_clear_last_error(e, &tls_err, &flags);
+        }
+        r->err = tls_err;
+        r->flags = (uint32_t)flags;
+    }
+    esp_tls_conn_destroy(tls);
+    ESP_LOGI(TAG, "tls %s: %s %s, %lu ms, err -0x%04x, flags 0x%lx%s%s", c->name,
+             r->connected ? "connected" : "refused", r->transport, (unsigned long)r->ms,
+             r->err < 0 ? -r->err : r->err, (unsigned long)r->flags, r->client_cn[0] ? ", cn=" : "",
+             r->client_cn);
+}
+
+static void tls_cases_now(void)
+{
+    for (int i = 0; i < lab_tls_case_count(); i++) {
+        char note[40];
+        snprintf(note, sizeof note, "TLS %s", lab_tls_case(i)->name);
+        set_note(note);
+        lab_tls_result_t r;
+        tls_case(lab_tls_case(i), &r);
+        xSemaphoreTake(lock, portMAX_DELAY);
+        tls_rows[i] = r;
+        state.step = i + 1;
+        xSemaphoreGive(lock);
+        notify();
+    }
+}
+#endif
+
+static void do_tls(void)
+{
+#if LAB_TLS
+    lab_result_t r = {.profile = LAB_AUTO, .ap_set = -1};
+    xSemaphoreTake(lock, portMAX_DELAY);
+    memset(tls_rows, 0, sizeof(tls_rows));
+    state.step = 0;
+    state.steps = lab_tls_case_count();
+    xSemaphoreGive(lock);
+    try_join(&r, tls_cases_now);
+    publish(&r);
+    home();
+    int ok = 0;
+    for (int i = 0; i < lab_tls_case_count(); i++) {
+        ok += lab_tls_as_expected(lab_tls_case(i), &tls_rows[i]);
+    }
+    char note[40];
+    snprintf(note, sizeof note, "TLS: %d of %d as expected", ok, lab_tls_case_count());
+    set_note(note);
+#else
+    set_note("no TLS files at build time");
+#endif
+}
+
 static void do_auto(void)
 {
     lab_result_t r = {.profile = LAB_AUTO, .ap_set = -1};
     xSemaphoreTake(lock, portMAX_DELAY);
     state.step = state.steps = 1;
     xSemaphoreGive(lock);
-    try_join(&r);
+    try_join(&r, NULL);
     publish(&r);
     home();
     char note[40];
@@ -506,7 +633,7 @@ static void do_profiles(int first, int count)
         } else {
             r.ap_set = 1;
             vTaskDelay(pdMS_TO_TICKS(SWITCH_MS));
-            try_join(&r);
+            try_join(&r, NULL);
         }
         publish(&r);
     }
@@ -549,7 +676,9 @@ static void lab_task(void *arg)
         state.started_ms = esp_timer_get_time() / 1000;
         xSemaphoreGive(lock);
         notify();
-        if (which == LAB_AUTO) {
+        if (which == LAB_TLS_TEST) {
+            do_tls();
+        } else if (which == LAB_AUTO) {
             do_auto();
         } else if (which == LAB_ALL) {
             do_profiles(0, lab_profile_count());
@@ -566,15 +695,16 @@ static void lab_task(void *arg)
 const char *lab_test_name(int which)
 {
     const lab_profile_t *p = lab_profile(which);
-    return p ? p->key : which == LAB_ALL ? "all" : "auto";
+    return p ? p->key : which == LAB_ALL ? "all" : which == LAB_TLS_TEST ? "tls" : "auto";
 }
 
 void lab_test(int which)
 {
-    if (!task || state.busy || (which != LAB_AUTO && !state.can_run)) {
+    if (!task || state.busy || (which != LAB_AUTO && which != LAB_TLS_TEST && !state.can_run) ||
+        (which == LAB_TLS_TEST && !LAB_TLS)) {
         return;
     }
-    if (which != LAB_AUTO && which != LAB_ALL && !lab_profile(which)) {
+    if (which != LAB_AUTO && which != LAB_ALL && which != LAB_TLS_TEST && !lab_profile(which)) {
         return;
     }
     asked = which;
@@ -593,6 +723,15 @@ int lab_rows(lab_result_t *out, int max)
     const int n = lab_profile_count() < max ? lab_profile_count() : max;
     xSemaphoreTake(lock, portMAX_DELAY);
     memcpy(out, rows, n * sizeof(rows[0]));
+    xSemaphoreGive(lock);
+    return n;
+}
+
+int lab_tls_rows(lab_tls_result_t *out, int max)
+{
+    const int n = lab_tls_case_count() < max ? lab_tls_case_count() : max;
+    xSemaphoreTake(lock, portMAX_DELAY);
+    memcpy(out, tls_rows, n * sizeof(tls_rows[0]));
     xSemaphoreGive(lock);
     return n;
 }
@@ -638,7 +777,30 @@ static esp_err_t page_handler(httpd_req_t *req)
         lab_ssid(), ap_host(), s.note, s.last.done ? row : "none",
         s.has_run ? "" : "No complete run yet.");
     if (at > 0 && (size_t)at < size) {
-        lab_table_html(copy, n, html + at, size - at);
+        at += lab_table_html(copy, n, html + at, size - at);
+    }
+    if (LAB_TLS && at > 0 && (size_t)at < size) {
+        lab_tls_result_t t[4];
+        const int m = lab_tls_rows(t, 4);
+        at += snprintf(html + at, size - at,
+                       "<h2>TLS</h2><table><tr><th>Case</th><th>Expected</th><th>Result</th>"
+                       "<th>Handshake</th><th>Client CN</th><th>Error</th></tr>\n");
+        for (int i = 0; i < m && at > 0 && (size_t)at < size; i++) {
+            const lab_tls_case_t *c = lab_tls_case(i);
+            const bool ok = lab_tls_as_expected(c, &t[i]);
+            at += snprintf(html + at, size - at,
+                           "<tr><td>%s</td><td>%s</td><td class=\"%s\">%s</td><td>%lu ms</td>"
+                           "<td>%s</td><td>-0x%04x, flags 0x%lx</td></tr>\n",
+                           c->name, c->expect_ok ? "pass" : "refused", ok ? "ok" : "fail",
+                           !t[i].done       ? "-"
+                           : t[i].connected ? "connected"
+                                            : "refused",
+                           (unsigned long)t[i].ms, t[i].client_cn,
+                           t[i].err < 0 ? -t[i].err : t[i].err, (unsigned long)t[i].flags);
+        }
+        if (at > 0 && (size_t)at < size) {
+            snprintf(html + at, size - at, "</table>\n");
+        }
     }
     httpd_resp_set_type(req, "text/html; charset=utf-8");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
@@ -657,14 +819,19 @@ static esp_err_t test_handler(httpd_req_t *req)
     if (httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK) {
         httpd_query_key_value(query, "profile", key, sizeof(key));
     }
-    const int which = strcmp(key, "all") == 0    ? LAB_ALL
+    const int which = strcmp(key, "tls") == 0    ? LAB_TLS_TEST
+                      : strcmp(key, "all") == 0  ? LAB_ALL
                       : strcmp(key, "auto") == 0 ? LAB_AUTO
                                                  : lab_profile_find(key);
     if (which == -1 && strcmp(key, "auto") != 0) {
-        tr_ota_send_error(req, "400 Bad Request", "profile: all, auto or a profile key\n");
+        tr_ota_send_error(req, "400 Bad Request", "profile: all, auto, tls or a profile key\n");
         return ESP_OK;
     }
-    if (which != LAB_AUTO && !state.can_run) {
+    if (which == LAB_TLS_TEST && !LAB_TLS) {
+        tr_ota_send_error(req, "409 Conflict", "no TLS files at build time (LAB_TLS_DIR)\n");
+        return ESP_OK;
+    }
+    if (which != LAB_AUTO && which != LAB_TLS_TEST && !state.can_run) {
         tr_ota_send_error(req, "409 Conflict", "no AP token at build time (LAB_AP_TOKEN)\n");
         return ESP_OK;
     }
@@ -699,6 +866,6 @@ esp_err_t lab_start(void)
         ESP_RETURN_ON_ERROR(tr_ota_add_uri(&uris[i]), TAG, "uri");
     }
     ESP_RETURN_ON_ERROR(tr_ota_add_status(status_line), TAG, "status");
-    xTaskCreate(lab_task, "lab", 6144, NULL, 4, &task);
+    xTaskCreate(lab_task, "lab", 10240, NULL, 4, &task); // mbedTLS needs room
     return ESP_OK;
 }

@@ -1,6 +1,6 @@
 # 03-lab-client
 
-The StickS3 as a Wi-Fi client for the CoreS3 Lite's lab network ([evo-05-ap](../../cores3-lite/evo-05-ap)). The access point has 13 security profiles, from open to WPA3 with GCMP-256. The stick joins each one and shows what happened: the auth mode, the cipher, PMF, the time to join and to get an address, and the reason when it fails.
+The StickS3 as a Wi-Fi client for the CoreS3 Lite's lab network ([evo-05-ap](../../cores3-lite/evo-05-ap)). The access point has 12 security profiles, from open to WPA3 with GCMP-256. The stick joins each one and shows what happened: the auth mode, the cipher, PMF, the time to join and to get an address, and the reason when it fails. It also checks the access point's HTTPS servers, with and without a client certificate.
 
 | | |
 | --- | --- |
@@ -13,7 +13,7 @@ The StickS3 as a Wi-Fi client for the CoreS3 Lite's lab network ([evo-05-ap](../
 
 | | |
 | --- | --- |
-| **KEY2** (the side button) | Picks the next test: all profiles, auto, then each profile |
+| **KEY2** (the side button) | Picks the next test: all profiles, auto, TLS, then each profile |
 | **KEY1** (the blue button) | Starts the test on the screen |
 
 When the screen is off, the first press only wakes it. The screen turns off after a minute with no test.
@@ -22,8 +22,9 @@ The tests:
 
 | Test | What it does |
 | --- | --- |
-| All profiles | For each of the 13 profiles: switch the access point to it, join, keep the result. At the end the access point goes back to the profile it had. About 4 minutes |
+| All profiles | For each of the 12 profiles: switch the access point to it, join, keep the result. At the end the access point goes back to the profile it had. About 4 minutes |
 | Auto | Joins the access point as it is now, with what it offers |
+| TLS | Joins as Auto does, then runs four TLS checks against the access point (see [TLS](#tls)) |
 | One profile | Switches the access point to that profile, joins, and puts the access point back |
 
 To switch the access point, the stick needs its token (see [Build and flash](#build-and-flash)). Without the token, only Auto is in the list.
@@ -31,7 +32,7 @@ To switch the access point, the stick needs its token (see [Build and flash](#bu
 ## The screen
 
 - **Before a test:** the name of the test, what it does, and its last result. For "all profiles" it is a table, one small line per profile.
-- **During a test:** the step (for example `All 5/13  4 ok`), what the stick does now (`AP to wpa2`, `joining the lab`, `joined, waiting for DHCP`, `pinging the AP`, `going back home`), the seconds since the start, and the last try.
+- **During a test:** the step (for example `All 5/12  4 ok`), what the stick does now (`AP to wpa2`, `joining the lab`, `joined, waiting for DHCP`, `pinging the AP`, `going back home`), the seconds since the start, and the last try.
 - **A result:** PASS or FAIL, the auth mode, the cipher, PMF (required or optional), the PWE for WPA3 (`H2E`, `H&P` or `both`), the address and RSSI, the time to join and to get an address, or the reason for the failure.
 
 ## How it works
@@ -51,13 +52,35 @@ The trade-off: during a try the stick is not on the home network, so updates and
 
 **The stick asks for exactly the profile's security,** not "anything that works". For WPA3 profiles, WPA3 is the weakest mode it accepts, and PMF is required. For `wpa3-h2e` it uses only hash-to-element, and for `wpa3-hnp` only hunting-and-pecking. For OWE it turns on `owe_enabled`. So a pass means the stick really used that mode. Auto is different: it scans first and takes what the access point offers. ESP-IDF refuses open and OWE networks when a password is set, so Auto leaves the password out for them.
 
+## TLS
+
+The access point serves its page for lab clients over HTTPS too ([evo-05-ap](../../cores3-lite/evo-05-ap)): on port 443 it checks only the server, and on port 8443 it also wants a client certificate signed by the lab CA. The TLS test runs four cases and checks that each one ends as it should:
+
+| Case | The stick sends | Should |
+| --- | --- | --- |
+| 443 lab CA | Verifies the server with the lab CA | connect, and `/me` says `transport=https` |
+| 443 wrong CA | Verifies the server with another CA | fail the server check |
+| 8443 cert | The lab CA, and its own client certificate (`CN=sticks3`) | connect, and `/me` says `transport=mtls` and `client_cn=sticks3` |
+| 8443 no cert | The lab CA, no client certificate | be refused by the server |
+
+The server certificate names the address (`192.168.4.1`), and the stick checks that name. The stick has no clock, so certificate dates are not checked (`CONFIG_MBEDTLS_HAVE_TIME_DATE` is off).
+
+The certificates come from a folder given at build time, `LAB_TLS_DIR`, and are built into the app: `ca.pem` (the lab CA), `wrong-ca.pem` (any other CA, for the second case), `client.pem` and `client.key` (the stick's certificate). They never go into git. Docker sees only the repo, so put the folder under `.tools/`, which git ignores, and give its path from the repo root. Without `LAB_TLS_DIR` the app builds without the TLS test. A wrong CA is easy to make:
+
+```bash
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout /dev/null \
+  -subj "/CN=not the lab CA" -days 3650 -out .tools/lab-tls/wrong-ca.pem
+```
+
+The client key is in the app image, as the tokens are. Do not share the image.
+
 ## Web
 
 | | |
 | --- | --- |
 | `GET /` | tr_ota's status, with a line about the last try |
-| `GET /lab` | The last try, and a table of the last run: auth, cipher, PMF, PWE, join time, time to an address, RSSI, address, pings, what the access point says, and the reason for a failure |
-| `POST /lab/test?profile=all` | Starts a test, with the stick's token (`X-Token`). `profile` is `all`, `auto` or a profile key (`wpa2`, `wpa3-h2e`, ...) |
+| `GET /lab` | The last try, the TLS results, and a table of the last run: auth, cipher, PMF, PWE, join time, time to an address, RSSI, address, pings, what the access point says, and the reason for a failure |
+| `POST /lab/test?profile=all` | Starts a test, with the stick's token (`X-Token`). `profile` is `all`, `auto`, `tls` or a profile key (`wpa2`, `wpa3-h2e`, ...) |
 | `POST /update` | A new app, with the token, as in 01-ota |
 
 ## Build and flash
@@ -69,6 +92,7 @@ LAB_SSID=cores3-lab
 LAB_PASS=<the lab password: GET /ap on the CoreS3 Lite, with its token>
 LAB_AP_TOKEN=<the CoreS3 Lite's update token>
 LAB_AP_HOST=cores3-lite.local
+LAB_TLS_DIR=.tools/lab-tls   # optional, for the TLS test
 ```
 
 `LAB_AP_TOKEN` is only needed to switch profiles. It is the CoreS3 Lite's update token: anyone who reads it from the stick's flash can flash the CoreS3 Lite. Do not share the stick's image (`build/`, `out/`).
@@ -86,7 +110,7 @@ It uses the same name (`sticks3`), partition table and token as 01-ota and 02-re
 On the stick on 2026-12-06. The access point was on the home network's channel (1).
 
 - The update over Wi-Fi came back valid, and the stick went back home after each try.
-- All profiles, three runs: **13 of 13 passed** every time. At the end the access point went back to `wpa3`.
+- All profiles, three runs: **13 of 13 passed** every time (the access point still had `wpa2-gcmp` then). At the end the access point went back to `wpa3`.
 
 | Profile | Auth the stick saw | Cipher (pairwise/group) | Join | Address |
 | --- | --- | --- | --- | --- |
@@ -109,7 +133,7 @@ What we learned:
 - **Transition modes pick WPA3.** In `wpa2-wpa3` and `wpa3-compat`, the stick accepted WPA2 or better, and joined with SAE.
 - **SAE takes about 0.8 s more than WPA2.** WPA2 joins in about 50 ms.
 - **A second try after another SAE network.** When a WPA3 profile comes right after another SAE one, the first try fails with reason 49 (invalid PMKID). The stick offers the key it saved from the last SAE join. The access point has just restarted, so it no longer has that key. The second try does a full SAE and passes.
-- **`wpa2-gcmp` gives CCMP.** The access point's beacon says CCMP, not GCMP-256. The profile does not seem to set GCMP under WPA2.
+- **`wpa2-gcmp` gave CCMP.** The access point's beacon said CCMP, not GCMP-256, so the profile did not set GCMP under WPA2. The access point has dropped this profile since.
 - **`wpa3-gcmp` joins, but the station cannot name the cipher.** ESP-IDF reports `WIFI_CIPHER_TYPE_UNKNOWN` (12) for SAE-EXT-KEY with GCMP-256.
 - **No router from DHCP.** The access point's DHCP offers no router, since the lab has no way out, so the gateway is 0.0.0.0. The stick then uses the access point's fixed address, `192.168.4.1`, for the ping and the page. Before this fix the ping and the page went to 0.0.0.0 and failed. After it: 5 of 5 pings, and the page named the right profile.
 - **The access point restarts sometimes** (an update). It then answers 503 "starting", or nothing. The stick tries again for up to 30 seconds before it gives up.

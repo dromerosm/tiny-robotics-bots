@@ -59,6 +59,35 @@ bool lab_parse_ap_profile(const char *text, char *key, size_t size);
 // The access point's GET http://192.168.4.1:8080/me (key=value lines): the
 // profile it runs and the RSSI it hears from us. False without a profile.
 bool lab_parse_me(const char *text, char *profile, size_t size, int *rssi);
+// TLS to the access point, from the lab (cores3-lite/evo-05-ap): 443 checks
+// the server only, 8443 wants a client certificate from the lab CA too.
+typedef struct {
+    const char *name; // short, for the screen
+    int port;
+    const char *transport; // what the AP's /me should say: "https" or "mtls"
+    bool wrong_ca;         // verify the server with a CA that did not sign it
+    bool client_cert;      // send the stick's client certificate
+    bool expect_ok;        // the handshake should pass
+} lab_tls_case_t;
+
+typedef struct {
+    bool done;
+    bool connected;     // the handshake passed
+    char transport[8];  // GET /me over the link: "https" or "mtls"
+    uint32_t ms;        // handshake (with the TCP connect)
+    int err;            // esp-tls / mbedTLS error when it failed (0: none)
+    uint32_t flags;     // certificate verify flags (mbedTLS)
+    char client_cn[24]; // what the AP saw as our certificate's name
+} lab_tls_result_t;
+
+int lab_tls_case_count(void);
+const lab_tls_case_t *lab_tls_case(int index);
+// As expected: passes when it should, fails when it should.
+bool lab_tls_as_expected(const lab_tls_case_t *c, const lab_tls_result_t *r);
+// "key=" in the AP's key=value lines. False if missing or too long.
+bool lab_parse_value(const char *text, const char *key, char *out, size_t size);
+void lab_tls_row(const lab_tls_case_t *c, const lab_tls_result_t *r, char *out, size_t size);
+
 // One line per result, for the screen and GET /lab (no newline).
 void lab_row(const lab_result_t *r, char *out, size_t size);
 // The results of a test run as an HTML table.

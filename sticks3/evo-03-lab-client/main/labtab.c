@@ -15,7 +15,6 @@ static const lab_profile_t profiles[] = {
     {"wpa-wpa2", "WPA/WPA2", true, LAB_MIN_WPA, false, LAB_PWE_BOTH},
     {"wpa2", "WPA2", true, LAB_MIN_WPA2, false, LAB_PWE_BOTH},
     {"wpa2-pmf", "WPA2+PMF", true, LAB_MIN_WPA2, true, LAB_PWE_BOTH},
-    {"wpa2-gcmp", "WPA2 GCMP", true, LAB_MIN_WPA2, false, LAB_PWE_BOTH},
     {"wpa2-wpa3", "WPA2/WPA3", true, LAB_MIN_WPA2, false, LAB_PWE_BOTH},
     {"wpa3", "WPA3", true, LAB_MIN_WPA3, true, LAB_PWE_BOTH},
     {"wpa3-h2e", "WPA3 H2E", true, LAB_MIN_WPA3, true, LAB_PWE_H2E},
@@ -134,6 +133,60 @@ static const char *value_of(const char *text, const char *key, size_t *len)
         line = line ? line + 1 : NULL;
     }
     return NULL;
+}
+
+static const lab_tls_case_t tls_cases[] = {
+    {"443 lab CA", 443, "https", false, false, true},
+    {"443 wrong CA", 443, "https", true, false, false},
+    {"8443 cert", 8443, "mtls", false, true, true},
+    {"8443 no cert", 8443, "mtls", false, false, false},
+};
+
+int lab_tls_case_count(void)
+{
+    return (int)(sizeof(tls_cases) / sizeof(tls_cases[0]));
+}
+
+const lab_tls_case_t *lab_tls_case(int index)
+{
+    return index >= 0 && index < lab_tls_case_count() ? &tls_cases[index] : NULL;
+}
+
+bool lab_tls_as_expected(const lab_tls_case_t *c, const lab_tls_result_t *r)
+{
+    if (!r->done) {
+        return false;
+    }
+    if (!c->expect_ok) {
+        return !r->connected;
+    }
+    return r->connected && strcmp(r->transport, c->transport) == 0 &&
+           (!c->client_cert || strcmp(r->client_cn, "sticks3") == 0);
+}
+
+bool lab_parse_value(const char *text, const char *key, char *out, size_t size)
+{
+    size_t n = 0;
+    const char *v = text ? value_of(text, key, &n) : NULL;
+    if (!v || n >= size) {
+        return false;
+    }
+    memcpy(out, v, n);
+    out[n] = '\0';
+    return true;
+}
+
+void lab_tls_row(const lab_tls_case_t *c, const lab_tls_result_t *r, char *out, size_t size)
+{
+    const bool ok = lab_tls_as_expected(c, r);
+    if (!r->done) {
+        snprintf(out, size, "%-12s -", c->name);
+    } else if (r->connected) {
+        snprintf(out, size, "%-12s %s %u ms%s%s", c->name, ok ? "ok" : "BAD", (unsigned)r->ms,
+                 r->client_cn[0] ? " cn=" : "", r->client_cn);
+    } else {
+        snprintf(out, size, "%-12s %s refused %u ms", c->name, ok ? "ok" : "BAD", (unsigned)r->ms);
+    }
 }
 
 bool lab_parse_me(const char *text, char *profile, size_t size, int *rssi)

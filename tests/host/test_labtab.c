@@ -15,9 +15,9 @@ static int failures = 0;
     } while (0)
 
 // The access point's keys, in its order (cores3-lite/evo-05-ap, GET /ap).
-static const char *ap_keys[] = {"open",     "owe",       "wpa",        "wpa-wpa2", "wpa2",
-                                "wpa2-pmf", "wpa2-gcmp", "wpa2-wpa3",  "wpa3",     "wpa3-h2e",
-                                "wpa3-hnp", "wpa3-gcmp", "wpa3-compat"};
+static const char *ap_keys[] = {"open",     "owe",      "wpa",       "wpa-wpa2",
+                                "wpa2",     "wpa2-pmf", "wpa2-wpa3", "wpa3",
+                                "wpa3-h2e", "wpa3-hnp", "wpa3-gcmp", "wpa3-compat"};
 
 static void test_profiles(void)
 {
@@ -116,10 +116,40 @@ static void test_results(void)
     CHECK(strlen(small) == sizeof(small) - 1, "a row is cut, not overflowed");
 }
 
+static void test_tls(void)
+{
+    CHECK(lab_tls_case_count() == 4, "four TLS cases");
+    const lab_tls_case_t *ca = lab_tls_case(0), *wrong = lab_tls_case(1);
+    const lab_tls_case_t *cert = lab_tls_case(2), *nocert = lab_tls_case(3);
+    lab_tls_result_t r = {.done = true, .connected = true, .ms = 1990};
+    strcpy(r.transport, "https");
+    CHECK(lab_tls_as_expected(ca, &r), "443 with the lab CA connects");
+    CHECK(!lab_tls_as_expected(wrong, &r), "443 with a wrong CA must not connect");
+    CHECK(!lab_tls_as_expected(cert, &r), "8443 must say mtls");
+    strcpy(r.transport, "mtls");
+    CHECK(!lab_tls_as_expected(cert, &r), "8443 without our name");
+    strcpy(r.client_cn, "sticks3");
+    CHECK(lab_tls_as_expected(cert, &r), "8443 with cn=sticks3");
+    lab_tls_result_t refused = {.done = true, .err = -0x2700};
+    CHECK(lab_tls_as_expected(wrong, &refused) && lab_tls_as_expected(nocert, &refused),
+          "refused when it should be");
+    CHECK(!lab_tls_as_expected(ca, &refused), "refused with the right CA is wrong");
+    lab_tls_result_t none = {0};
+    CHECK(!lab_tls_as_expected(nocert, &none), "not run yet");
+    char row[64], cn[8];
+    lab_tls_row(cert, &r, row, sizeof row);
+    CHECK(strstr(row, "ok") && strstr(row, "cn=sticks3"), row);
+    CHECK(
+        lab_parse_value("ip=1\ntransport=mtls\nclient_cn=sticks3\n", "client_cn", cn, sizeof cn) &&
+            strcmp(cn, "sticks3") == 0,
+        "client_cn");
+    CHECK(!lab_parse_value("client_cn=a-very-long-name\n", "client_cn", cn, sizeof cn), "too long");
+}
+
 static void test_table(void)
 {
-    lab_result_t rows[13] = {0};
-    for (int i = 0; i < 13; i++) {
+    lab_result_t rows[12] = {0};
+    for (int i = 0; i < 12; i++) {
         rows[i].profile = i;
     }
     rows[4] = (lab_result_t){.profile = 4,
@@ -134,18 +164,18 @@ static void test_table(void)
     rows[5] = (lab_result_t){.profile = 5, .done = true, .ap_set = 1};
     strcpy(rows[5].why, "AP not found");
     char html[8192];
-    const size_t n = lab_table_html(rows, 13, html, sizeof html);
+    const size_t n = lab_table_html(rows, 12, html, sizeof html);
     CHECK(n == strlen(html), "length returned");
     CHECK(strstr(html, "<td>192.168.4.2</td>") != NULL, "address in dotted form");
     CHECK(strstr(html, "class=\"fail\">FAIL") && strstr(html, "AP not found"), "a failed row");
     CHECK(strstr(html, "</table>") != NULL, "the table ends");
     strcpy(rows[4].ap_profile, "wpa2");
     rows[4].ap_rssi = -30;
-    lab_table_html(rows, 13, html, sizeof html);
+    lab_table_html(rows, 12, html, sizeof html);
     CHECK(strstr(html, "<td>wpa2, -30 dBm</td>") != NULL, "what the AP says");
 
     char tiny[100];
-    const size_t m = lab_table_html(rows, 13, tiny, sizeof tiny);
+    const size_t m = lab_table_html(rows, 12, tiny, sizeof tiny);
     CHECK(m == sizeof(tiny) - 1 && strlen(tiny) == m, "a small buffer is cut, not overflowed");
 }
 
@@ -154,6 +184,7 @@ int main(void)
     test_profiles();
     test_parse();
     test_me();
+    test_tls();
     test_results();
     test_table();
     if (failures) {
