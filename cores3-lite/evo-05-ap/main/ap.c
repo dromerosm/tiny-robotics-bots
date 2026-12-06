@@ -223,6 +223,29 @@ static const char *reason_name(int reason)
     }
 }
 
+// The DHCP server (ESP-IDF 6.1) keeps the last name a client sent and never
+// clears it. So a client that sends no name (an iPhone) is reported with the
+// name of the last client that sent one. Remember who sent the last name,
+// and drop that name when another MAC comes with it.
+static struct {
+    uint8_t mac[6];
+    char name[sizeof(((ap_client_t *)0)->name)];
+} last_name;
+
+static const char *dhcp_name(const ip_event_assigned_ip_to_client_t *e)
+{
+    if (!e->hostname[0]) {
+        return "";
+    }
+    if (memcmp(last_name.mac, e->mac, 6) != 0 &&
+        strncmp(last_name.name, e->hostname, sizeof(last_name.name) - 1) == 0) {
+        return ""; // left over from another client
+    }
+    memcpy(last_name.mac, e->mac, 6);
+    strlcpy(last_name.name, e->hostname, sizeof(last_name.name));
+    return e->hostname;
+}
+
 static int find_client(const uint8_t *mac)
 {
     for (int i = 0; i < n_clients; i++) {
@@ -272,12 +295,13 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
         version++;
     } else if (base == IP_EVENT && id == IP_EVENT_ASSIGNED_IP_TO_CLIENT) {
         const ip_event_assigned_ip_to_client_t *e = data;
+        const char *name = dhcp_name(e);
         const int i = find_client(e->mac);
         if (i >= 0) {
             clients[i].ip = e->ip.addr;
-            strlcpy(clients[i].name, e->hostname, sizeof(clients[i].name));
+            strlcpy(clients[i].name, name, sizeof(clients[i].name));
         }
-        add_event("dhcp " IPSTR " %s", IP2STR(&e->ip), e->hostname);
+        add_event("dhcp " IPSTR " %s", IP2STR(&e->ip), name);
     }
     xSemaphoreGive(lock);
 }
