@@ -44,6 +44,9 @@ CONFIG_LWIP_HOOK_IP6_INPUT_DEFAULT=y
 CONFIG_ESP_HTTPS_SERVER_ENABLE=y
 CONFIG_MBEDTLS_SSL_KEEP_PEER_CERTIFICATE=y
 CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
+# Four web servers (tr_ota, the lab page, 443, 8443), each with a listen and
+# a control socket plus its clients: the default 10 sockets ran out (ENFILE).
+CONFIG_LWIP_MAX_SOCKETS=24
 
 # tr_board links the camera driver. Only the GC0308 (smaller); this app
 # does not start the camera.

@@ -77,13 +77,6 @@ static const profile_t profiles[] = {
      WPA3_SAE_PWE_UNSPECIFIED,
      false,
      false},
-    {{"wpa2-gcmp", "WPA2-PSK GCMP", "WPA2 with GCMP-256 instead of CCMP", true},
-     WIFI_AUTH_WPA2_PSK,
-     WIFI_CIPHER_TYPE_GCMP256,
-     false,
-     WPA3_SAE_PWE_UNSPECIFIED,
-     false,
-     false},
     {{"wpa2-wpa3", "WPA2/WPA3 mixed", "transition mode: WPA2-PSK and WPA3-SAE on one network",
       true},
      WIFI_AUTH_WPA2_WPA3_PSK,
@@ -130,7 +123,7 @@ static const profile_t profiles[] = {
      true},
 };
 #define N_PROFILES      ((int)(sizeof(profiles) / sizeof(profiles[0])))
-#define DEFAULT_PROFILE 8 // wpa3
+#define DEFAULT_PROFILE 7 // wpa3
 
 int ap_profile_count(void)
 {

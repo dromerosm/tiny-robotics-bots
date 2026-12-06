@@ -16,15 +16,14 @@ With ESP-IDF 6.1, the ESP32-S3 can offer these modes as an access point. The evo
 | `wpa-wpa2` | WPA/WPA2 mixed | WPA1 and WPA2, TKIP and CCMP |
 | `wpa2` | WPA2-PSK | WPA2 with CCMP (AES). PMF is optional |
 | `wpa2-pmf` | WPA2-PSK + PMF | The same, with PMF (802.11w) required |
-| `wpa2-gcmp` | WPA2-PSK GCMP | WPA2 with GCMP-256 in place of CCMP |
 | `wpa2-wpa3` | WPA2/WPA3 mixed | Transition mode: WPA2-PSK and WPA3-SAE on one network |
 | `wpa3` | WPA3-SAE | WPA3-SAE, PMF required, both ways to make the password element (H2E and hunting-and-pecking). **The default** |
 | `wpa3-h2e` | WPA3-SAE H2E | WPA3-SAE with hash-to-element only |
 | `wpa3-hnp` | WPA3-SAE H&P | WPA3-SAE with hunting-and-pecking only |
-| `wpa3-gcmp` | WPA3 GCMP-256 | WPA3 with SAE-EXT-KEY and GCMP-256, H2E |
+| `wpa3-gcmp` | WPA3 GCMP-256 | WPA3 with SAE-EXT-KEY and GCMP-256, H2E. A StickS3 joins it, but its ESP32-S3 station reports the cipher as unknown |
 | `wpa3-compat` | WPA3 compatible | WPA2 for most clients, and WPA3-SAE for the clients that support WPA3 compatibility mode |
 
-Not possible as an access point on this chip: WEP, WAPI, OWE transition mode, WPA2/WPA3-Enterprise and SAE-PK.
+Not possible as an access point on this chip: WEP, WAPI, OWE transition mode, WPA2/WPA3-Enterprise and SAE-PK. WPA2 with GCMP-256 is not here either: the radio took the setting but still offered CCMP (seen by a StickS3 on 2026-12-06).
 
 ## The screen
 
@@ -101,11 +100,14 @@ curl -m 300 -H "X-Token: <token>" --data-binary @cores3-lite/evo-05-ap/build/ap.
 
 On the board on 2026-12-06:
 - The update over Wi-Fi came back valid. The board joined the home network, and the lab network moved to its channel.
-- The radio took all 13 profiles, and each one started (an `up:` event).
+- The radio took all 13 profiles of that day, and each one started (an `up:` event). One of them, WPA2 with GCMP-256, was removed later: it still offered CCMP.
 - A Mac nearby saw the network as None (`open`), WPA Personal (`wpa`), WPA2 Personal (`wpa2`), WPA2/WPA3 Personal (`wpa2-wpa3`) and WPA3 Personal (`wpa3`).
 - In esp-emu, the network starts (`ap: up`).
 - The firewall and the lab page (2026-12-06, later): from home, the lab page at the board's home address answers 403. tr_ota's pages work as before. A StickS3 joined, got `192.168.4.2` by DHCP, and the firewall dropped 7 IPv4 and 7 IPv6 packets from it (none of them ping, DHCP or port 8080).
 
 - A phone joined the lab network by scanning the QR code and opened the lab page (the owner, 2026-12-06).
 
-Not tested yet: a client joining each profile, and the touch buttons.
+- HTTPS, from home (2026-12-06; the pages answer 403 there, but the TLS part is the same). 443 verified against the lab CA, with TLS 1.2 (ECDHE-ECDSA-AES256-GCM-SHA384) in about 0.7 s. 8443 with a lab client certificate passed in about 1.5 s, and the board logged its name. 8443 with no client certificate, or with one from another CA, failed in the handshake. Without the lab CA, the client did not trust the server.
+- The four web servers need more than lwIP's default 10 sockets: with 10, the server on 8443 could not start (`ENFILE`). `CONFIG_LWIP_MAX_SOCKETS` is 24.
+
+Not tested yet: HTTPS from a lab client, a client joining each profile, and the touch buttons.
