@@ -88,6 +88,26 @@ bool lab_tls_as_expected(const lab_tls_case_t *c, const lab_tls_result_t *r);
 bool lab_parse_value(const char *text, const char *key, char *out, size_t size);
 void lab_tls_row(const lab_tls_case_t *c, const lab_tls_result_t *r, char *out, size_t size);
 
+// Negative joins: the stick asks for something the access point should not
+// give (a wrong password, the other SAE method), plus one known downgrade.
+typedef struct {
+    const char *name;    // short, for the screen
+    const char *ap;      // the profile the access point runs for the case
+    bool wrong_password; // the stick sends a password that is not the lab's
+    lab_min_t min;       // the weakest security the stick accepts
+    lab_pwe_t pwe;       // the SAE method the stick allows
+    bool no_compat;      // the stick turns off WPA3 compatible mode
+    bool expect_join;    // the join should pass (a downgrade we want to see)
+    const char *auth;    // with expect_join: the auth the link should have
+} lab_neg_case_t;
+
+int lab_neg_case_count(void);
+const lab_neg_case_t *lab_neg_case(int index);
+// As expected: the access point ran the case's profile, and the join failed
+// for a reason the stick got from the radio, or passed with the right auth.
+bool lab_neg_as_expected(const lab_neg_case_t *c, const lab_result_t *r);
+void lab_neg_row(const lab_neg_case_t *c, const lab_result_t *r, char *out, size_t size);
+
 // One line per result, for the screen and GET /lab (no newline).
 void lab_row(const lab_result_t *r, char *out, size_t size);
 // The results of a test run as an HTML table.

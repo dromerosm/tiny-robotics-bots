@@ -56,6 +56,8 @@ static volatile wifi_auth_mode_t link_auth;
 static lab_state_t state;
 static lab_result_t rows[16];
 static lab_tls_result_t tls_rows[4];
+static lab_result_t neg_rows[8];
+static const lab_neg_case_t *neg_now; // the negative case being tried, or NULL
 static void (*changed)(void);
 
 static const char *lab_ssid(void)
@@ -267,9 +269,20 @@ static void config_for(int index, wifi_config_t *cfg, uint8_t channel)
     sta->threshold.authmode = min[p->min];
     sta->owe_enabled = p->min == LAB_MIN_OWE;
     sta->pmf_cfg.required = p->pmf_required;
-    sta->sae_pwe_h2e = p->pwe == LAB_PWE_H2E   ? WPA3_SAE_PWE_HASH_TO_ELEMENT
-                       : p->pwe == LAB_PWE_HNP ? WPA3_SAE_PWE_HUNT_AND_PECK
-                                               : WPA3_SAE_PWE_BOTH;
+    lab_pwe_t pwe = p->pwe;
+    if (neg_now) {
+        // A negative case: the profile's network, asked for the wrong way.
+        if (neg_now->wrong_password) {
+            strlcpy((char *)sta->password, "not-the-lab-password", sizeof(sta->password));
+        }
+        sta->threshold.authmode = min[neg_now->min];
+        sta->pmf_cfg.required = false;
+        sta->disable_wpa3_compatible_mode = neg_now->no_compat;
+        pwe = neg_now->pwe;
+    }
+    sta->sae_pwe_h2e = pwe == LAB_PWE_H2E   ? WPA3_SAE_PWE_HASH_TO_ELEMENT
+                       : pwe == LAB_PWE_HNP ? WPA3_SAE_PWE_HUNT_AND_PECK
+                                            : WPA3_SAE_PWE_BOTH;
 }
 
 static uint32_t ms_since(int64_t t0_us, int64_t t_us)
@@ -388,7 +401,9 @@ static void try_join(lab_result_t *r, void (*while_joined)(void))
         }
     }
     ESP_LOGI(TAG, "%s: %s, %s %s, %d dBm, ip %lu ms, %d tries (1st reason %d)%s%s",
-             lab_profile(r->profile) ? lab_profile(r->profile)->key : "auto",
+             neg_now                   ? neg_now->name
+             : lab_profile(r->profile) ? lab_profile(r->profile)->key
+                                       : "auto",
              lab_passed(r) ? "pass" : "FAIL", r->auth, r->cipher, r->rssi, (unsigned long)r->ip_ms,
              r->tries, r->first_reason, r->why[0] ? ", " : "", r->why);
 
@@ -589,6 +604,30 @@ static bool switch_ap(const char *key)
     return status == 200;
 }
 
+// The profile the access point runs now, asked from home. False if unknown.
+static bool ap_profile_now(char *key, size_t size)
+{
+    set_note("asking the AP its profile");
+    char url[64], body[160];
+    snprintf(url, sizeof url, "http://%s/ap", ap_host());
+    if (!home() || ap_http(HTTP_METHOD_GET, url, body, sizeof body) != 200 ||
+        !lab_parse_ap_profile(body, key, size)) {
+        set_note("AP not found");
+        return false;
+    }
+    return true;
+}
+
+static void ap_back(const char *before)
+{
+    char note[40];
+    snprintf(note, sizeof note, "AP back to %s", before);
+    set_note(note);
+    if (!home() || !switch_ap(before)) {
+        ESP_LOGW(TAG, "could not put the AP back on %s", before);
+    }
+}
+
 // Profiles first..first+count-1: switch the access point, join, and at the
 // end put the access point back on the profile it had.
 static void do_profiles(int first, int count)
@@ -606,12 +645,8 @@ static void do_profiles(int first, int count)
     state.steps = count;
     xSemaphoreGive(lock);
 
-    set_note("asking the AP its profile");
-    char url[64], body[160], before[16] = "";
-    snprintf(url, sizeof url, "http://%s/ap", ap_host());
-    if (!home() || ap_http(HTTP_METHOD_GET, url, body, sizeof body) != 200 ||
-        !lab_parse_ap_profile(body, before, sizeof before)) {
-        set_note("AP not found");
+    char before[16] = "";
+    if (!ap_profile_now(before, sizeof before)) {
         return;
     }
     for (int i = first; i < first + count; i++) {
@@ -638,12 +673,7 @@ static void do_profiles(int first, int count)
         }
         publish(&r);
     }
-    char note[40];
-    snprintf(note, sizeof note, "AP back to %s", before);
-    set_note(note);
-    if (!home() || !switch_ap(before)) {
-        ESP_LOGW(TAG, "could not put the AP back on %s", before);
-    }
+    ap_back(before);
     xSemaphoreTake(lock, portMAX_DELAY);
     if (all) {
         state.has_run = true;
@@ -658,6 +688,61 @@ static void do_profiles(int first, int count)
              state.ok, count, before);
     xSemaphoreGive(lock);
     notify();
+}
+
+// The negative cases: for each, switch the access point to its profile and
+// join the wrong way. A refusal is the expected end, except for the downgrade.
+static void do_neg(void)
+{
+    const int count = lab_neg_case_count();
+    xSemaphoreTake(lock, portMAX_DELAY);
+    memset(neg_rows, 0, sizeof(neg_rows));
+    state.steps = count;
+    xSemaphoreGive(lock);
+    char before[16] = "";
+    if (!ap_profile_now(before, sizeof before)) {
+        return;
+    }
+    int ok = 0;
+    for (int i = 0; i < count; i++) {
+        const lab_neg_case_t *c = lab_neg_case(i);
+        xSemaphoreTake(lock, portMAX_DELAY);
+        state.step = i + 1;
+        xSemaphoreGive(lock);
+        char note[40];
+        snprintf(note, sizeof note, "AP to %s", c->ap);
+        set_note(note);
+        lab_result_t r = {.profile = lab_profile_find(c->ap)};
+        if (!home()) {
+            r.done = true;
+            fail(&r, "no home Wi-Fi");
+        } else if (!switch_ap(c->ap)) {
+            r.done = true;
+            r.ap_set = 0;
+            fail(&r, "AP refused the profile");
+        } else {
+            r.ap_set = 1;
+            vTaskDelay(pdMS_TO_TICKS(SWITCH_MS));
+            neg_now = c;
+            try_join(&r, NULL);
+            neg_now = NULL;
+        }
+        const bool expected = lab_neg_as_expected(c, &r);
+        ok += expected;
+        ESP_LOGI(TAG, "neg %s: %s (reason %d)", c->name, expected ? "as expected" : "NOT expected",
+                 r.reason);
+        xSemaphoreTake(lock, portMAX_DELAY);
+        neg_rows[i] = r;
+        state.last = r;
+        state.ok = ok;
+        xSemaphoreGive(lock);
+        notify();
+    }
+    ap_back(before);
+    char note[40];
+    snprintf(note, sizeof note, "neg: %d of %d as expected", ok, count);
+    set_note(note);
+    ESP_LOGI(TAG, "%s, AP back on %s", note, before);
 }
 
 static void lab_task(void *arg)
@@ -679,6 +764,8 @@ static void lab_task(void *arg)
         notify();
         if (which == LAB_TLS_TEST) {
             do_tls();
+        } else if (which == LAB_NEG_TEST) {
+            do_neg();
         } else if (which == LAB_AUTO) {
             do_auto();
         } else if (which == LAB_ALL) {
@@ -696,7 +783,11 @@ static void lab_task(void *arg)
 const char *lab_test_name(int which)
 {
     const lab_profile_t *p = lab_profile(which);
-    return p ? p->key : which == LAB_ALL ? "all" : which == LAB_TLS_TEST ? "tls" : "auto";
+    return p                       ? p->key
+           : which == LAB_ALL      ? "all"
+           : which == LAB_TLS_TEST ? "tls"
+           : which == LAB_NEG_TEST ? "neg"
+                                   : "auto";
 }
 
 void lab_test(int which)
@@ -705,7 +796,8 @@ void lab_test(int which)
         (which == LAB_TLS_TEST && !LAB_TLS)) {
         return;
     }
-    if (which != LAB_AUTO && which != LAB_ALL && which != LAB_TLS_TEST && !lab_profile(which)) {
+    if (which != LAB_AUTO && which != LAB_ALL && which != LAB_TLS_TEST && which != LAB_NEG_TEST &&
+        !lab_profile(which)) {
         return;
     }
     asked = which;
@@ -737,6 +829,15 @@ int lab_tls_rows(lab_tls_result_t *out, int max)
     return n;
 }
 
+int lab_neg_rows(lab_result_t *out, int max)
+{
+    const int n = lab_neg_case_count() < max ? lab_neg_case_count() : max;
+    xSemaphoreTake(lock, portMAX_DELAY);
+    memcpy(out, neg_rows, n * sizeof(neg_rows[0]));
+    xSemaphoreGive(lock);
+    return n;
+}
+
 void lab_on_change(void (*fn)(void))
 {
     changed = fn;
@@ -755,7 +856,7 @@ static void status_line(char *text, size_t size)
 
 static esp_err_t page_handler(httpd_req_t *req)
 {
-    const size_t size = 8192;
+    const size_t size = 12288;
     char *html = malloc(size);
     if (!html) {
         tr_ota_send_error(req, "500 Internal Server Error", "no memory\n");
@@ -803,6 +904,30 @@ static esp_err_t page_handler(httpd_req_t *req)
             snprintf(html + at, size - at, "</table>\n");
         }
     }
+    if (at > 0 && (size_t)at < size) {
+        static lab_result_t neg[8];
+        const int m = lab_neg_rows(neg, 8);
+        at += snprintf(html + at, size - at,
+                       "<h2>Negative joins</h2><table><tr><th>Case</th><th>AP profile</th>"
+                       "<th>Expected</th><th>Result</th><th>Reason</th></tr>\n");
+        for (int i = 0; i < m && at > 0 && (size_t)at < size; i++) {
+            const lab_neg_case_t *c = lab_neg_case(i);
+            const lab_result_t *r = &neg[i];
+            const char *why = lab_reason_name(r->reason);
+            at += snprintf(html + at, size - at,
+                           "<tr><td>%s</td><td>%s</td><td>%s</td><td class=\"%s\">%s %s</td>"
+                           "<td>%d %s</td></tr>\n",
+                           c->name, c->ap, c->expect_join ? c->auth : "refused",
+                           lab_neg_as_expected(c, r) ? "ok" : "fail",
+                           !r->done    ? "-"
+                           : r->joined ? "joined"
+                                       : "refused",
+                           r->joined ? r->auth : "", r->reason, why ? why : "");
+        }
+        if (at > 0 && (size_t)at < size) {
+            snprintf(html + at, size - at, "</table>\n");
+        }
+    }
     httpd_resp_set_type(req, "text/html; charset=utf-8");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     httpd_resp_sendstr(req, html);
@@ -810,7 +935,7 @@ static esp_err_t page_handler(httpd_req_t *req)
     return ESP_OK;
 }
 
-// POST /lab/test?profile=all|auto|<key>
+// POST /lab/test?profile=all|auto|tls|neg|<key>
 static esp_err_t test_handler(httpd_req_t *req)
 {
     if (!tr_ota_token_ok(req)) {
@@ -821,11 +946,13 @@ static esp_err_t test_handler(httpd_req_t *req)
         httpd_query_key_value(query, "profile", key, sizeof(key));
     }
     const int which = strcmp(key, "tls") == 0    ? LAB_TLS_TEST
+                      : strcmp(key, "neg") == 0  ? LAB_NEG_TEST
                       : strcmp(key, "all") == 0  ? LAB_ALL
                       : strcmp(key, "auto") == 0 ? LAB_AUTO
                                                  : lab_profile_find(key);
     if (which == -1 && strcmp(key, "auto") != 0) {
-        tr_ota_send_error(req, "400 Bad Request", "profile: all, auto, tls or a profile key\n");
+        tr_ota_send_error(req, "400 Bad Request",
+                          "profile: all, auto, tls, neg or a profile key\n");
         return ESP_OK;
     }
     if (which == LAB_TLS_TEST && !LAB_TLS) {

@@ -121,6 +121,9 @@ static void make_menu(bool can_run)
     if (LAB_TLS) {
         menu[menu_n++] = LAB_TLS_TEST;
     }
+    if (can_run) {
+        menu[menu_n++] = LAB_NEG_TEST;
+    }
     for (int i = 0; can_run && i < lab_profile_count(); i++) {
         menu[menu_n++] = i;
     }
@@ -132,6 +135,7 @@ static const char *title_of(int which)
     return p                       ? p->label
            : which == LAB_ALL      ? "All profiles"
            : which == LAB_TLS_TEST ? "TLS"
+           : which == LAB_NEG_TEST ? "Negative"
                                    : "Auto";
 }
 
@@ -187,6 +191,8 @@ static void draw_busy(const lab_state_t *s)
         snprintf(line, sizeof line, "All %d/%d  %d ok", s->step, s->steps, s->ok);
     } else if (s->test == LAB_TLS_TEST) {
         snprintf(line, sizeof line, "TLS %d/%d", s->step, s->steps);
+    } else if (s->test == LAB_NEG_TEST) {
+        snprintf(line, sizeof line, "Neg %d/%d  %d ok", s->step, s->steps, s->ok);
     } else {
         snprintf(line, sizeof line, "%s", title_of(s->test));
     }
@@ -233,6 +239,23 @@ static void draw_tls(void)
     text(4, H - 19, 2, GREY, "side: next blue: go");
 }
 
+// Negative joins: each case, and whether it ended as it should.
+static void draw_neg(void)
+{
+    char line[48];
+    text(4, 2, 2, BLUE, "Negative");
+    text(4, 21, 2, GREY, "should not join");
+    static lab_result_t r[8];
+    const int n = lab_neg_rows(r, 8);
+    for (int i = 0; i < n; i++) {
+        const lab_neg_case_t *c = lab_neg_case(i);
+        lab_neg_row(c, &r[i], line, sizeof line);
+        const uint16_t color = !r[i].done ? GREY : lab_neg_as_expected(c, &r[i]) ? GREEN : RED;
+        text(4, 42 + i * 11, 1, color, line);
+    }
+    text(4, H - 19, 2, GREY, "side: next blue: go");
+}
+
 // Idle: the test KEY2 picked, what it does, and its last result.
 static void draw_pick(const lab_state_t *s, int which)
 {
@@ -244,6 +267,10 @@ static void draw_pick(const lab_state_t *s, int which)
     }
     if (which == LAB_TLS_TEST) {
         draw_tls();
+        return;
+    }
+    if (which == LAB_NEG_TEST) {
+        draw_neg();
         return;
     }
     text(4, 2, 2, BLUE, title_of(which));

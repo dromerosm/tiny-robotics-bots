@@ -164,6 +164,49 @@ bool lab_tls_as_expected(const lab_tls_case_t *c, const lab_tls_result_t *r)
            (!c->client_cert || strcmp(r->client_cn, "sticks3") == 0);
 }
 
+static const lab_neg_case_t neg_cases[] = {
+    {"wpa2 bad pass", "wpa2", true, LAB_MIN_WPA2, LAB_PWE_BOTH, false, false, NULL},
+    {"mixed bad pass", "wpa2-wpa3", true, LAB_MIN_WPA2, LAB_PWE_BOTH, false, false, NULL},
+    {"wpa3 bad pass", "wpa3", true, LAB_MIN_WPA3, LAB_PWE_BOTH, false, false, NULL},
+    {"h2e to h&p AP", "wpa3-hnp", false, LAB_MIN_WPA3, LAB_PWE_H2E, false, false, NULL},
+    {"h&p to h2e AP", "wpa3-h2e", false, LAB_MIN_WPA3, LAB_PWE_HNP, false, false, NULL},
+    {"compat as wpa2", "wpa3-compat", false, LAB_MIN_WPA2, LAB_PWE_BOTH, true, true, "WPA2"},
+};
+
+int lab_neg_case_count(void)
+{
+    return (int)(sizeof(neg_cases) / sizeof(neg_cases[0]));
+}
+
+const lab_neg_case_t *lab_neg_case(int index)
+{
+    return index >= 0 && index < lab_neg_case_count() ? &neg_cases[index] : NULL;
+}
+
+bool lab_neg_as_expected(const lab_neg_case_t *c, const lab_result_t *r)
+{
+    if (!r->done || r->ap_set != 1) {
+        return false;
+    }
+    if (c->expect_join) {
+        return lab_passed(r) && (!c->auth || strcmp(r->auth, c->auth) == 0);
+    }
+    // A refusal from the radio, not a missing access point.
+    return !r->joined && !r->got_ip && r->reason != 0 && r->reason != 201;
+}
+
+void lab_neg_row(const lab_neg_case_t *c, const lab_result_t *r, char *out, size_t size)
+{
+    const bool ok = lab_neg_as_expected(c, r);
+    if (!r->done) {
+        snprintf(out, size, "%-14s -", c->name);
+    } else if (r->joined) {
+        snprintf(out, size, "%-14s %s joined %s", c->name, ok ? "ok" : "BAD", r->auth);
+    } else {
+        snprintf(out, size, "%-14s %s refused %d", c->name, ok ? "ok" : "BAD", r->reason);
+    }
+}
+
 bool lab_parse_value(const char *text, const char *key, char *out, size_t size)
 {
     size_t n = 0;

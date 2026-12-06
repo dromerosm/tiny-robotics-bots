@@ -116,6 +116,34 @@ static void test_results(void)
     CHECK(strlen(small) == sizeof(small) - 1, "a row is cut, not overflowed");
 }
 
+static void test_neg(void)
+{
+    CHECK(lab_neg_case_count() == 6, "six negative cases");
+    for (int i = 0; i < lab_neg_case_count(); i++) {
+        CHECK(lab_profile_find(lab_neg_case(i)->ap) >= 0, "a negative case names a real profile");
+    }
+    const lab_neg_case_t *bad = lab_neg_case(0), *compat = lab_neg_case(5);
+    lab_result_t refused = {.done = true, .ap_set = 1, .reason = 15};
+    strcpy(refused.why, "4-way timeout (password?)");
+    CHECK(lab_neg_as_expected(bad, &refused), "a wrong password is refused");
+    CHECK(!lab_neg_as_expected(compat, &refused), "compat should join");
+    lab_result_t missing = refused;
+    missing.reason = 201;
+    CHECK(!lab_neg_as_expected(bad, &missing), "AP not found is no refusal");
+    lab_result_t not_set = refused;
+    not_set.ap_set = 0;
+    CHECK(!lab_neg_as_expected(bad, &not_set), "the AP must run the case's profile");
+    lab_result_t joined = {.done = true, .ap_set = 1, .joined = true, .got_ip = true};
+    strcpy(joined.auth, "WPA2");
+    CHECK(!lab_neg_as_expected(bad, &joined), "joining with a wrong password is BAD");
+    CHECK(lab_neg_as_expected(compat, &joined), "compat joins as WPA2");
+    strcpy(joined.auth, "WPA3-SAE");
+    CHECK(!lab_neg_as_expected(compat, &joined), "compat with compat mode off is WPA2");
+    char row[64];
+    lab_neg_row(bad, &refused, row, sizeof row);
+    CHECK(strstr(row, "ok refused 15") != NULL, "row says the reason");
+}
+
 static void test_tls(void)
 {
     CHECK(lab_tls_case_count() == 4, "four TLS cases");
@@ -185,6 +213,7 @@ int main(void)
     test_parse();
     test_me();
     test_tls();
+    test_neg();
     test_results();
     test_table();
     if (failures) {
