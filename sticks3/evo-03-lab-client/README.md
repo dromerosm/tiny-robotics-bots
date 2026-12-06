@@ -111,6 +111,7 @@ What we learned:
 - **A second try after another SAE network.** When a WPA3 profile comes right after another SAE one, the first try fails with reason 49 (invalid PMKID). The stick offers the key it saved from the last SAE join. The access point has just restarted, so it no longer has that key. The second try does a full SAE and passes.
 - **`wpa2-gcmp` gives CCMP.** The access point's beacon says CCMP, not GCMP-256. The profile does not seem to set GCMP under WPA2.
 - **`wpa3-gcmp` joins, but the station cannot name the cipher.** ESP-IDF reports `WIFI_CIPHER_TYPE_UNKNOWN` (12) for SAE-EXT-KEY with GCMP-256.
-- **The access point's firewall.** With the access point build of 2026-12-06 18:49, the page on `:8080` did not answer from the lab, and most pings did not come back. That is why pings and the page are extras, not part of the pass. An earlier build, without the firewall, answered HTTP on every profile.
+- **No router from DHCP.** The access point's DHCP offers no router, since the lab has no way out, so the gateway is 0.0.0.0. The stick then uses the access point's fixed address, `192.168.4.1`, for the ping and the page. Before this fix the ping and the page went to 0.0.0.0 and failed. After it: 5 of 5 pings, and the page named the right profile.
+- **The access point restarts sometimes** (an update). It then answers 503 "starting", or nothing. The stick tries again for up to 30 seconds before it gives up.
 
 Not tested yet: a profile the stick should fail (a wrong password, or H2E only against hunting-and-pecking only), and a hidden network.

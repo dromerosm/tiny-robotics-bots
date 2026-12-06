@@ -349,14 +349,20 @@ static void try_join(lab_result_t *r)
         esp_netif_ip_info_t ip = {0};
         esp_netif_get_ip_info(esp_netif_get_handle_from_ifkey("WIFI_STA_DEF"), &ip);
         r->ip = ip.ip.addr;
+        // The AP's address. Its DHCP offers no router (the lab has no way
+        // out), so the gateway is 0.0.0.0: use the AP's fixed address then.
+        esp_ip4_addr_t ap_ip = ip.gw;
+        if (!ap_ip.addr) {
+            ap_ip.addr = ESP_IP4TOADDR(192, 168, 4, 1);
+        }
         // Extras: a ping, and the AP's page for lab clients (port 8080), which
         // says which profile it runs and how it hears us. The AP's firewall
         // decides what gets through, so neither one counts for the pass.
         set_note("pinging the AP");
-        r->pings = ping(&ip.gw);
+        r->pings = ping(&ap_ip);
         set_note("asking the AP over HTTP");
         char url[48], body[256];
-        snprintf(url, sizeof url, "http://" IPSTR ":8080/me", IP2STR(&ip.gw));
+        snprintf(url, sizeof url, "http://" IPSTR ":8080/me", IP2STR(&ap_ip));
         if (http(HTTP_METHOD_GET, url, false, body, sizeof body) == 200) {
             lab_parse_me(body, r->ap_profile, sizeof(r->ap_profile), &r->ap_rssi);
         }
@@ -426,12 +432,29 @@ static void do_auto(void)
     set_note(note);
 }
 
+// A request to the access point over the home network. While it starts (an
+// update, a restart) it answers 503 "starting", or nothing: try again for
+// up to AP_WAIT_MS.
+#define AP_WAIT_MS 30000
+static int ap_http(esp_http_client_method_t method, const char *url, char *body, size_t size)
+{
+    const int64_t until = esp_timer_get_time() / 1000 + AP_WAIT_MS;
+    for (;;) {
+        const int status = http(method, url, true, body, size);
+        if ((status != 503 && status > 0) || esp_timer_get_time() / 1000 >= until) {
+            return status;
+        }
+        set_note("AP starting, waiting");
+        vTaskDelay(pdMS_TO_TICKS(2000));
+    }
+}
+
 // POST the profile to the access point, from home. True if it said "ok".
 static bool switch_ap(const char *key)
 {
     char url[96], body[64];
     snprintf(url, sizeof url, "http://%s/ap?profile=%s", ap_host(), key);
-    const int status = http(HTTP_METHOD_POST, url, true, body, sizeof body);
+    const int status = ap_http(HTTP_METHOD_POST, url, body, sizeof body);
     if (status != 200) {
         ESP_LOGW(TAG, "AP: %s -> %d %s", key, status, status > 0 ? body : "");
     }
@@ -458,7 +481,7 @@ static void do_profiles(int first, int count)
     set_note("asking the AP its profile");
     char url[64], body[160], before[16] = "";
     snprintf(url, sizeof url, "http://%s/ap", ap_host());
-    if (!home() || http(HTTP_METHOD_GET, url, true, body, sizeof body) != 200 ||
+    if (!home() || ap_http(HTTP_METHOD_GET, url, body, sizeof body) != 200 ||
         !lab_parse_ap_profile(body, before, sizeof before)) {
         set_note("AP not found");
         return;
