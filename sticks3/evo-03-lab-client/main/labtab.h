@@ -1,0 +1,65 @@
+// The lab profiles and the results, with no ESP-IDF types, so the host tests
+// can build them (tests/host/test_labtab.c).
+#pragma once
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+// What the stick asks for when it joins. lab.c maps these to wifi_config_t.
+typedef enum { LAB_MIN_OPEN, LAB_MIN_OWE, LAB_MIN_WPA, LAB_MIN_WPA2, LAB_MIN_WPA3 } lab_min_t;
+typedef enum { LAB_PWE_BOTH, LAB_PWE_HNP, LAB_PWE_H2E } lab_pwe_t;
+
+typedef struct {
+    const char *key;   // as the access point names it: POST /ap?profile=<key>
+    const char *label; // short, for the screen
+    bool password;     // needs the lab password
+    lab_min_t min;     // the weakest security the stick accepts
+    bool pmf_required; // the stick refuses a link without PMF
+    lab_pwe_t pwe;     // how SAE may make its password element
+} lab_profile_t;
+
+#define LAB_AUTO (-1) // join with whatever the access point offers
+
+int lab_profile_count(void);
+const lab_profile_t *lab_profile(int index); // NULL out of range
+int lab_profile_find(const char *key);       // -1 if unknown
+const char *lab_pwe_name(lab_pwe_t pwe);
+
+// One try to join the lab network.
+typedef struct {
+    int profile;         // index, or LAB_AUTO
+    bool done;           // tried
+    bool joined;         // associated and keys set
+    bool got_ip;         // DHCP gave an address
+    bool reached;        // the access point answered over HTTP
+    int ap_set;          // test mode: 1 the access point took the profile, 0 no, -1 not asked
+    char auth[16];       // auth mode of the link, as the stick saw it
+    char cipher[24];     // pairwise / group cipher
+    int rssi;            // dBm
+    uint32_t ip;         // network order, as lwIP keeps it
+    uint32_t join_ms;    // from connect to associated
+    uint32_t ip_ms;      // from connect to an address
+    char ap_profile[16]; // the profile the access point says it runs (GET :8080/me)
+    int ap_rssi;         // how the access point hears the stick, dBm (0: unknown)
+    int pings;           // ping replies from the access point, of 5
+    int tries;           // connects it took (up to 2)
+    int first_reason;    // why the first connect failed, when it took two
+    int reason;          // last disconnect reason (0: none)
+    char why[48];        // the failure in words, empty if it passed
+} lab_result_t;
+
+// A pass: associated with the profile's security and an address from DHCP.
+// The DHCP exchange already runs over the new keys, both ways. Ping and the
+// AP's page are extras: the AP's firewall may block them.
+bool lab_passed(const lab_result_t *r);
+// The disconnect reasons a lab test meets, in words. NULL for the others.
+const char *lab_reason_name(int reason);
+// "profile: wpa3 (" -> "wpa3": the first line of the access point's GET /ap.
+bool lab_parse_ap_profile(const char *text, char *key, size_t size);
+// The access point's GET http://192.168.4.1:8080/me (key=value lines): the
+// profile it runs and the RSSI it hears from us. False without a profile.
+bool lab_parse_me(const char *text, char *profile, size_t size, int *rssi);
+// One line per result, for the screen and GET /lab (no newline).
+void lab_row(const lab_result_t *r, char *out, size_t size);
+// The results of a test run as an HTML table.
+size_t lab_table_html(const lab_result_t *rows, int n, char *out, size_t size);

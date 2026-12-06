@@ -60,6 +60,19 @@ void tr_ota_status_text(char *text, size_t size);
 // it over the network: whoever has it can flash the robot.
 const char *tr_ota_token(void);
 
+// Lend the Wi-Fi station to the example, for a test on another network. tr_ota
+// leaves the home network and stops joining it until tr_ota_wifi_resume().
+// Meanwhile the example may set its own station config and connect; updates
+// work only when the stick is back home. Returns ESP_OK once the station is
+// free, ESP_ERR_TIMEOUT if the Wi-Fi task did not let go in time, or
+// ESP_ERR_INVALID_STATE before tr_ota_start() or while the app is on trial.
+esp_err_t tr_ota_wifi_pause(int timeout_ms);
+// Give the station back: tr_ota scans and joins the home network again.
+void tr_ota_wifi_resume(void);
+// Wait until the station has an address on the home network. False after
+// timeout_ms, or while the station is lent.
+bool tr_ota_wifi_wait(int timeout_ms);
+
 // The running app's state ("valid", "on trial", ...) and why the robot last
 // restarted ("power on", "crash", ...), as GET / shows them.
 const char *tr_ota_state(void);
