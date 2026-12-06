@@ -33,6 +33,9 @@ typedef struct {
 // Start the access point with the saved settings (a new random password on
 // the first boot). Call after tr_ota_start().
 esp_err_t ap_start(void);
+// True once ap_start() has run. The web server starts before it (tr_ota), so
+// the HTTP handlers and the status line check this first.
+bool ap_ready(void);
 void ap_get(ap_settings_t *settings);
 // Check, save and use new settings. Clients on the old network drop off.
 // NULL when it worked, else a short reason ending in "\n".

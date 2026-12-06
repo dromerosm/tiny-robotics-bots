@@ -6,6 +6,8 @@
 //              (X-Token) changes what is given and keeps the rest.
 #include "web.h"
 
+#include <ctype.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -23,7 +25,7 @@ static void url_decode(char *s)
     for (; *s; s++) {
         if (*s == '+') {
             *out++ = ' ';
-        } else if (*s == '%' && s[1] && s[2]) {
+        } else if (*s == '%' && isxdigit((unsigned char)s[1]) && isxdigit((unsigned char)s[2])) {
             const char hex[3] = {s[1], s[2], 0};
             *out++ = (char)strtol(hex, NULL, 16);
             s += 2;
@@ -43,56 +45,88 @@ static bool query_value(const char *query, const char *key, char *out, size_t si
     return true;
 }
 
+// A text buffer that never runs past its end: once full, more text is cut.
+typedef struct {
+    char *text;
+    size_t size, used;
+} text_t;
+
+static void add(text_t *t, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+static void add(text_t *t, const char *fmt, ...)
+{
+    if (t->used + 1 >= t->size) {
+        return;
+    }
+    va_list args;
+    va_start(args, fmt);
+    const int n = vsnprintf(t->text + t->used, t->size - t->used, fmt, args);
+    va_end(args);
+    if (n > 0) {
+        t->used = t->used + n < t->size ? t->used + n : t->size - 1;
+    }
+}
+
 static esp_err_t ap_get_handler(httpd_req_t *req)
 {
+    if (!ap_ready()) {
+        tr_ota_send_error(req, "503 Service Unavailable", "starting\n");
+        return ESP_OK;
+    }
     const bool owner = tr_ota_header_is(req, "X-Token", tr_ota_token());
     ap_settings_t s;
     ap_get(&s);
-    char *text = malloc(3072);
-    if (!text) {
+    text_t t = {.text = malloc(3072), .size = 3072};
+    if (!t.text) {
         tr_ota_send_error(req, "500 Internal Server Error", "no memory\n");
         return ESP_OK;
     }
+    t.text[0] = 0;
     const ap_profile_t *p = ap_profile(s.profile);
-    const uint32_t ip = ap_ip();
-    int n = snprintf(text, 3072,
-                     "profile: %s (%s)\nssid: %s%s\npassword: %s\nchannel: %d\n"
-                     "address: " IPSTR "/24\nmax clients: %d\n",
-                     p->key, p->detail, s.ssid, s.hidden ? " (hidden)" : "",
-                     !p->password ? "(none)"
-                     : owner      ? s.password
-                                  : "(send X-Token to see it)",
-                     ap_channel(), IP2STR((esp_ip4_addr_t *)&ip), s.max_clients);
+    const char *password = !p->password ? "(none)"
+                           : owner      ? s.password
+                                        : "(send X-Token to see it)";
+    esp_ip4_addr_t ip = {.addr = ap_ip()};
+    add(&t, "profile: %s (%s)\n", p->key, p->detail);
+    add(&t, "ssid: %s%s\n", s.ssid, s.hidden ? " (hidden)" : "");
+    add(&t, "password: %s\n", password);
+    add(&t, "channel: %d\n", ap_channel());
+    add(&t, "address: " IPSTR "/24\n", IP2STR(&ip));
+    add(&t, "max clients: %d\n", s.max_clients);
 
     ap_client_t c[AP_MAX_CLIENTS];
     const int count = ap_clients(c, AP_MAX_CLIENTS);
-    n += snprintf(text + n, 3072 - n, "\nclients: %d\n", count);
-    for (int i = 0; i < count && n < 2900; i++) {
-        n += snprintf(text + n, 3072 - n, "  " MACSTR "  %d dBm  " IPSTR "  %s\n",
-                      MAC2STR(c[i].mac), c[i].rssi, IP2STR((esp_ip4_addr_t *)&c[i].ip), c[i].name);
+    add(&t, "\nclients: %d\n", count);
+    for (int i = 0; i < count; i++) {
+        esp_ip4_addr_t cip = {.addr = c[i].ip};
+        add(&t, "  " MACSTR "  %d dBm  " IPSTR "  %s\n", MAC2STR(c[i].mac), c[i].rssi, IP2STR(&cip),
+            c[i].name);
     }
 
     char lines[8][AP_EVENT_LEN];
     const int events = ap_events(lines, 8);
-    n += snprintf(text + n, 3072 - n, "\nevents:\n");
-    for (int i = 0; i < events && n < 2900; i++) {
-        n += snprintf(text + n, 3072 - n, "  %s\n", lines[i]);
+    add(&t, "\nevents:\n");
+    for (int i = 0; i < events; i++) {
+        add(&t, "  %s\n", lines[i]);
     }
-    n += snprintf(text + n, 3072 - n, "\nprofiles:");
-    for (int i = 0; i < ap_profile_count() && n < 3000; i++) {
-        n += snprintf(text + n, 3072 - n, " %s", ap_profile(i)->key);
+    add(&t, "\nprofiles:");
+    for (int i = 0; i < ap_profile_count(); i++) {
+        add(&t, " %s", ap_profile(i)->key);
     }
-    snprintf(text + n, 3072 - n, "\n");
+    add(&t, "\n");
     httpd_resp_set_type(req, "text/plain; charset=utf-8");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-    httpd_resp_sendstr(req, text);
-    free(text);
+    httpd_resp_sendstr(req, t.text);
+    free(t.text);
     return ESP_OK;
 }
 
 static esp_err_t ap_post_handler(httpd_req_t *req)
 {
     if (!tr_ota_token_ok(req)) {
+        return ESP_OK;
+    }
+    if (!ap_ready()) {
+        tr_ota_send_error(req, "503 Service Unavailable", "starting\n");
         return ESP_OK;
     }
     char query[256];

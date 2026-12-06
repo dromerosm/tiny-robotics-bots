@@ -153,6 +153,7 @@ static SemaphoreHandle_t lock;
 static ap_settings_t now;
 static esp_netif_t *netif;
 static volatile uint32_t version;
+static volatile bool ready;
 
 // Clients, kept from the events: the driver's list has no IP or name.
 static ap_client_t clients[AP_MAX_CLIENTS];
@@ -353,8 +354,10 @@ static esp_err_t configure(const ap_settings_t *s)
     const profile_t *p = &profiles[s->profile];
     wifi_config_t cfg = {0};
     wifi_ap_config_t *ap = &cfg.ap;
-    strlcpy((char *)ap->ssid, s->ssid, sizeof(ap->ssid));
+    // memcpy, not strlcpy: a 32-byte SSID fills the field with no terminator,
+    // and ssid_len gives its length.
     ap->ssid_len = strlen(s->ssid);
+    memcpy(ap->ssid, s->ssid, ap->ssid_len);
     if (p->pub.password) {
         strlcpy((char *)ap->password, s->password, sizeof(ap->password));
     }
@@ -427,8 +430,14 @@ esp_err_t ap_start(void)
         ESP_LOGE(TAG, "could not start the access point: %s", esp_err_to_name(err));
         return err;
     }
+    ready = true;
     ESP_LOGI(TAG, "ap: up, \"%s\", %s", now.ssid, profiles[now.profile].pub.key);
     return ESP_OK;
+}
+
+bool ap_ready(void)
+{
+    return ready;
 }
 
 void ap_get(ap_settings_t *settings)
@@ -529,6 +538,10 @@ uint32_t ap_version(void)
 
 void ap_status(char *text, size_t size)
 {
+    if (!ready) {
+        snprintf(text, size, "lab network: starting\n");
+        return;
+    }
     ap_settings_t s;
     ap_get(&s);
     xSemaphoreTake(lock, portMAX_DELAY);

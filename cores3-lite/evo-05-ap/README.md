@@ -50,7 +50,7 @@ POST changes only what you give: `profile`, `ssid` (1 to 32 characters), `passwo
 ## How it works
 
 - **One radio, two networks.** The board stays on the home Wi-Fi (tr_ota, for updates) and runs the lab network at the same time. One radio means one channel, so the lab network uses the home network's channel. The `channel` setting counts only while the board is off the home network.
-- **No routing.** Clients get an address from the board's DHCP server (`192.168.4.x`) and can reach only the board. Nothing goes between the lab and the home network (`CONFIG_LWIP_IP_FORWARD=n`, no NAT). Lab clients can open the board's web server, but every change needs the update token.
+- **No routing.** Clients get an address from the board's DHCP server (`192.168.4.x`) and can reach only the board. Nothing goes between the lab and the home network (`CONFIG_LWIP_IP_FORWARD=n`, no NAT). The web server (tr_ota's) answers only when a request names `cores3-lite.local` or the board's home address. So a lab client that opens `http://192.168.4.1/` gets `403 Forbidden`: `/ap` is for the home network. Lab clients can still ping `192.168.4.1`.
 - **Up to 15 clients**, the chip's limit. ESP-NOW is off, so its keys do not take client slots.
 - **The password stays out of the log.** The QR library logs the text it encodes, password included, and `GET /log` is open on the home network, so its log is turned off.
 
