@@ -150,7 +150,7 @@ static httpd_handle_t start_one(uint16_t port, uint16_t ctrl_port, bool mutual)
     cfg.port_secure = port;
     cfg.httpd.ctrl_port = ctrl_port;
     cfg.httpd.max_open_sockets = 3;
-    cfg.httpd.stack_size = 8192;
+    cfg.httpd.stack_size = 12288;
     cfg.servercert = (const uint8_t *)cert.pem;
     cfg.servercert_len = cert.len;
     cfg.prvtkey_pem = (const uint8_t *)key.pem;

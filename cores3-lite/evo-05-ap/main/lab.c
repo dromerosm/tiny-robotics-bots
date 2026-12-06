@@ -15,6 +15,7 @@
 
 #include <stdio.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 #include "ap.h"
 #include "esp_http_server.h"
@@ -24,6 +25,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include "freertos/task.h"
 #include "firewall.h"
 #include "lwip/sockets.h"
 #include "tls.h"
@@ -123,11 +125,18 @@ static const char *transport_key(lab_transport_t mode)
     return mode == LAB_MUTUAL_TLS ? "mtls" : mode == LAB_TLS ? "https" : "http";
 }
 
+// The least free stack this server task has had, TLS handshake included.
+static void log_stack(void)
+{
+    ESP_LOGI(TAG, "stack left: %u bytes", (unsigned)uxTaskGetStackHighWaterMark(NULL));
+}
+
 static esp_err_t me_handler(httpd_req_t *req)
 {
     if (refuse(req)) {
         return ESP_OK;
     }
+    log_stack();
     peer_t peer;
     lab_peer(req, &peer);
     ap_settings_t s;
@@ -156,44 +165,54 @@ static esp_err_t me_handler(httpd_req_t *req)
     return ESP_OK;
 }
 
+typedef struct {
+    char ssid[200], name[150], you[600], client[48], client_html[150], how[260], net[700];
+    ap_client_t c[AP_MAX_CLIENTS];
+} page_t;
+
 static esp_err_t page_handler(httpd_req_t *req)
 {
     if (refuse(req)) {
         return ESP_OK;
     }
+    log_stack();
     peer_t peer;
     lab_peer(req, &peer);
     ap_settings_t s;
     ap_get(&s);
     const ap_profile_t *p = ap_profile(s.profile);
     const uint32_t now = (uint32_t)(esp_timer_get_time() / 1000000);
-    char ssid[200], name[150], you[600];
-    escape(ssid, sizeof(ssid), s.ssid);
+    // The page's buffers come from the heap: the server tasks have small stacks.
+    page_t *pg = malloc(sizeof(page_t));
+    if (!pg) {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "no memory");
+        return ESP_OK;
+    }
+    escape(pg->ssid, sizeof(pg->ssid), s.ssid);
     esp_ip4_addr_t ip = {.addr = peer.ip};
     if (peer.known) {
-        escape(name, sizeof(name), peer.client.name[0] ? peer.client.name : "(none)");
+        escape(pg->name, sizeof(pg->name), peer.client.name[0] ? peer.client.name : "(none)");
         const uint32_t up = now - peer.client.joined_s;
-        snprintf(you, sizeof(you),
+        snprintf(pg->you, sizeof(pg->you),
                  "<tr><th>Address</th><td>" IPSTR "</td></tr>"
                  "<tr><th>MAC</th><td>" MACSTR "</td></tr>"
                  "<tr><th>Signal</th><td>%d dBm</td></tr>"
                  "<tr><th>Name (DHCP)</th><td>%s</td></tr>"
                  "<tr><th>Connected for</th><td>%lu min %lu s</td></tr>",
-                 IP2STR(&ip), MAC2STR(peer.client.mac), peer.client.rssi, name,
+                 IP2STR(&ip), MAC2STR(peer.client.mac), peer.client.rssi, pg->name,
                  (unsigned long)(up / 60), (unsigned long)(up % 60));
     } else {
-        snprintf(you, sizeof(you), "<tr><th>Address</th><td>" IPSTR "</td></tr>", IP2STR(&ip));
+        snprintf(pg->you, sizeof(pg->you), "<tr><th>Address</th><td>" IPSTR "</td></tr>",
+                 IP2STR(&ip));
     }
-    char client[48], client_html[150], how[260];
-    const lab_transport_t mode = transport(req, client, sizeof(client));
-    escape(client_html, sizeof(client_html), client);
-    snprintf(how, sizeof(how), "<tr><th>Connection</th><td>%s%s%s</td></tr>",
+    const lab_transport_t mode = transport(req, pg->client, sizeof(pg->client));
+    escape(pg->client_html, sizeof(pg->client_html), pg->client);
+    snprintf(pg->how, sizeof(pg->how), "<tr><th>Connection</th><td>%s%s%s</td></tr>",
              mode == LAB_MUTUAL_TLS ? "HTTPS with a client certificate: "
              : mode == LAB_TLS      ? "HTTPS"
                                     : "HTTP, not encrypted",
-             client_html, "");
-    ap_client_t c[AP_MAX_CLIENTS];
-    const int clients = ap_clients(c, AP_MAX_CLIENTS);
+             pg->client_html, "");
+    const int clients = ap_clients(pg->c, AP_MAX_CLIENTS);
 
     httpd_resp_set_type(req, "text/html; charset=utf-8");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
@@ -209,18 +228,17 @@ static esp_err_t page_handler(httpd_req_t *req)
              "th{text-align:left;font-weight:normal;color:#a0a5aa;padding:.15em 1.2em .15em 0}"
              "p{color:#c8ccd0}</style></head><body><h1>You are on the lab network</h1>"
              "<h2>Your connection</h2><table>");
-    httpd_resp_sendstr_chunk(req, you);
-    httpd_resp_sendstr_chunk(req, how);
-    char net[700];
-    snprintf(net, sizeof(net),
+    httpd_resp_sendstr_chunk(req, pg->you);
+    httpd_resp_sendstr_chunk(req, pg->how);
+    snprintf(pg->net, sizeof(pg->net),
              "</table><h2>The network</h2><table>"
              "<tr><th>Name</th><td>%s</td></tr>"
              "<tr><th>Security</th><td>%s</td></tr>"
              "<tr><th></th><td>%s</td></tr>"
              "<tr><th>Channel</th><td>%d</td></tr>"
              "<tr><th>Clients</th><td>%d of %d</td></tr></table>",
-             ssid, p->label, p->detail, ap_channel(), clients, s.max_clients);
-    httpd_resp_sendstr_chunk(req, net);
+             pg->ssid, p->label, p->detail, ap_channel(), clients, s.max_clients);
+    httpd_resp_sendstr_chunk(req, pg->net);
     httpd_resp_sendstr_chunk(
         req, "<p>This network is closed: it has no Internet and no way to the network the "
              "board itself uses. You can ping 192.168.4.1 and open this page. "
@@ -231,6 +249,7 @@ static esp_err_t page_handler(httpd_req_t *req)
              "<a href=\"http://192.168.4.1:8080/ca.pem\" style=\"color:#8cc8ff\">ca.pem</a>."
              "</p></body></html>");
     httpd_resp_sendstr_chunk(req, NULL);
+    free(pg);
     return ESP_OK;
 }
 
@@ -280,7 +299,7 @@ esp_err_t lab_start(void)
     cfg.max_open_sockets = 4;
     cfg.max_uri_handlers = 3;
     cfg.lru_purge_enable = true;
-    cfg.stack_size = 5120;
+    cfg.stack_size = 6144;
     httpd_handle_t server;
     esp_err_t err = httpd_start(&server, &cfg);
     if (err != ESP_OK) {
