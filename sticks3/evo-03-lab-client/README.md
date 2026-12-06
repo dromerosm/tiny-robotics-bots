@@ -138,4 +138,15 @@ What we learned:
 - **No router from DHCP.** The access point's DHCP offers no router, since the lab has no way out, so the gateway is 0.0.0.0. The stick then uses the access point's fixed address, `192.168.4.1`, for the ping and the page. Before this fix the ping and the page went to 0.0.0.0 and failed. After it: 5 of 5 pings, and the page named the right profile.
 - **The access point restarts sometimes** (an update). It then answers 503 "starting", or nothing. The stick tries again for up to 30 seconds before it gives up.
 
+TLS, on the access point's `wpa3` profile: **4 of 4 as expected**.
+
+| Case | Result | Time |
+| --- | --- | --- |
+| 443 lab CA | connected, `/me` says `transport=https` | 2.0 s |
+| 443 wrong CA | refused by the stick, `-0x2700` (server certificate not trusted) | 0.25 s |
+| 8443 cert | connected, `/me` says `transport=mtls` and `client_cn=sticks3` | 2.5 s |
+| 8443 no cert | refused by the server, `-0x0050` (connection reset) | 1.6 s |
+
+The time covers the TCP connect, the handshake and the `/me` request. A good connection takes about 2 s on the stick. The access point restarted three times during or right after TLS runs (build of 2026-12-06), so one later run saw only refusals. That bug belongs to the access point, not to the stick.
+
 Not tested yet: a profile the stick should fail (a wrong password, or H2E only against hunting-and-pecking only), and a hidden network.
