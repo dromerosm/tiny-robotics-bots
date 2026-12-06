@@ -147,6 +147,6 @@ TLS, on the access point's `wpa3` profile: **4 of 4 as expected**.
 | 8443 cert | connected, `/me` says `transport=mtls` and `client_cn=sticks3` | 2.5 s |
 | 8443 no cert | refused by the server, `-0x0050` (connection reset) | 1.6 s |
 
-The time covers the TCP connect, the handshake and the `/me` request. A good connection takes about 2 s on the stick. The access point restarted three times during or right after TLS runs (build of 2026-12-06), so one later run saw only refusals. That bug belongs to the access point, not to the stick.
+The time covers the TCP connect, the handshake and the `/me` request. A good connection takes about 2 s on the stick. The access point restarted three times during or right after TLS runs (build of 2026-12-06), so one later run saw only refusals. The cause is on the access point side and is not found yet.
 
 Not tested yet: a profile the stick should fail (a wrong password, or H2E only against hunting-and-pecking only), and a hidden network.
