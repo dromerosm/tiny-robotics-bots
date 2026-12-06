@@ -109,7 +109,7 @@ On the board on 2026-12-06:
 
 - HTTPS, from home (2026-12-06; the pages answer 403 there, but the TLS part is the same). 443 verified against the lab CA, with TLS 1.2 (ECDHE-ECDSA-AES256-GCM-SHA384) in about 0.7 s. 8443 with a lab client certificate passed in about 1.5 s, and the board logged its name. 8443 with no client certificate, or with one from another CA, failed in the handshake. Without the lab CA, the client did not trust the server.
 - The four web servers need more than lwIP's default 10 sockets: with 10, the server on 8443 could not start (`ENFILE`). `CONFIG_LWIP_MAX_SOCKETS` is 24.
-- HTTPS from a lab client: a StickS3 ran four TLS cases three times in a row (443 with the lab CA, 443 with a wrong CA, 8443 with its client certificate, 8443 with none). Each one gave the expected result, and the board logged `CN=sticks3`.
+- HTTPS from a lab client: a StickS3 ran four TLS cases five times in a row (443 with the lab CA, 443 with a wrong CA, 8443 with its client certificate, 8443 with none). Each one gave the expected result, and the board logged `CN=sticks3`. Two requests on one connection (keep-alive) also work, on 443 and 8443.
 - Stack: with 8 KB, the server on 443 crashed during the TLS handshake (a stack overflow, seen on the USB console). The handshake needs about 9.3 KB, so the HTTPS servers now have 12 KB. The lab pages log the stack each server has left (`lab: stack left`), and the page buffers come from the heap.
 
 Not tested yet: a client joining each profile, and the touch buttons.
