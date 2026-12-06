@@ -46,6 +46,7 @@ A client on the lab network gets:
   - `https://192.168.4.1/` (port 443): the board proves who it is with a certificate for `192.168.4.1`.
   - `https://192.168.4.1:8443/` (mutual TLS): the client must show a certificate from the lab CA too. `/me` then names it (`client_cn=`).
   - `http://192.168.4.1:8080/ca.pem`: the lab CA, to install on a phone or a laptop so it trusts the board.
+    On an iPhone, open it in Safari, install the profile in Settings, then turn it on in Settings > General > About > Certificate Trust Settings. The profile must be `cores3-lab CA` (valid to 2036). If you install the certificate from Safari's warning page instead, you get the board's own certificate (`192.168.4.1`), and iOS never trusts that.
 
   On every port, `/me` says how the client came in (`transport=http`, `https` or `mtls`).
 
@@ -106,6 +107,7 @@ On the board on 2026-12-06:
 - The firewall and the lab page (2026-12-06, later): from home, the lab page at the board's home address answers 403. tr_ota's pages work as before. A StickS3 joined, got `192.168.4.2` by DHCP, and the firewall dropped 7 IPv4 and 7 IPv6 packets from it (none of them ping, DHCP or port 8080).
 
 - A phone joined the lab network by scanning the QR code and opened the lab page (the owner, 2026-12-06).
+- The same iPhone, with the lab CA installed and trusted, opened `https://192.168.4.1/` with no warning (the owner, 2026-12-06).
 
 - HTTPS, from home (2026-12-06; the pages answer 403 there, but the TLS part is the same). 443 verified against the lab CA, with TLS 1.2 (ECDHE-ECDSA-AES256-GCM-SHA384) in about 0.7 s. 8443 with a lab client certificate passed in about 1.5 s, and the board logged its name. 8443 with no client certificate, or with one from another CA, failed in the handshake. Without the lab CA, the client did not trust the server.
 - The four web servers need more than lwIP's default 10 sockets: with 10, the server on 8443 could not start (`ENFILE`). `CONFIG_LWIP_MAX_SOCKETS` is 24.
