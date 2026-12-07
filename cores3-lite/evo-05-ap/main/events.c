@@ -24,7 +24,9 @@ static portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
 // one code within PAIR_MS of it. When two handshakes fail close together,
 // both codes stay unknown: better no code than one on the wrong connection.
 #define PAIR_MS 1000
-#define N_CODES 16
+// Each failed handshake sends one code, so the ring of codes is as long as
+// the history: a code stays as long as its failure can still be read.
+#define N_CODES N_EVENTS
 static struct {
     uint32_t ms;
     int32_t code;
