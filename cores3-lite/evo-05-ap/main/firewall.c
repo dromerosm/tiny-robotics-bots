@@ -20,6 +20,7 @@
 #include "lwip/pbuf.h"
 #include "lwip/prot/ip.h"
 #include "lwip/prot/ip4.h"
+#include "events.h"
 #include "lab_hooks.h"
 
 static struct netif *volatile lab;
@@ -72,10 +73,44 @@ int firewall_last_drops(firewall_drop_t *out, int max)
     return n;
 }
 
+// A dropped TCP connection attempt (SYN without ACK) goes into the event
+// history. Other drops (mDNS, IPv6, retries) are only counted, or they would
+// push the useful events out.
+static void note_syn(const struct pbuf *p, event_if_t ingress)
+{
+    if (p->len < IP_HLEN) {
+        return;
+    }
+    const struct ip_hdr *h = (const struct ip_hdr *)p->payload;
+    const uint16_t hlen = IPH_HL_BYTES(h);
+    if (IPH_PROTO(h) != IP_PROTO_TCP || (IPH_OFFSET(h) & PP_HTONS(IP_OFFMASK)) ||
+        p->len < hlen + 14) {
+        return;
+    }
+    const uint8_t *tcp = (const uint8_t *)p->payload + hlen;
+    const uint8_t flags = tcp[13];
+    if (!(flags & 0x02) || (flags & 0x10)) {
+        return;
+    }
+    event_t e = {
+        .kind = EV_DROP,
+        .ingress = ingress,
+        .proto = IP_PROTO_TCP,
+        .peer_ip = h->src.addr,
+        .local_ip = h->dest.addr,
+        .peer_port = (uint16_t)(tcp[0] << 8 | tcp[1]),
+        .local_port = (uint16_t)(tcp[2] << 8 | tcp[3]),
+    };
+    events_add(&e);
+}
+
 static int drop(struct pbuf *p, volatile uint32_t *count)
 {
     if (count == &counts.lab_v4) {
         remember(p);
+        note_syn(p, EV_IF_LAB);
+    } else if (count == &counts.home_v4) {
+        note_syn(p, EV_IF_HOME);
     }
     (*count)++;
     pbuf_free(p);

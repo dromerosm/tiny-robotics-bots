@@ -4,6 +4,10 @@
 //              only with the update token (X-Token), as on the screen.
 //   POST /ap?profile=wpa3&ssid=lab&password=...&hidden=0&channel=6&max=10
 //              (X-Token) changes what is given and keeps the rest.
+//   GET  /ap/events?since=N  the numbered event history (events.h), for tests.
+//
+// A management answer carries X-Lab-Resource (what served it) and, for
+// GET /ap, X-Lab-Event: the boot ID and number of its own "served" event.
 #include "web.h"
 
 #include <ctype.h>
@@ -13,8 +17,11 @@
 #include <string.h>
 #include "ap.h"
 #include "esp_http_server.h"
+#include "esp_app_desc.h"
 #include "esp_mac.h"
 #include "esp_netif.h"
+#include "esp_timer.h"
+#include "events.h"
 #include "firewall.h"
 #include "tr_ota.h"
 #include "tr_ota_parts.h"
@@ -121,15 +128,118 @@ static esp_err_t ap_get_handler(httpd_req_t *req)
     for (int i = 0; i < events; i++) {
         add(&t, "  %s\n", lines[i]);
     }
+    add(&t,
+        "\nradio: configured %s; per-client auth mode, cipher and SA reuse: unknown (the AP "
+        "driver does not report them)\n",
+        p->key);
     add(&t, "\nprofiles:");
     for (int i = 0; i < ap_profile_count(); i++) {
         add(&t, " %s", ap_profile(i)->key);
     }
     add(&t, "\n");
+    event_t e = {.kind = EV_SERVED, .status = 200};
+    events_from_socket(httpd_req_to_sockfd(req), &e);
+    strlcpy(e.route, "/ap", sizeof(e.route));
+    char id[24];
+    snprintf(id, sizeof(id), "%08lx-%lu", (unsigned long)events_boot_id(),
+             (unsigned long)events_add(&e));
     httpd_resp_set_type(req, "text/plain; charset=utf-8");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    httpd_resp_set_hdr(req, "X-Lab-Resource", "management-ap");
+    httpd_resp_set_hdr(req, "X-Lab-Event", id);
     httpd_resp_sendstr(req, t.text);
     free(t.text);
+    return ESP_OK;
+}
+
+static const char *kind_name(uint8_t kind)
+{
+    static const char *const names[] = {"drop", "deny", "served", "tls-ok", "tls-fail", "wifi"};
+    return kind < sizeof(names) / sizeof(names[0]) ? names[kind] : "?";
+}
+
+// What a TLS library error means, for the ones a lab test meets.
+static const char *tls_reason(int32_t code)
+{
+    switch (code) {
+        case -0x7480:
+            return "no-client-certificate";
+        case -0x7280:
+            return "connection-closed";
+        case -0x7780:
+            return "fatal-alert";
+        case -0x2700:
+            return "certificate-not-trusted";
+        case -0x0050:
+            return "connection-reset";
+        case 0:
+            return "unknown";
+        default:
+            return "other";
+    }
+}
+
+// GET /ap/events?since=N: events numbered after N, one line each, oldest
+// first. The first line has the boot ID, the build date, and the oldest and
+// newest numbers the board still holds: if oldest > N+1, events were lost.
+static esp_err_t events_handler(httpd_req_t *req)
+{
+    char query[32], value[12];
+    uint32_t since = 0;
+    if (httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK &&
+        httpd_query_key_value(query, "since", value, sizeof(value)) == ESP_OK) {
+        since = strtoul(value, NULL, 10);
+    }
+    event_t *list = malloc(64 * sizeof(event_t));
+    if (!list) {
+        tr_ota_send_error(req, "500 Internal Server Error", "no memory\n");
+        return ESP_OK;
+    }
+    uint32_t oldest, newest;
+    const int n = events_read(since, list, 64, &oldest, &newest);
+    httpd_resp_set_type(req, "text/plain; charset=utf-8");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    httpd_resp_set_hdr(req, "X-Lab-Resource", "management-events");
+    char line[256];
+    snprintf(line, sizeof(line),
+             "boot=%08lx built=\"%s %s\" uptime_ms=%lu oldest=%lu newest=%lu since=%lu count=%d\n",
+             (unsigned long)events_boot_id(), esp_app_get_description()->date,
+             esp_app_get_description()->time, (unsigned long)(esp_timer_get_time() / 1000),
+             (unsigned long)oldest, (unsigned long)newest, (unsigned long)since, n);
+    httpd_resp_sendstr_chunk(req, line);
+    for (int i = 0; i < n; i++) {
+        const event_t *e = &list[i];
+        esp_ip4_addr_t peer = {.addr = e->peer_ip}, local = {.addr = e->local_ip};
+        static const char *const ifs[] = {"none", "lab", "home"};
+        text_t t = {.text = line, .size = sizeof(line)};
+        line[0] = 0;
+        add(&t, "n=%lu t=%lu profile=%s kind=%s if=%s", (unsigned long)e->n,
+            (unsigned long)e->uptime_ms, ap_profile(e->profile)->key, kind_name(e->kind),
+            ifs[e->ingress < 3 ? e->ingress : 0]);
+        if (e->proto) {
+            add(&t, " peer=" IPSTR ":%u local=" IPSTR ":%u", IP2STR(&peer), e->peer_port,
+                IP2STR(&local), e->local_port);
+        }
+        if (e->route[0]) {
+            add(&t, " route=%s status=%u", e->route, e->status);
+        }
+        if (e->kind == EV_TLS_OK || e->kind == EV_TLS_FAIL) {
+            add(&t, " listener=%u conn=%lu", e->local_port, (unsigned long)e->conn);
+        }
+        if (e->kind == EV_TLS_FAIL) {
+            add(&t, " code=-0x%04lx reason=%s", (unsigned long)-e->code, tls_reason(e->code));
+        }
+        if (e->kind == EV_TLS_OK) {
+            const char *cn = strncmp(e->detail, "CN=", 3) == 0 ? e->detail + 3 : e->detail;
+            add(&t, " client_cn=%s", cn[0] ? cn : "none");
+        } else if (e->detail[0]) {
+            add(&t, " detail=%s", e->detail);
+        }
+        add(&t, "\n");
+        httpd_resp_sendstr_chunk(req, line);
+    }
+    httpd_resp_sendstr_chunk(req, NULL);
+    free(list);
     return ESP_OK;
 }
 
@@ -190,6 +300,7 @@ esp_err_t web_start(void)
     static const httpd_uri_t uris[] = {
         {.uri = "/ap", .method = HTTP_GET, .handler = ap_get_handler},
         {.uri = "/ap", .method = HTTP_POST, .handler = ap_post_handler},
+        {.uri = "/ap/events", .method = HTTP_GET, .handler = events_handler},
     };
     for (size_t i = 0; i < sizeof(uris) / sizeof(uris[0]); i++) {
         esp_err_t err = tr_ota_add_uri(&uris[i]);

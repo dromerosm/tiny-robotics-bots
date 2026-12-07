@@ -54,6 +54,9 @@ int ap_clients(ap_client_t *out, int max);
 int ap_channel(void);
 uint32_t ap_ip(void);
 
+// The profile running now (an index), without taking the lock.
+int ap_active_profile(void);
+
 // The last events (join, leave, wrong password...), oldest first, one line each.
 #define AP_EVENT_LEN 64
 int ap_events(char (*lines)[AP_EVENT_LEN], int max);

@@ -17,6 +17,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "nvs.h"
+#include "events.h"
 #include "firewall.h"
 #include "tr_ota_parts.h"
 
@@ -183,6 +184,13 @@ static void add_event(const char *fmt, ...)
     }
     ESP_LOGI(TAG, "%s", text);
     version++;
+    event_t e = {.kind = EV_WIFI, .ingress = EV_IF_LAB};
+    // The AP driver reports no auth mode, cipher or SA reuse for a client.
+    strlcpy(e.detail, text, sizeof(e.detail));
+    if (strncmp(text, "join ", 5) == 0) {
+        strlcat(e.detail, " auth=unknown cipher=unknown sa=unknown", sizeof(e.detail));
+    }
+    events_add(&e);
 }
 
 // The usual reasons an access point sees when a client leaves.
@@ -538,6 +546,11 @@ int ap_channel(void)
         return primary;
     }
     return 0;
+}
+
+int ap_active_profile(void)
+{
+    return now.profile;
 }
 
 uint32_t ap_ip(void)
