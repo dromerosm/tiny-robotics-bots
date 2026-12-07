@@ -62,6 +62,21 @@ The third network is a fallback, for a phone's hotspot. The robot joins it only 
 - iOS shows the network only while the Personal Hotspot screen is open, or while something is connected. Open that screen until the robot joins. With no network it scans about every 7.5 s.
 - Your Mac must join the same hotspot to reach `stackchan.local`.
 
+### Lend the station to the example
+
+An example can borrow the Wi-Fi station for a test on another network, as [StickS3 evo-03-lab-client](../../sticks3/evo-03-lab-client) does:
+
+```c
+if (tr_ota_wifi_pause(10000) == ESP_OK) {  // tr_ota leaves home and stops joining it
+    // set your own station config, esp_wifi_connect(), test ...
+    esp_wifi_disconnect();
+    tr_ota_wifi_resume();                  // tr_ota scans and joins home again
+}
+tr_ota_wifi_wait(30000);                   // true once home gives an address
+```
+
+The radio has one station, so the device is on one network at a time. While the example has the station, updates and the web pages do not work from home. `tr_ota_wifi_pause()` does not lend the station while a new app is on trial: the new app must reach home first, or it goes back to the old one.
+
 ## On the network
 
 | | |

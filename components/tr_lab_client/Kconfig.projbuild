@@ -1,0 +1,22 @@
+menu "Lab client"
+    # From environment variables, so no password or token is in git.
+    # scripts/build.sh passes them from the file in WIFI_ENV (see README.md).
+    config LAB_SSID
+        string "Lab network (SSID), cores3-lab if empty"
+        default "$(LAB_SSID)"
+    config LAB_PASSWORD
+        string "Lab network password"
+        default "$(LAB_PASS)"
+    # The CoreS3 Lite's update token. Only needed for a test run, which
+    # switches the access point's profile. Whoever reads it can flash the
+    # CoreS3 Lite, so keep the stick's image to yourself.
+    config LAB_AP_TOKEN
+        string "Access point token (X-Token), for test runs"
+        default "$(LAB_AP_TOKEN)"
+    config LAB_AP_HOST
+        string "Access point on the home network, cores3-lite.local if empty"
+        default "$(LAB_AP_HOST)"
+endmenu
+config TR_LAB_PROBE
+    bool "Record diagnostic evidence for the fixed CoreS3 lab"
+    default n

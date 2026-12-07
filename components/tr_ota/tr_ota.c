@@ -47,6 +47,11 @@ static const network_t emulator = {"myssid", "mypassword"};
 
 #define GOT_IP BIT0
 #define LOST   BIT1
+// tr_ota_wifi_pause(): the example asks for the station, the Wi-Fi task
+// hands it over (PARKED) and waits for RESUME.
+#define PAUSE  BIT2
+#define PARKED BIT3
+#define RESUME BIT4
 static EventGroupHandle_t wifi_events;
 static char token[17];
 static esp_netif_t *sta;
@@ -277,12 +282,29 @@ static const network_t *strongest_network(int *rssi)
     return best;
 }
 
+// While the example has the station (tr_ota_wifi_pause), wait for it back.
+static void park_if_paused(void)
+{
+    if (!(xEventGroupGetBits(wifi_events) & PAUSE)) {
+        return;
+    }
+    ESP_LOGI(TAG, "Wi-Fi: lent to the app");
+    xEventGroupSetBits(wifi_events, PARKED);
+    xEventGroupWaitBits(wifi_events, RESUME, pdTRUE, pdFALSE, portMAX_DELAY);
+    xEventGroupClearBits(wifi_events, PARKED);
+    ESP_LOGI(TAG, "Wi-Fi: back from the app");
+}
+
 // Join the strongest network, and join again whenever the link drops.
 static void wifi_task(void *arg)
 {
     for (;;) {
+        park_if_paused();
         int rssi = 0;
         const network_t *net = strongest_network(&rssi);
+        if (xEventGroupGetBits(wifi_events) & PAUSE) {
+            continue; // asked during the scan
+        }
         if (!net) {
             ESP_LOGI(TAG, "Wi-Fi: no known network in range, scanning again");
             vTaskDelay(pdMS_TO_TICKS(RETRY_MS));
@@ -301,6 +323,47 @@ static void wifi_task(void *arg)
         ESP_LOGI(TAG, "Wi-Fi: link lost");
         vTaskDelay(pdMS_TO_TICKS(1000));
     }
+}
+
+esp_err_t tr_ota_wifi_pause(int timeout_ms)
+{
+    if (!wifi_events || running_state() == ESP_OTA_IMG_PENDING_VERIFY) {
+        return ESP_ERR_INVALID_STATE; // an app on trial needs the home network first
+    }
+    xEventGroupClearBits(wifi_events, RESUME);
+    xEventGroupSetBits(wifi_events, PAUSE);
+    // The task may be between its check and esp_wifi_connect(), so leave
+    // the network until it says it has stopped.
+    const int64_t until = esp_timer_get_time() / 1000 + timeout_ms;
+    while (!(xEventGroupWaitBits(wifi_events, PARKED, pdFALSE, pdFALSE, pdMS_TO_TICKS(200)) &
+             PARKED)) {
+        esp_wifi_disconnect();
+        if (esp_timer_get_time() / 1000 >= until) {
+            tr_ota_wifi_resume();
+            return ESP_ERR_TIMEOUT;
+        }
+    }
+    esp_wifi_disconnect();
+    return ESP_OK;
+}
+
+void tr_ota_wifi_resume(void)
+{
+    if (!wifi_events) {
+        return;
+    }
+    xEventGroupClearBits(wifi_events, PAUSE | GOT_IP);
+    xEventGroupSetBits(wifi_events, RESUME);
+}
+
+bool tr_ota_wifi_wait(int timeout_ms)
+{
+    if (!wifi_events) {
+        return false;
+    }
+    const EventBits_t bits =
+        xEventGroupWaitBits(wifi_events, GOT_IP, pdFALSE, pdFALSE, pdMS_TO_TICKS(timeout_ms));
+    return (bits & GOT_IP) && !(bits & PAUSE);
 }
 
 // ESP_ERR_INVALID_STATE means the example already did it.
