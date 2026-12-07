@@ -4,7 +4,8 @@
 // a table. KEY1 (the blue button) starts it. While it runs, the screen shows
 // each step and the last try.
 //
-// It wakes on a key or a change, and sleeps after a minute. Panel settings
+// It wakes only on a key and sleeps after a minute without one, also while
+// a test runs. A change redraws it only while it is lit. Panel settings
 // come from M5Stack's M5GFX, as in 01-ota; the font is tr_board's 5x7.
 #include "screen.h"
 #include <stdio.h>
@@ -337,6 +338,8 @@ static void screen_task(void *arg)
 
         if (ev & (KEY1 | KEY2) && !on) {
             ev = WAKE; // a key on a dark screen only wakes it
+        } else if (!on && !(ev & WAKE)) {
+            continue; // a change on a dark screen: wait for a key
         } else if (ev & KEY2 && !s.busy) {
 #ifdef CONFIG_TR_LAB_PROBE
             row++;
@@ -345,10 +348,10 @@ static void screen_task(void *arg)
         } else if (ev & KEY1 && !s.busy) {
             lab_test(menu[sel]);
         }
-        if (ev) {
+        if (ev & (KEY1 | KEY2 | WAKE)) {
             until = now + ON_MS;
         }
-        if (on && now >= until && !s.busy) {
+        if (on && now >= until) {
             power(false);
             on = false;
             continue;

@@ -14,7 +14,7 @@ Use the same home Wi-Fi settings, lab credentials and certificates as [evo-03](.
 WIFI_ENV=/path/to/private.env scripts/build.sh sticks3/evo-04-lab-probe
 ```
 
-Update the Stick with the application image at `sticks3/evo-04-lab-probe/build/probe.bin` using its normal authenticated OTA update. Press the blue button to start. When the display is asleep, the first press wakes it. The side button steps through the results after a run. From the home network, you can also start the suite with an authenticated `POST /lab/run`. Read the full report at `http://sticks3.local/lab`. The Stick leaves the home network briefly for each case.
+Update the Stick with the application image at `sticks3/evo-04-lab-probe/build/probe.bin` using its normal authenticated OTA update. Press the blue button to start. When the display is asleep, the first press wakes it. It sleeps after a minute with no press, even during a run. The side button steps through the results after a run. From the home network, you can also start the suite with an authenticated `POST /lab/run`. Read the full report at `http://sticks3.local/lab`. The Stick leaves the home network briefly for each case.
 
 ## Reading the results
 
