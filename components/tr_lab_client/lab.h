@@ -33,7 +33,8 @@ esp_err_t lab_start(void);
 // LAB_TLS_TEST does the same, then the TLS cases (needs LAB_TLS);
 // a profile index, LAB_ALL or LAB_NEG_TEST switches the access point first (needs the AP
 // token), and puts it back on its old profile at the end.
-void lab_test(int which);
+#define LAB_PROBE_TEST (-5)
+bool lab_test(int which);
 // "all", "auto", "tls", "neg" or the profile's key.
 const char *lab_test_name(int which);
 void lab_get(lab_state_t *out);

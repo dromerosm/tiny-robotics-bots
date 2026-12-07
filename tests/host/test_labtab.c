@@ -1,8 +1,8 @@
 // Host unit tests for the StickS3 lab client's profile table and result rows
-// (sticks3/evo-03-lab-client/main/labtab.c). Run with scripts/test-host.sh.
+// (components/tr_lab_client/labtab.c). Run with scripts/test-host.sh.
 // The source is included, so the script needs no entry.
 #include <stdio.h>
-#include "../../sticks3/evo-03-lab-client/main/labtab.c"
+#include "../../components/tr_lab_client/labtab.c"
 
 static int failures = 0;
 

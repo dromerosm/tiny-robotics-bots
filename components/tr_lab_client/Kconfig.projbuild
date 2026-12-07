@@ -17,3 +17,6 @@ menu "Lab client"
         string "Access point on the home network, cores3-lite.local if empty"
         default "$(LAB_AP_HOST)"
 endmenu
+config TR_LAB_PROBE
+    bool "Record diagnostic evidence for the fixed CoreS3 lab"
+    default n

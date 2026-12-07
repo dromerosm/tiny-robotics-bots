@@ -27,12 +27,14 @@ const char *lab_pwe_name(lab_pwe_t pwe);
 
 // One try to join the lab network.
 typedef struct {
-    int profile;         // index, or LAB_AUTO
-    bool done;           // tried
-    bool joined;         // associated and keys set
-    bool got_ip;         // DHCP gave an address
-    bool reached;        // the access point answered over HTTP
-    int ap_set;          // test mode: 1 the access point took the profile, 0 no, -1 not asked
+    int profile;  // index, or LAB_AUTO
+    bool done;    // tried
+    bool joined;  // associated and keys set
+    bool got_ip;  // DHCP gave an address
+    bool reached; // the access point answered over HTTP
+    int ap_set;   // test mode: 1 the access point took the profile, 0 no, -1 not asked
+    char advertised[16];
+    int me_status;
     char auth[16];       // auth mode of the link, as the stick saw it
     char cipher[24];     // pairwise / group cipher
     int rssi;            // dBm
@@ -72,6 +74,7 @@ typedef struct {
 
 typedef struct {
     bool done;
+    int http_status;
     bool connected;     // the handshake passed
     char transport[8];  // GET /me over the link: "https" or "mtls"
     uint32_t ms;        // handshake (with the TCP connect)

@@ -31,6 +31,7 @@
 #include "ping/ping_sock.h"
 #include "sdkconfig.h"
 #include "tr_ota.h"
+#include "probe_io.h"
 
 static const char *TAG = "lab";
 
@@ -65,7 +66,7 @@ static const char *lab_ssid(void)
     return CONFIG_LAB_SSID[0] ? CONFIG_LAB_SSID : "cores3-lab";
 }
 
-static const char *ap_host(void)
+const char *lab_ap_host(void)
 {
     return CONFIG_LAB_AP_HOST[0] ? CONFIG_LAB_AP_HOST : "cores3-lite.local";
 }
@@ -77,7 +78,7 @@ static void notify(void)
     }
 }
 
-static void set_note(const char *note)
+void lab_set_note(const char *note)
 {
     xSemaphoreTake(lock, portMAX_DELAY);
     strlcpy(state.note, note, sizeof(state.note));
@@ -112,6 +113,8 @@ static const char *auth_name(wifi_auth_mode_t a)
 static const char *cipher_name(wifi_cipher_type_t c)
 {
     switch (c) {
+        case WIFI_CIPHER_TYPE_UNKNOWN:
+            return "unknown";
         case WIFI_CIPHER_TYPE_NONE:
             return "none";
         case WIFI_CIPHER_TYPE_WEP40:
@@ -197,8 +200,7 @@ static int ping(const esp_ip4_addr_t *to)
 
 // One HTTP request. Returns the status, or -1 if nothing answered. body may
 // be NULL.
-static int http(esp_http_client_method_t method, const char *url, bool token, char *body,
-                size_t size)
+int lab_http(esp_http_client_method_t method, const char *url, bool token, char *body, size_t size)
 {
     const esp_http_client_config_t cfg = {
         .url = url, .method = method, .timeout_ms = HTTP_MS, .disable_auto_redirect = true};
@@ -307,13 +309,25 @@ static void try_join(lab_result_t *r, void (*while_joined)(void))
         fail(r, "station busy");
         return;
     }
-    set_note("joining the lab");
+    lab_set_note("joining the lab");
     wifi_config_t cfg;
+#ifdef CONFIG_TR_LAB_PROBE
+    if (r->profile >= 0) {
+        wifi_auth_mode_t seen = scan_lab(channel);
+        strlcpy(r->advertised, seen == WIFI_AUTH_MAX ? "unseen" : auth_name(seen),
+                sizeof(r->advertised));
+    }
+#endif
     config_for(r->profile, &cfg, channel);
     xEventGroupClearBits(net, CONNECTED | GOT_IP | FAILED);
     last_reason = 0;
     borrowed = true;
-    esp_wifi_set_config(WIFI_IF_STA, &cfg);
+    if (esp_wifi_set_config(WIFI_IF_STA, &cfg) != ESP_OK) {
+        borrowed = false;
+        fail(r, "station config failed");
+        tr_ota_wifi_resume();
+        return;
+    }
 
     const int64_t t0 = esp_timer_get_time();
     for (int attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
@@ -327,7 +341,7 @@ static void try_join(lab_result_t *r, void (*while_joined)(void))
         EventBits_t bits = xEventGroupWaitBits(net, CONNECTED | GOT_IP | FAILED, pdFALSE, pdFALSE,
                                                pdMS_TO_TICKS(left));
         if ((bits & CONNECTED) && !(bits & (GOT_IP | FAILED))) {
-            set_note("joined, waiting for DHCP");
+            lab_set_note("joined, waiting for DHCP");
             const int64_t rest = JOIN_MS - (esp_timer_get_time() - t0) / 1000;
             bits = xEventGroupWaitBits(net, GOT_IP | FAILED, pdFALSE, pdFALSE,
                                        pdMS_TO_TICKS(rest > 0 ? rest : 1));
@@ -346,7 +360,7 @@ static void try_join(lab_result_t *r, void (*while_joined)(void))
     }
 
     const EventBits_t bits = xEventGroupGetBits(net);
-    r->reason = last_reason;
+    r->reason = bits & GOT_IP ? 0 : last_reason;
     if (bits & (CONNECTED | GOT_IP)) {
         r->joined = true;
         r->join_ms = ms_since(t0, connected_us);
@@ -373,12 +387,13 @@ static void try_join(lab_result_t *r, void (*while_joined)(void))
         // Extras: a ping, and the AP's page for lab clients (port 8080), which
         // says which profile it runs and how it hears us. The AP's firewall
         // decides what gets through, so neither one counts for the pass.
-        set_note("pinging the AP");
+        lab_set_note("pinging the AP");
         r->pings = ping(&ap_ip);
-        set_note("asking the AP over HTTP");
+        lab_set_note("asking the AP over HTTP");
         char url[48], body[256];
         snprintf(url, sizeof url, "http://" IPSTR ":8080/me", IP2STR(&ap_ip));
-        if (http(HTTP_METHOD_GET, url, false, body, sizeof body) == 200) {
+        r->me_status = lab_http(HTTP_METHOD_GET, url, false, body, sizeof body);
+        if (r->me_status == 200) {
             lab_parse_me(body, r->ap_profile, sizeof(r->ap_profile), &r->ap_rssi);
         }
         r->reached = r->pings > 0 || r->ap_profile[0];
@@ -410,19 +425,19 @@ static void try_join(lab_result_t *r, void (*while_joined)(void))
     if (while_joined && r->got_ip) {
         while_joined();
     }
-    set_note("going back home");
+    lab_set_note("going back home");
     esp_wifi_disconnect();
     xEventGroupWaitBits(net, FAILED, pdFALSE, pdFALSE, pdMS_TO_TICKS(2000));
     borrowed = false;
     tr_ota_wifi_resume();
 }
 
-static bool home(void)
+bool lab_wait_home(void)
 {
     if (tr_ota_wifi_wait(HOME_MS)) {
         return true;
     }
-    set_note("no home Wi-Fi");
+    lab_set_note("no home Wi-Fi");
     return false;
 }
 
@@ -455,7 +470,7 @@ extern const char client_key_end[] asm("_binary_client_key_end");
 #define AP_ADDR "192.168.4.1"
 
 // One case: the handshake, then GET /me over it.
-static void tls_case(const lab_tls_case_t *c, lab_tls_result_t *r)
+void lab_tls_request(const lab_tls_case_t *c, lab_tls_result_t *r)
 {
     memset(r, 0, sizeof(*r));
     r->done = true;
@@ -500,7 +515,7 @@ static void tls_case(const lab_tls_case_t *c, lab_tls_result_t *r)
         // An open request still counts: some servers drop the TLS link at
         // once after the answer, without a close message.
         const char *text = strstr(body, "\r\n\r\n");
-        if (text) {
+        if (text && sscanf(body, "HTTP/%*d.%*d %d", &r->http_status) == 1) {
             lab_parse_value(text + 4, "transport", r->transport, sizeof(r->transport));
             lab_parse_value(text + 4, "client_cn", r->client_cn, sizeof(r->client_cn));
         }
@@ -525,9 +540,9 @@ static void tls_cases_now(void)
     for (int i = 0; i < lab_tls_case_count(); i++) {
         char note[40];
         snprintf(note, sizeof note, "TLS %s", lab_tls_case(i)->name);
-        set_note(note);
+        lab_set_note(note);
         lab_tls_result_t r;
-        tls_case(lab_tls_case(i), &r);
+        lab_tls_request(lab_tls_case(i), &r);
         xSemaphoreTake(lock, portMAX_DELAY);
         tls_rows[i] = r;
         state.step = i + 1;
@@ -548,16 +563,16 @@ static void do_tls(void)
     xSemaphoreGive(lock);
     try_join(&r, tls_cases_now);
     publish(&r);
-    home();
+    lab_wait_home();
     int ok = 0;
     for (int i = 0; i < lab_tls_case_count(); i++) {
         ok += lab_tls_as_expected(lab_tls_case(i), &tls_rows[i]);
     }
     char note[40];
     snprintf(note, sizeof note, "TLS: %d of %d as expected", ok, lab_tls_case_count());
-    set_note(note);
+    lab_set_note(note);
 #else
-    set_note("no TLS files at build time");
+    lab_set_note("no TLS files at build time");
 #endif
 }
 
@@ -569,10 +584,10 @@ static void do_auto(void)
     xSemaphoreGive(lock);
     try_join(&r, NULL);
     publish(&r);
-    home();
+    lab_wait_home();
     char note[40];
     snprintf(note, sizeof note, "auto: %s", lab_passed(&r) ? "pass" : "FAIL");
-    set_note(note);
+    lab_set_note(note);
 }
 
 // A request to the access point over the home network. While it starts (an
@@ -583,20 +598,20 @@ static int ap_http(esp_http_client_method_t method, const char *url, char *body,
 {
     const int64_t until = esp_timer_get_time() / 1000 + AP_WAIT_MS;
     for (;;) {
-        const int status = http(method, url, true, body, size);
+        const int status = lab_http(method, url, method == HTTP_METHOD_POST, body, size);
         if ((status != 503 && status > 0) || esp_timer_get_time() / 1000 >= until) {
             return status;
         }
-        set_note("AP starting, waiting");
+        lab_set_note("AP starting, waiting");
         vTaskDelay(pdMS_TO_TICKS(2000));
     }
 }
 
 // POST the profile to the access point, from home. True if it said "ok".
-static bool switch_ap(const char *key)
+bool lab_set_profile(const char *key)
 {
     char url[96], body[64];
-    snprintf(url, sizeof url, "http://%s/ap?profile=%s", ap_host(), key);
+    snprintf(url, sizeof url, "http://%s/ap?profile=%s", lab_ap_host(), key);
     const int status = ap_http(HTTP_METHOD_POST, url, body, sizeof body);
     if (status != 200) {
         ESP_LOGW(TAG, "AP: %s -> %d %s", key, status, status > 0 ? body : "");
@@ -605,14 +620,14 @@ static bool switch_ap(const char *key)
 }
 
 // The profile the access point runs now, asked from home. False if unknown.
-static bool ap_profile_now(char *key, size_t size)
+bool lab_read_profile(char *key, size_t size)
 {
-    set_note("asking the AP its profile");
+    lab_set_note("asking the AP its profile");
     char url[64], body[160];
-    snprintf(url, sizeof url, "http://%s/ap", ap_host());
-    if (!home() || ap_http(HTTP_METHOD_GET, url, body, sizeof body) != 200 ||
+    snprintf(url, sizeof url, "http://%s/ap", lab_ap_host());
+    if (!lab_wait_home() || ap_http(HTTP_METHOD_GET, url, body, sizeof body) != 200 ||
         !lab_parse_ap_profile(body, key, size)) {
-        set_note("AP not found");
+        lab_set_note("AP not found");
         return false;
     }
     return true;
@@ -622,8 +637,8 @@ static void ap_back(const char *before)
 {
     char note[40];
     snprintf(note, sizeof note, "AP back to %s", before);
-    set_note(note);
-    if (!home() || !switch_ap(before)) {
+    lab_set_note(note);
+    if (!lab_wait_home() || !lab_set_profile(before)) {
         ESP_LOGW(TAG, "could not put the AP back on %s", before);
     }
 }
@@ -646,7 +661,7 @@ static void do_profiles(int first, int count)
     xSemaphoreGive(lock);
 
     char before[16] = "";
-    if (!ap_profile_now(before, sizeof before)) {
+    if (!lab_read_profile(before, sizeof before)) {
         return;
     }
     for (int i = first; i < first + count; i++) {
@@ -656,13 +671,13 @@ static void do_profiles(int first, int count)
         xSemaphoreGive(lock);
         char note[40];
         snprintf(note, sizeof note, "AP to %s", p->key);
-        set_note(note);
+        lab_set_note(note);
 
         lab_result_t r = {.profile = i};
-        if (!home()) {
+        if (!lab_wait_home()) {
             r.done = true;
             fail(&r, "no home Wi-Fi");
-        } else if (!switch_ap(p->key)) {
+        } else if (!lab_set_profile(p->key)) {
             r.done = true;
             r.ap_set = 0;
             fail(&r, "AP refused the profile");
@@ -700,7 +715,7 @@ static void do_neg(void)
     state.steps = count;
     xSemaphoreGive(lock);
     char before[16] = "";
-    if (!ap_profile_now(before, sizeof before)) {
+    if (!lab_read_profile(before, sizeof before)) {
         return;
     }
     int ok = 0;
@@ -711,12 +726,12 @@ static void do_neg(void)
         xSemaphoreGive(lock);
         char note[40];
         snprintf(note, sizeof note, "AP to %s", c->ap);
-        set_note(note);
+        lab_set_note(note);
         lab_result_t r = {.profile = lab_profile_find(c->ap)};
-        if (!home()) {
+        if (!lab_wait_home()) {
             r.done = true;
             fail(&r, "no home Wi-Fi");
-        } else if (!switch_ap(c->ap)) {
+        } else if (!lab_set_profile(c->ap)) {
             r.done = true;
             r.ap_set = 0;
             fail(&r, "AP refused the profile");
@@ -741,7 +756,7 @@ static void do_neg(void)
     ap_back(before);
     char note[40];
     snprintf(note, sizeof note, "neg: %d of %d as expected", ok, count);
-    set_note(note);
+    lab_set_note(note);
     ESP_LOGI(TAG, "%s, AP back on %s", note, before);
 }
 
@@ -751,7 +766,14 @@ static void lab_task(void *arg)
     while (!tr_ota_wifi_wait(HOME_MS)) {
         vTaskDelay(pdMS_TO_TICKS(1000));
     }
-    set_note("ready");
+#ifdef CONFIG_TR_LAB_PROBE
+    probe_recover();
+    xSemaphoreTake(lock, portMAX_DELAY);
+    state.busy = false;
+    xSemaphoreGive(lock);
+#else
+    lab_set_note("ready");
+#endif
     for (;;) {
         xTaskNotifyWait(0, UINT32_MAX, NULL, portMAX_DELAY);
         const int which = asked;
@@ -762,7 +784,12 @@ static void lab_task(void *arg)
         state.started_ms = esp_timer_get_time() / 1000;
         xSemaphoreGive(lock);
         notify();
-        if (which == LAB_TLS_TEST) {
+#ifdef CONFIG_TR_LAB_PROBE
+        if (which == LAB_PROBE_TEST) {
+            probe_run();
+        } else
+#endif
+            if (which == LAB_TLS_TEST) {
             do_tls();
         } else if (which == LAB_NEG_TEST) {
             do_neg();
@@ -790,18 +817,35 @@ const char *lab_test_name(int which)
                                    : "auto";
 }
 
-void lab_test(int which)
+bool lab_test(int which)
 {
-    if (!task || state.busy || (which != LAB_AUTO && which != LAB_TLS_TEST && !state.can_run) ||
-        (which == LAB_TLS_TEST && !LAB_TLS)) {
-        return;
+#ifdef CONFIG_TR_LAB_PROBE
+    if (which != LAB_PROBE_TEST || !state.can_run)
+        return false;
+#else
+    if ((which != LAB_AUTO && which != LAB_TLS_TEST && !state.can_run) ||
+        (which == LAB_TLS_TEST && !LAB_TLS) ||
+        (which != LAB_AUTO && which != LAB_ALL && which != LAB_TLS_TEST && which != LAB_NEG_TEST &&
+         !lab_profile(which)))
+        return false;
+#endif
+    xSemaphoreTake(lock, portMAX_DELAY);
+    const bool start = task && !state.busy;
+    if (start) {
+        state.busy = true;
+        asked = which;
     }
-    if (which != LAB_AUTO && which != LAB_ALL && which != LAB_TLS_TEST && which != LAB_NEG_TEST &&
-        !lab_profile(which)) {
-        return;
-    }
-    asked = which;
-    xTaskNotifyGive(task);
+    xSemaphoreGive(lock);
+    if (start)
+        xTaskNotifyGive(task);
+    return start;
+}
+
+void probe_join(lab_result_t *r, const lab_neg_case_t *negative, void (*connected)(void))
+{
+    neg_now = negative;
+    try_join(r, connected);
+    neg_now = NULL;
 }
 
 void lab_get(lab_state_t *out)
@@ -850,12 +894,19 @@ static void status_line(char *text, size_t size)
     lab_state_t s;
     lab_get(&s);
     char row[64];
+#ifdef CONFIG_TR_LAB_PROBE
+    snprintf(text, size, "lab probe: %s\n", s.note);
+    return;
+#endif
     lab_row(&s.last, row, sizeof row);
     snprintf(text, size, "lab: %s, last %s\n", s.note, s.last.done ? row : "none");
 }
 
 static esp_err_t page_handler(httpd_req_t *req)
 {
+#ifdef CONFIG_TR_LAB_PROBE
+    return probe_page(req);
+#endif
     const size_t size = 12288;
     char *html = malloc(size);
     if (!html) {
@@ -876,7 +927,7 @@ static esp_err_t page_handler(httpd_req_t *req)
         "text-align:left}.ok{color:#080}.fail{color:#c00}</style>"
         "<h1>Lab client</h1><p>Network <b>%s</b>, access point <b>%s</b>. Now: %s.</p>"
         "<p>Last try: <code>%s</code></p><h2>Test run</h2><p>%s</p>",
-        lab_ssid(), ap_host(), s.note, s.last.done ? row : "none",
+        lab_ssid(), lab_ap_host(), s.note, s.last.done ? row : "none",
         s.has_run ? "" : "No complete run yet.");
     if (at > 0 && (size_t)at < size) {
         at += lab_table_html(copy, n, html + at, size - at);
@@ -941,6 +992,14 @@ static esp_err_t test_handler(httpd_req_t *req)
     if (!tr_ota_token_ok(req)) {
         return ESP_OK;
     }
+#ifdef CONFIG_TR_LAB_PROBE
+    if (!lab_test(LAB_PROBE_TEST)) {
+        tr_ota_send_error(req, "409 Conflict", "busy or missing lab token\n");
+    } else {
+        httpd_resp_sendstr(req, "started\n");
+    }
+    return ESP_OK;
+#endif
     char query[64], key[16] = "auto";
     if (httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK) {
         httpd_query_key_value(query, "profile", key, sizeof(key));
@@ -977,6 +1036,9 @@ esp_err_t lab_start(void)
     net = xEventGroupCreate();
     lock = xSemaphoreCreateMutex();
     ESP_RETURN_ON_FALSE(net && lock, ESP_ERR_NO_MEM, TAG, "no memory");
+#ifdef CONFIG_TR_LAB_PROBE
+    state.busy = true;
+#endif
     state.can_run = CONFIG_LAB_AP_TOKEN[0] != '\0';
     strlcpy(state.note, "starting", sizeof(state.note));
     state.last.profile = LAB_AUTO;
@@ -988,12 +1050,17 @@ esp_err_t lab_start(void)
                         TAG, "events");
     static const httpd_uri_t uris[] = {
         {.uri = "/lab", .method = HTTP_GET, .handler = page_handler},
+#ifdef CONFIG_TR_LAB_PROBE
+        {.uri = "/lab/run", .method = HTTP_POST, .handler = test_handler},
+#else
         {.uri = "/lab/test", .method = HTTP_POST, .handler = test_handler},
+#endif
     };
     for (size_t i = 0; i < sizeof(uris) / sizeof(uris[0]); i++) {
         ESP_RETURN_ON_ERROR(tr_ota_add_uri(&uris[i]), TAG, "uri");
     }
     ESP_RETURN_ON_ERROR(tr_ota_add_status(status_line), TAG, "status");
-    xTaskCreate(lab_task, "lab", 10240, NULL, 4, &task); // mbedTLS needs room
+    ESP_RETURN_ON_FALSE(xTaskCreate(lab_task, "lab", 14336, NULL, 4, &task) == pdPASS,
+                        ESP_ERR_NO_MEM, TAG, "lab task"); // mbedTLS needs room
     return ESP_OK;
 }

@@ -23,6 +23,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "lab.h"
+#include "probe_io.h"
 
 static const char *TAG = "screen";
 
@@ -114,6 +115,10 @@ static int menu_n;
 static void make_menu(bool can_run)
 {
     menu_n = 0;
+#ifdef CONFIG_TR_LAB_PROBE
+    menu[menu_n++] = LAB_PROBE_TEST;
+    return;
+#endif
     if (can_run) {
         menu[menu_n++] = LAB_ALL;
     }
@@ -316,6 +321,9 @@ static void screen_task(void *arg)
 {
     bool on = false;
     int sel = 0;
+#ifdef CONFIG_TR_LAB_PROBE
+    int row = -1;
+#endif
     int64_t until = 0;
     for (;;) {
         uint32_t ev = 0;
@@ -330,6 +338,9 @@ static void screen_task(void *arg)
         if (ev & (KEY1 | KEY2) && !on) {
             ev = WAKE; // a key on a dark screen only wakes it
         } else if (ev & KEY2 && !s.busy) {
+#ifdef CONFIG_TR_LAB_PROBE
+            row++;
+#endif
             sel = (sel + 1) % menu_n;
         } else if (ev & KEY1 && !s.busy) {
             lab_test(menu[sel]);
@@ -351,7 +362,22 @@ static void screen_task(void *arg)
             on = true;
         }
         lab_get(&s); // a key may have started a test
-        if (s.busy) {
+#ifdef CONFIG_TR_LAB_PROBE
+        if (menu[sel] == LAB_PROBE_TEST) {
+            char latest[120];
+            row = probe_status(s.busy ? -1 : row, latest, sizeof latest);
+            fill(BLACK);
+            text(4, 3, 2, BLUE, "CoreS3 lab probe");
+            text(4, 30, 1, WHITE, s.note);
+            for (int i = 0; i < 3 && i * 38 < strlen(latest); i++) {
+                char line[39];
+                snprintf(line, sizeof line, "%.38s", latest + i * 38);
+                text(4, 52 + i * 12, 1, AMBER, line);
+            }
+            text(4, 114, 1, GREY, s.busy ? "Running" : "Blue: run   Side: result   Web: /lab");
+        } else
+#endif
+            if (s.busy) {
             draw_busy(&s);
         } else {
             draw_pick(&s, menu[sel]);
