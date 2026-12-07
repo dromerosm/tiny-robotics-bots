@@ -226,8 +226,10 @@ static esp_err_t events_handler(httpd_req_t *req)
         if (e->kind == EV_TLS_OK || e->kind == EV_TLS_FAIL) {
             add(&t, " listener=%u conn=%lu", e->local_port, (unsigned long)e->conn);
         }
-        if (e->kind == EV_TLS_FAIL) {
+        if (e->kind == EV_TLS_FAIL && e->code) {
             add(&t, " code=-0x%04lx reason=%s", (unsigned long)-e->code, tls_reason(e->code));
+        } else if (e->kind == EV_TLS_FAIL) {
+            add(&t, " code=unknown reason=unknown");
         }
         if (e->kind == EV_TLS_OK) {
             const char *cn = strncmp(e->detail, "CN=", 3) == 0 ? e->detail + 3 : e->detail;

@@ -20,6 +20,7 @@
 #include "lwip/pbuf.h"
 #include "lwip/prot/ip.h"
 #include "lwip/prot/ip4.h"
+#include "ap.h"
 #include "events.h"
 #include "lab_hooks.h"
 
@@ -117,6 +118,41 @@ static int drop(struct pbuf *p, volatile uint32_t *count)
     return 1; // eaten: lwIP stops here
 }
 
+// A DHCP discover or request from the lab: tell ap.c the client's MAC and
+// the name it sent in option 12, if any. The DHCP server's own event can
+// carry a name left from another client (see ap.c).
+static void note_dhcp(const struct pbuf *p, uint16_t hlen)
+{
+    const uint8_t *b = (const uint8_t *)p->payload + hlen + 8; // after UDP
+    const uint8_t *end = (const uint8_t *)p->payload + p->len;
+    if (b + 240 > end || b[0] != 1 || b[1] != 1 || b[2] != 6 || b[236] != 0x63 || b[237] != 0x82 ||
+        b[238] != 0x53 || b[239] != 0x63) {
+        return; // not a BOOTP request from an Ethernet-like MAC, or cut short
+    }
+    int type = 0;
+    const char *name = NULL;
+    size_t name_len = 0;
+    for (const uint8_t *o = b + 240; o < end && *o != 255;) {
+        if (*o == 0) { // padding
+            o++;
+            continue;
+        }
+        if (o + 2 > end || o + 2 + o[1] > end) {
+            return; // an option runs past the buffer: do not guess
+        }
+        if (o[0] == 53 && o[1] >= 1) {
+            type = o[2];
+        } else if (o[0] == 12) {
+            name = (const char *)o + 2;
+            name_len = o[1];
+        }
+        o += 2 + o[1];
+    }
+    if (type == 1 || type == 3) {
+        ap_dhcp_seen(b + 28, name ? name : "", name_len);
+    }
+}
+
 // What the lab may send to the AP's address.
 static bool lab_allowed(const struct pbuf *p, const struct ip_hdr *h, bool broadcast)
 {
@@ -134,6 +170,9 @@ static bool lab_allowed(const struct pbuf *p, const struct ip_hdr *h, bool broad
     const uint8_t *ports = (const uint8_t *)p->payload + hlen;
     const uint16_t dport = (uint16_t)(ports[2] << 8 | ports[3]);
     if (proto == IP_PROTO_UDP) {
+        if (dport == 67) {
+            note_dhcp(p, hlen);
+        }
         return dport == 67; // the DHCP server
     }
     if (proto == IP_PROTO_TCP) {

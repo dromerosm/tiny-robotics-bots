@@ -88,7 +88,7 @@ POST changes only what you give: `profile`, `ssid` (1 to 32 characters), `passwo
   - `GET /ap` counts what the firewall dropped, and lists the last 8 packets it dropped from the lab (source, destination, protocol, port), to see why something is blocked.
 - **Separate web servers.** tr_ota's server (port 80: status, `/ap`, `/ap/events`, `/tls`, `/log`, updates) is for the home network. The lab pages have servers of their own: port 8080 (`lab.c`), and 443 and 8443 (`tls.c`).
 - **Up to 15 clients**, the chip's limit. ESP-NOW is off, so its keys do not take client slots.
-- **DHCP names.** ESP-IDF 6.1's DHCP server keeps the last name a client sent and never clears it. So a client that sends no name, like an iPhone, came out with the name of the board before it. The evo drops a name when a different MAC comes with it.
+- **DHCP names.** ESP-IDF 6.1's DHCP server keeps the last name a client sent and never clears it. So a client that sends no name, like an iPhone, came out with the name of the board before it. The firewall now reads the name (option 12) in each DHCP request, per MAC, and the evo uses that one. A client that sends no name shows none.
 - **The password stays out of the log.** The QR library logs the text it encodes, password included, and `GET /log` is open on the home network, so its log is turned off.
 
 ## Event history, for tests
@@ -125,6 +125,8 @@ To tie a response to its event:
 - `GET /ap` sends `X-Lab-Resource: management-ap` and `X-Lab-Event: <boot>-<n>`, the number of its own `served` event. `GET /ap/events` sends `X-Lab-Resource: management-events`.
 - The lab pages send `X-Lab-Resource: lab-page`, `lab-me` or `lab-ca`. An error answer sends none.
 - Over HTTPS, `/me` adds `tls_conn=<n>`, the `conn` of its `tls-ok` event.
+
+ESP-IDF gives the TLS error code in an event of its own, with no connection in it. The board puts it on a `tls-fail` line only when that failure and that code are the only ones within one second. When two handshakes fail close together, both show `code=unknown reason=unknown`: no code is better than the code of another connection.
 
 One limit: when the client closes the connection itself during the handshake (for example, it does not trust the server), the socket can be gone before the board reads it. That `tls-fail` line then shows `listener=0` and no peer, but it keeps its code. On the bench this happened in one of two runs.
 
