@@ -9,7 +9,10 @@ static void negative_joins(void)
     assert(probe_negative(&password, &join, true, true) == PASS);
     join.reason = 202;
     assert(probe_negative(&password, &join, false, false) == INCONCLUSIVE);
-    assert(probe_negative(&password, &join, true, false) == PASS);
+    // No fresh Core event (endpoint down, reboot, gap, no match): the Stick's reason is not enough.
+    assert(probe_negative(&password, &join, true, false) == INCONCLUSIVE);
+    assert(probe_negative(&password, &join, true, true) == PASS);
+    assert(probe_negative(&password, &join, false, true) == INCONCLUSIVE);
     join.reason = 210;
     assert(probe_negative(&password, &join, true, false) == INCONCLUSIVE);
     join.joined = join.got_ip = true;
