@@ -19,8 +19,9 @@ static inline verdict_t probe_negative(const lab_neg_case_t *c, const lab_result
         return FAIL_UNKNOWN; // An existing security association could have been reused.
     if (r->joined || r->got_ip)
         return INCONCLUSIVE;
-    if (c->wrong_password && (r->reason == 202 || (r->reason == 15 && ap_refusal)))
-        return PASS;
+    // 202 and 15 are only what the Stick saw. A pass needs the Core's fresh wrong-password event.
+    if (c->wrong_password && (r->reason == 202 || r->reason == 15))
+        return ap_refusal ? PASS : INCONCLUSIVE;
     // 210 means the station filtered the beacon. No AP refusal was observed.
     return INCONCLUSIVE;
 }
