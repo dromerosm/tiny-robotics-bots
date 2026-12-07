@@ -2,10 +2,10 @@
 
 **7 December 2026.** We attacked the CoreS3 Lite lab access point ([evo-05-ap](../evo-05-ap/)) the way a lab client could. The attacker knows the lab password and is on the lab Wi-Fi. A second view watched the board from the home network the whole time.
 
-**Result:** the board never restarted. Its boot ID stayed the same through 47 minutes of scans, broken packets and held connections. From the lab, only the three lab services answer. Two findings remain open:
+**Result:** the board never restarted. Its boot ID stayed the same through 47 minutes of scans, broken packets and held connections. From the lab, only the three lab services answer. We found two problems:
 
-1. Lab clients can reach each other. The access point passes traffic between them.
-2. Any lab client can block HTTPS for the others by holding three connections open.
+1. Lab clients can reach each other. The access point passes traffic between them. **Accepted:** ESP-IDF has no way to stop it, so we wrote it down and asked Espressif for one.
+2. Any lab client could block HTTPS for the others by holding three connections open. **Fixed** in the same change: shorter timeouts make each idle connection cost about 3 seconds instead of 14.
 
 ## Setup
 
@@ -35,29 +35,34 @@
 
 ## Findings
 
-### 1. Lab clients can reach each other (open)
+### 1. Lab clients can reach each other (accepted)
 
 The ESP32-S3 access point passes frames from one station to another inside the Wi-Fi driver. They never reach lwIP, so the firewall hook does not see them. ESP-IDF 6.1 has no setting to stop this (we checked the `esp_wifi` headers).
 
 **Risk:** one lab client can scan or attack another. The board itself and the home network stay safe.
 
-**Options:**
-- Accept it and write it down. The lab is for testing clients, and a real home router often does the same.
-- Look for a driver hook that can drop frames between stations.
-- Ask Espressif for a client isolation setting on the access point.
+We checked the driver: the forwarding happens inside its binary library, before any hook we can use. ESP-IDF has no setting for it in its headers or its Kconfig.
 
-### 2. HTTPS can be blocked from the lab (open)
+**Decision:** accept it. The lab is for testing clients, and many home routers do the same. We did not give clients a `/32` netmask over DHCP: it only stops clients that follow the rules (an attacker adds a route, as we did for the lab to home test), and it gives phones a fake router. We asked Espressif for a client isolation setting on the access point ([esp-idf#19584](https://github.com/espressif/esp-idf/issues/19584)). If they add one, we will turn it on.
+
+### 2. HTTPS could be blocked from the lab (fixed)
 
 The HTTPS servers on 443 and 8443 keep at most 3 open connections each. If a client opens 3 and sends nothing, new clients get no answer. The board closes one held connection about every 14 seconds, so the block lasts about 55 seconds. A client that keeps reconnecting can hold it for as long as it likes. The management page on the home network kept working, and HTTPS came back on its own when the client stopped.
 
 **Risk:** only availability, and only from a client that knows the lab password.
 
-**Options:**
-- A shorter handshake timeout.
-- Close the oldest connection when a new one comes (`lru_purge_enable`, as port 8080 does).
-- A limit per client address.
+**Cause:** in ESP-IDF 6.1 the TLS handshake runs in the server's only task. So one client that connects and sends nothing holds every other client off until the handshake times out. Each read in the handshake also waits `recv_wait_timeout` (5 s by default) before the timeout is checked.
 
-Each one costs RAM or code. Choose one before you change anything.
+**Fix** (`tls.c`): `tls_handshake_timeout_ms = 2000` and `recv_wait_timeout = 1` on both HTTPS servers. Measured from the lab, on 443:
+
+| Case | Before | After |
+| --- | --- | --- |
+| Normal request | 0.5 s | 0.5 s |
+| New request with 1 idle connection held | about 14 s | 3.3 s |
+| New request with 3 idle connections held | no answer | 9.4 s |
+| A client that keeps 3 idle connections open for 30 s | half the requests failed | 7 of 7 answered, most in under 4 s |
+
+**What is left:** a client that keeps opening idle connections can still slow HTTPS down by a few seconds. A full fix needs a handshake that does not block the server task, which `esp_https_server` does not offer. A limit per client in the firewall would also hit Safari, which opens up to six connections at once, so we did not add one. We went down to 2 s and 1 s, not lower, so that the StickS3's mutual TLS (it signs with its ESP32) still has time.
 
 ## Not tested
 
