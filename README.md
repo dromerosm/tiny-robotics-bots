@@ -30,7 +30,7 @@ Each device folder has a README with a status table: every evo, what it does, wh
 | --- | --- | --- | --- | --- | --- |
 | [StackChan](stackchan) | StackChan Core (CoreS3) | ESP32-S3 | 15 | evo-17-motion | Yes, in the [browser](https://robotics.diegoromero.es/emulator/) and with native `esp-emu` |
 | [BALA2 Fire](bala2-fire) | M5Stack Fire | ESP32 | 6 | not checked | Yes, in the [browser](https://robotics.diegoromero.es/emulator/) (ESP Emulator) and with [Espressif QEMU](https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-guides/tools/qemu.html) |
-| [CoreS3 Lite](cores3-lite) (spare controller) | CoreS3 Lite | ESP32-S3 | 4 | evo-04-talk | Not yet |
+| [CoreS3 Lite](cores3-lite) (spare controller) | CoreS3 Lite | ESP32-S3 | 5 | evo-05-ap | Not yet |
 | [StickS3](sticks3) (spare controller: StackChan's remote, lab Wi-Fi client) | StickS3 | ESP32-S3 | 4 | evo-04-lab-probe | No |
 | [AtomS3 Lite](atoms3-lite) (spare controller) | AtomS3 Lite | ESP32-S3 | 0 | nothing yet | Yes, with native `esp-emu` |
 

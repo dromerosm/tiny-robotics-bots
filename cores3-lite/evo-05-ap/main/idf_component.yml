@@ -1,0 +1,3 @@
+dependencies:
+  # The QR code on the screen, so a phone can join the lab network.
+  espressif/qrcode: "^0.2.0"
