@@ -126,6 +126,8 @@ To tie a response to its event:
 - The lab pages send `X-Lab-Resource: lab-page`, `lab-me` or `lab-ca`. An error answer sends none.
 - Over HTTPS, `/me` adds `tls_conn=<n>`, the `conn` of its `tls-ok` event.
 
+One limit: when the client closes the connection itself during the handshake (for example, it does not trust the server), the socket can be gone before the board reads it. That `tls-fail` line then shows `listener=0` and no peer, but it keeps its code. On the bench this happened in one of two runs.
+
 So a lab client that tries `http://192.168.4.1/ap` can show that it was blocked: it reads `newest` first, sends the request, then finds a new `drop` line with its own address and `local=192.168.4.1:80`. If it ever got an answer with `X-Lab-Resource: management-ap`, that would prove it reached the management page.
 
 ## Build and flash
@@ -154,4 +156,9 @@ On the board on 2026-12-06:
 
 - Event history, from home (2026-12-07): each `GET /ap` named its own new `served` event. On 8443, a request with no client certificate between two valid ones gave `tls-fail` with `code=-0x7480 reason=no-client-certificate`, its own port, peer and connection number. The two valid ones gave `tls-ok` with `client_cn=laptop`. The boot ID changed after an update.
 
-Not tested yet: a client joining each profile, and the touch buttons.
+- Bench run with the StickS3 lab probe (evo-04), 2026-12-07, this build (commit on the `cores3-lite-evo-05-events` branch, built Dec 7 14:39:12). Two full runs in a row from the same Stick, 46 pass, 0 fail, 4 inconclusive each. I recorded the event history every 10 s during both runs, with no gap.
+  - **Lab isolation, all 12 profiles, both runs: blocked.** On each profile, the Stick's `GET http://192.168.4.1/ap` from the lab got no answer, and a new `drop` event showed its own lab address and `local=192.168.4.1:80`, on that profile. Each run found its own events (run 1: events 18 to 139, run 2: 238 to 359). The public page (`lab-me`) and management from home (`management-ap`) worked as controls. All 72 drops went to port 80. All 66 `served` events came from home, none from the lab.
+  - **TLS:** on 8443, the request with no client certificate gave `tls-fail` with `reason=no-client-certificate`, from the Stick's address, between two `tls-ok` controls with `client_cn=sticks3`. The Stick now passes this case.
+  - **Still inconclusive** (the Stick cannot see them): the GCMP-256 cipher, the WPA3 compatibility element, and the two SAE method mismatches, where the Stick drops the beacon before it tries to join.
+
+Not tested yet: the touch buttons.
