@@ -22,7 +22,7 @@
 | TCP ports | Connect to all 65,535 ports of `192.168.4.1` | Only 443, 8080 and 8443 answer. The firewall dropped the rest without a reply (131,030 packets, SYNs and their retries) |
 | UDP ports | Send to all 65,535 ports | Nothing answers, and no "port unreachable" comes back to show which ports exist. DHCP (67) answers only real DHCP |
 | IPv6 | Ping all nodes on the lab link | The board does not answer. The firewall counts and drops IPv6 from the lab |
-| Lab to home | Reach the board's home address and the home router from the lab | Not tested with packets: macOS needs root to add the route. In the code, the firewall drops every lab packet whose destination is not `192.168.4.1` or a broadcast, and lwIP has no IP forwarding. So both are blocked by design |
+| Lab to home | A host route on the Mac sent packets for the board's home address and for the home router to `192.168.4.1`, out the lab Wi-Fi only. Then TCP to 80, 443, 8080 and 8443, UDP and ping | Nothing came back. The board got every packet and dropped it: one `drop` event per try, with `if=lab` and the home address as `local`. The firewall drops every lab packet whose destination is not `192.168.4.1` or a broadcast, and lwIP has no IP forwarding |
 | DHCP input | 539 broken DHCP packets: cut short, options that run past the end, a 255-byte name, binary names, wrong magic, 400 random option blocks, 100 random packets | No restart. The new name reader (#21) skips what it cannot trust |
 | HTTP on 8080 | 77 requests: an 8 KB request line, 300 headers, an 8 KB header, a NUL in the path, `/../`, `%2e%2e`, false lengths, and the management routes | No restart. `/ap`, `/ap/events`, `/update` and `/tls` give 404 on 8080, also with a spoofed `Host`. Long lines give 414, a NUL gives 400 |
 | TLS on 443 and 8443 | 80 broken handshakes: random bytes, a record that promises 64 KB, a huge handshake length, a real ClientHello cut short | No restart |
@@ -63,4 +63,3 @@ Each one costs RAM or code. Choose one before you change anything.
 
 - **Wi-Fi frame attacks** (deauthentication against `wpa2-pmf`, SAE flooding): they need a radio that can send raw frames. The Mac cannot, and ESP-IDF blocks deauthentication frames.
 - **Physical access:** secure boot and flash encryption are off, and the serial console prints the update token. Anyone holding the board can read everything. This is accepted for a desk lab.
-- **Lab to home with real packets:** needs a root route on the Mac (see the table).
