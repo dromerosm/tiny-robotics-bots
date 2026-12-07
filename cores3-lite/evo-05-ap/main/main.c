@@ -8,6 +8,7 @@
 // http://192.168.4.1:8080/. The board stays on the home Wi-Fi for updates,
 // and a firewall keeps the two networks apart (firewall.c).
 #include "ap.h"
+#include "events.h"
 #include "esp_err.h"
 #include "lab.h"
 #include "tls.h"
@@ -18,6 +19,7 @@
 
 void app_main(void)
 {
+    events_init(); // first: before the radio starts, and before any event
     ESP_ERROR_CHECK(tr_ota_add_status(ap_status));
     ESP_ERROR_CHECK(web_start());
     ESP_ERROR_CHECK(tls_web_start());

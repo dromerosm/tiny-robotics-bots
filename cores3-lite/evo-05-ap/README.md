@@ -86,10 +86,49 @@ POST changes only what you give: `profile`, `ssid` (1 to 32 characters), `passwo
   - From home, a packet must be for the home address, so home devices cannot reach the AP's address or the lab page.
   - The lab page also checks that each request comes from `192.168.4.x`, and mDNS runs only on the home network.
   - `GET /ap` counts what the firewall dropped, and lists the last 8 packets it dropped from the lab (source, destination, protocol, port), to see why something is blocked.
-- **Separate web servers.** tr_ota's server (port 80: status, `/ap`, `/tls`, `/log`, updates) is for the home network. The lab pages have servers of their own: port 8080 (`lab.c`), and 443 and 8443 (`tls.c`).
+- **Separate web servers.** tr_ota's server (port 80: status, `/ap`, `/ap/events`, `/tls`, `/log`, updates) is for the home network. The lab pages have servers of their own: port 8080 (`lab.c`), and 443 and 8443 (`tls.c`).
 - **Up to 15 clients**, the chip's limit. ESP-NOW is off, so its keys do not take client slots.
 - **DHCP names.** ESP-IDF 6.1's DHCP server keeps the last name a client sent and never clears it. So a client that sends no name, like an iPhone, came out with the name of the board before it. The evo drops a name when a different MAC comes with it.
 - **The password stays out of the log.** The QR library logs the text it encodes, password included, and `GET /log` is open on the home network, so its log is turned off.
+
+## Event history, for tests
+
+A test client needs to know which board event belongs to its own request. Two requests can look the same, so a matching line alone proves nothing. The board keeps one numbered history of the last 64 events. Read it from the home network:
+
+```bash
+curl http://cores3-lite.local/ap/events            # all 64
+curl "http://cores3-lite.local/ap/events?since=41" # only events after number 41
+```
+
+The first line is `boot=<id> built="<date time>" uptime_ms=... oldest=<n> newest=<n> since=<n> count=<n>`. The boot ID is random and new on every start. Numbers only go up. If `oldest` is higher than `since + 1`, events were lost before you read them.
+
+Then one line per event, oldest first:
+
+```text
+n=6 t=22961 profile=wpa3 kind=served if=home peer=<home-ip>:62743 local=<home-ip>:80 route=/ap status=200
+n=12 t=37500 profile=wpa3 kind=tls-ok if=home peer=... local=...:8443 listener=8443 conn=2 client_cn=laptop
+n=14 t=37922 profile=wpa3 kind=tls-fail if=home peer=... local=...:8443 listener=8443 conn=3 code=-0x7480 reason=no-client-certificate
+```
+
+| `kind` | When | Extra fields |
+| --- | --- | --- |
+| `drop` | The firewall dropped a TCP connection attempt (a SYN) | `peer`, `local` (no route or status: the request never reached a web server) |
+| `deny` | A lab page refused a request (403: not from the lab) | `peer`, `local`, `route`, `status` |
+| `served` | `GET /ap` answered | `peer`, `local`, `route`, `status` |
+| `tls-ok` | A TLS handshake worked on 443 or 8443 | `listener`, `conn`, `client_cn` (`none` when no certificate was checked) |
+| `tls-fail` | A TLS handshake failed | `listener`, `conn`, `code` (the TLS library's error), `reason` |
+| `wifi` | Join, leave, wrong password, DHCP, profile change | `detail`, the same text as the event list in `GET /ap`. A join adds `auth=unknown cipher=unknown sa=unknown`: the AP driver does not report them |
+
+Every line has `if` (`lab` or `home`, the interface the request came in on) and the profile that was active. The history never holds tokens, passwords, keys or response bodies. Other dropped packets (mDNS, IPv6, retries) are only counted in `GET /ap`, so they cannot push the useful events out.
+
+To tie a response to its event:
+- `GET /ap` sends `X-Lab-Resource: management-ap` and `X-Lab-Event: <boot>-<n>`, the number of its own `served` event. `GET /ap/events` sends `X-Lab-Resource: management-events`.
+- The lab pages send `X-Lab-Resource: lab-page`, `lab-me` or `lab-ca`. An error answer sends none.
+- Over HTTPS, `/me` adds `tls_conn=<n>`, the `conn` of its `tls-ok` event.
+
+One limit: when the client closes the connection itself during the handshake (for example, it does not trust the server), the socket can be gone before the board reads it. That `tls-fail` line then shows `listener=0` and no peer, but it keeps its code. On the bench this happened in one of two runs.
+
+So a lab client that tries `http://192.168.4.1/ap` can show that it was blocked: it reads `newest` first, sends the request, then finds a new `drop` line with its own address and `local=192.168.4.1:80`. If it ever got an answer with `X-Lab-Resource: management-ap`, that would prove it reached the management page.
 
 ## Build and flash
 
@@ -115,4 +154,11 @@ On the board on 2026-12-06:
 - HTTPS from a lab client: a StickS3 ran four TLS cases five times in a row (443 with the lab CA, 443 with a wrong CA, 8443 with its client certificate, 8443 with none). Each one gave the expected result, and the board logged `CN=sticks3`. Two requests on one connection (keep-alive) also work, on 443 and 8443.
 - Stack: with 8 KB, the server on 443 crashed during the TLS handshake (a stack overflow, seen on the USB console). The handshake needs about 9.3 KB, so the HTTPS servers now have 12 KB. The lab pages log the stack each server has left (`lab: stack left`), and the page buffers come from the heap.
 
-Not tested yet: a client joining each profile, and the touch buttons.
+- Event history, from home (2026-12-07): each `GET /ap` named its own new `served` event. On 8443, a request with no client certificate between two valid ones gave `tls-fail` with `code=-0x7480 reason=no-client-certificate`, its own port, peer and connection number. The two valid ones gave `tls-ok` with `client_cn=laptop`. The boot ID changed after an update.
+
+- Bench run with the StickS3 lab probe (evo-04), 2026-12-07, this build (commit on the `cores3-lite-evo-05-events` branch, built Dec 7 14:39:12). Two full runs in a row from the same Stick, 46 pass, 0 fail, 4 inconclusive each. I recorded the event history every 10 s during both runs, with no gap.
+  - **Lab isolation, all 12 profiles, both runs: blocked.** On each profile, the Stick's `GET http://192.168.4.1/ap` from the lab got no answer, and a new `drop` event showed its own lab address and `local=192.168.4.1:80`, on that profile. Each run found its own events (run 1: events 18 to 139, run 2: 238 to 359). The public page (`lab-me`) and management from home (`management-ap`) worked as controls. All 72 drops went to port 80. All 66 `served` events came from home, none from the lab.
+  - **TLS:** on 8443, the request with no client certificate gave `tls-fail` with `reason=no-client-certificate`, from the Stick's address, between two `tls-ok` controls with `client_cn=sticks3`. The Stick now passes this case.
+  - **Still inconclusive** (the Stick cannot see them): the GCMP-256 cipher, the WPA3 compatibility element, and the two SAE method mismatches, where the Stick drops the beacon before it tries to join.
+
+Not tested yet: the touch buttons.

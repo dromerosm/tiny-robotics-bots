@@ -15,7 +15,9 @@
 #include <string.h>
 #include "esp_https_server.h"
 #include "esp_log.h"
+#include "esp_event.h"
 #include "esp_tls.h"
+#include "events.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "lab.h"
@@ -40,12 +42,15 @@ static SemaphoreHandle_t certs_lock; // ca, cert, key and the servers
 
 static void tls_restart_task(void *arg);
 
-// The client certificate's name on each mutual TLS connection, by socket.
-#define N_PEERS 4
+// Each TLS connection by socket: its number (as in the event history) and,
+// on 8443, the name in the client certificate.
+#define N_PEERS 6
 static struct {
     int fd;
+    uint32_t conn;
     char cn[48];
 } peers[N_PEERS];
+static uint32_t conn_count;
 
 static void load_part(const char *name, pem_t *out)
 {
@@ -90,11 +95,26 @@ static void subject_of(const pem_t *p, char *out, size_t size)
     mbedtls_x509_crt_free(&crt);
 }
 
+// Both servers: record every handshake, good or failed, in the event history.
 static void on_session(esp_https_server_user_cb_arg_t *arg)
 {
     int fd = -1;
     if (esp_tls_get_conn_sockfd(arg->tls, &fd) != ESP_OK) {
         return;
+    }
+    const bool created = arg->user_cb_state == HTTPD_SSL_USER_CB_SESS_CREATE;
+    const bool failed = arg->user_cb_state == HTTPD_SSL_USER_CB_SESS_ERROR;
+    event_t e = {.kind = failed ? EV_TLS_FAIL : EV_TLS_OK};
+    if (created || failed) {
+        events_from_socket(fd, &e);
+        if (created) {
+            const mbedtls_ssl_context *ssl = esp_tls_get_ssl_context(arg->tls);
+            const mbedtls_x509_crt *crt = ssl ? mbedtls_ssl_get_peer_cert(ssl) : NULL;
+            if (crt) {
+                // Only 8443 asks for a client certificate, and checks it.
+                mbedtls_x509_dn_gets(e.detail, sizeof(e.detail), &crt->subject);
+            }
+        }
     }
     xSemaphoreTake(lock, portMAX_DELAY);
     for (int i = 0; i < N_PEERS; i++) {
@@ -102,19 +122,47 @@ static void on_session(esp_https_server_user_cb_arg_t *arg)
             peers[i].fd = -1;
         }
     }
-    if (arg->user_cb_state == HTTPD_SSL_USER_CB_SESS_CREATE) {
-        const mbedtls_ssl_context *ssl = esp_tls_get_ssl_context(arg->tls);
-        const mbedtls_x509_crt *crt = ssl ? mbedtls_ssl_get_peer_cert(ssl) : NULL;
-        for (int i = 0; crt && i < N_PEERS; i++) {
-            if (peers[i].fd < 0) {
-                peers[i].fd = fd;
-                mbedtls_x509_dn_gets(peers[i].cn, sizeof(peers[i].cn), &crt->subject);
-                ESP_LOGI(TAG, "client certificate: %s", peers[i].cn);
-                break;
-            }
+    if (created || failed) {
+        e.conn = ++conn_count;
+    }
+    for (int i = 0; created && i < N_PEERS; i++) {
+        if (peers[i].fd < 0) {
+            peers[i].fd = fd;
+            peers[i].conn = e.conn;
+            strlcpy(peers[i].cn, e.detail, sizeof(peers[i].cn));
+            break;
         }
     }
     xSemaphoreGive(lock);
+    if (created || failed) {
+        events_add(&e);
+    }
+    if (e.detail[0]) {
+        ESP_LOGI(TAG, "client certificate: %s", e.detail);
+    }
+}
+
+// ESP-IDF reports the TLS library's error code in an event of its own.
+static void on_https_error(void *arg, esp_event_base_t base, int32_t id, void *data)
+{
+    const esp_https_server_last_error_t *e = data;
+    // esp-tls keeps the TLS library's code without its sign: -0x7480 comes as
+    // 0x7480. Store it as the library defines it.
+    const int code = e->esp_tls_error_code;
+    events_tls_code(code > 0 ? -code : code);
+}
+
+uint32_t tls_conn(int fd)
+{
+    uint32_t conn = 0;
+    xSemaphoreTake(lock, portMAX_DELAY);
+    for (int i = 0; i < N_PEERS; i++) {
+        if (peers[i].fd == fd) {
+            conn = peers[i].conn;
+        }
+    }
+    xSemaphoreGive(lock);
+    return conn;
 }
 
 bool tls_client_name(int fd, char *out, size_t size)
@@ -122,7 +170,7 @@ bool tls_client_name(int fd, char *out, size_t size)
     bool found = false;
     xSemaphoreTake(lock, portMAX_DELAY);
     for (int i = 0; i < N_PEERS; i++) {
-        if (peers[i].fd == fd) {
+        if (peers[i].fd == fd && peers[i].cn[0]) {
             // "CN=sticks3" -> "sticks3"
             const char *cn = strncmp(peers[i].cn, "CN=", 3) == 0 ? peers[i].cn + 3 : peers[i].cn;
             strlcpy(out, cn, size);
@@ -155,10 +203,10 @@ static httpd_handle_t start_one(uint16_t port, uint16_t ctrl_port, bool mutual)
     cfg.servercert_len = cert.len;
     cfg.prvtkey_pem = (const uint8_t *)key.pem;
     cfg.prvtkey_len = key.len;
+    cfg.user_cb = on_session;
     if (mutual) {
         cfg.cacert_pem = (const uint8_t *)ca.pem; // a client certificate is required
         cfg.cacert_len = ca.len;
-        cfg.user_cb = on_session;
     }
     httpd_handle_t server = NULL;
     const esp_err_t err = httpd_ssl_start(&server, &cfg);
@@ -205,6 +253,8 @@ esp_err_t tls_start(void)
     for (int i = 0; i < N_PEERS; i++) {
         peers[i].fd = -1;
     }
+    esp_event_handler_register(ESP_HTTPS_SERVER_EVENT, HTTPS_SERVER_EVENT_ERROR, on_https_error,
+                               NULL);
     xSemaphoreTake(certs_lock, portMAX_DELAY);
     start_all();
     xSemaphoreGive(certs_lock);

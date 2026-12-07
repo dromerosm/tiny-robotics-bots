@@ -26,6 +26,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "events.h"
 #include "firewall.h"
 #include "lwip/sockets.h"
 #include "tls.h"
@@ -103,6 +104,10 @@ static bool refuse(httpd_req_t *req)
         return false;
     }
     ESP_LOGW(TAG, "%s: refused, not a lab client", req->uri);
+    event_t e = {.kind = EV_DENY, .status = 403};
+    events_from_socket(httpd_req_to_sockfd(req), &e);
+    strlcpy(e.route, req->uri, sizeof(e.route));
+    events_add(&e);
     httpd_resp_set_status(req, "403 Forbidden");
     httpd_resp_sendstr(req, "only for clients of the lab network\n");
     return true;
@@ -136,6 +141,7 @@ static esp_err_t me_handler(httpd_req_t *req)
     if (refuse(req)) {
         return ESP_OK;
     }
+    httpd_resp_set_hdr(req, "X-Lab-Resource", "lab-me");
     log_stack();
     peer_t peer;
     lab_peer(req, &peer);
@@ -157,6 +163,11 @@ static esp_err_t me_handler(httpd_req_t *req)
     if (client[0]) {
         n += snprintf(text + n, sizeof(text) - n, "client_cn=%s\n", client);
     }
+    const uint32_t conn = mode == LAB_HTTP ? 0 : tls_conn(httpd_req_to_sockfd(req));
+    if (conn) {
+        // The same number as the tls-ok event in GET /ap/events.
+        n += snprintf(text + n, sizeof(text) - n, "tls_conn=%lu\n", (unsigned long)conn);
+    }
     snprintf(text + n, sizeof(text) - n, "network=%s\nprofile=%s\nchannel=%d\n", s.ssid,
              ap_profile(s.profile)->key, ap_channel());
     httpd_resp_set_type(req, "text/plain; charset=utf-8");
@@ -175,6 +186,7 @@ static esp_err_t page_handler(httpd_req_t *req)
     if (refuse(req)) {
         return ESP_OK;
     }
+    httpd_resp_set_hdr(req, "X-Lab-Resource", "lab-page");
     log_stack();
     peer_t peer;
     lab_peer(req, &peer);
@@ -259,6 +271,7 @@ static esp_err_t ca_handler(httpd_req_t *req)
     if (refuse(req)) {
         return ESP_OK;
     }
+    httpd_resp_set_hdr(req, "X-Lab-Resource", "lab-ca");
     static char pem[4100];
     static SemaphoreHandle_t once;
     if (!once) {

@@ -1,5 +1,5 @@
-idf_component_register(SRCS "main.c" "ap.c" "web.c" "ui.c" "lab.c" "firewall.c" "tls.c"
-                       PRIV_REQUIRES tr_ota tr_board esp_wifi esp_netif esp_event esp_timer nvs_flash
+idf_component_register(SRCS "main.c" "ap.c" "web.c" "ui.c" "lab.c" "firewall.c" "tls.c" "events.c"
+                       PRIV_REQUIRES bootloader_support esp_app_format tr_ota tr_board esp_wifi esp_netif esp_event esp_timer nvs_flash
                                      esp_http_server lwip esp_https_server esp-tls mbedtls)
 
 # The firewall's hooks run inside lwIP (firewall.c): lwIP includes lab_hooks.h.
