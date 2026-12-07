@@ -199,6 +199,13 @@ static httpd_handle_t start_one(uint16_t port, uint16_t ctrl_port, bool mutual)
     cfg.httpd.ctrl_port = ctrl_port;
     cfg.httpd.max_open_sockets = 3;
     cfg.httpd.stack_size = 12288;
+    // The handshake runs in the server's only task, so a client that connects
+    // and sends nothing holds every other client off until it times out
+    // (about 14 s by default). Each read in it also waits recv_wait_timeout
+    // (5 s by default) before the handshake timeout is checked. A lab client,
+    // a few meters away, needs well under a second for both.
+    cfg.tls_handshake_timeout_ms = 2000;
+    cfg.httpd.recv_wait_timeout = 1;
     cfg.servercert = (const uint8_t *)cert.pem;
     cfg.servercert_len = cert.len;
     cfg.prvtkey_pem = (const uint8_t *)key.pem;

@@ -165,4 +165,6 @@ On the board on 2026-12-06:
   - **TLS:** on 8443, the request with no client certificate gave `tls-fail` with `reason=no-client-certificate`, from the Stick's address, between two `tls-ok` controls with `client_cn=sticks3`. The Stick now passes this case.
   - **Still inconclusive** (the Stick cannot see them): the GCMP-256 cipher, the WPA3 compatibility element, and the two SAE method mismatches, where the Stick drops the beacon before it tries to join.
 
+- Security tests from the lab (2026-12-07): full TCP and UDP scans, broken DHCP, HTTP and TLS input, held connections, a second client, and the home pages without a token. The board never restarted. Lab clients can reach each other: the Wi-Fi driver passes frames between them, so we accept it and asked Espressif for a setting. Held connections could block HTTPS for others: shorter timeouts fixed most of it. Details in [evo-05-ap-security-tests.md](../docs/evo-05-ap-security-tests.md).
+
 Not tested yet: the touch buttons.
