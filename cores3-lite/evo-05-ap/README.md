@@ -33,6 +33,8 @@ Not possible as an access point on this chip: WEP, WAPI, OWE transition mode, WP
 - **Middle:** the clients (MAC, signal, the end of their IP and the name they give over DHCP), then the last events: joins, leaves with the reason, wrong passwords, DHCP.
 - **Bottom:** `<` and `>` pick another profile. **Apply** switches to it. The profile name stays yellow, and nothing changes, until you tap Apply. Clients on the old network drop off when you apply.
 
+The screen turns off after a minute without a touch. A touch wakes it and does nothing else, so you never press a button you cannot see. The access point keeps working while the screen is off.
+
 ## For the lab clients
 
 A client on the lab network gets:

@@ -177,6 +177,11 @@ static void draw_bar(bool changed)
     tr_lcd_text(218 + 43, BAR_Y + 9, 2, FG, BUTTON, ">");
 }
 
+// The screen turns off after a minute without a touch, to save it and the
+// battery. A touch on the dark screen only wakes it: it does not press a
+// button that the user cannot see.
+#define ON_MS 60000
+
 static void ui_task(void *arg)
 {
     ap_settings_t s;
@@ -186,11 +191,33 @@ static void ui_task(void *arg)
     int drawn_pending = -1;
     TickType_t last_list = 0;
     bool was_down = false;
+    bool lit = true;
+    TickType_t last_touch = xTaskGetTickCount();
     tr_lcd_fill(BG);
     for (;;) {
         int x, y;
         const bool down = tr_touch_read(&x, &y);
-        if (down && !was_down && y >= BAR_Y - 10) {
+        const bool press = down && !was_down;
+        if (down) {
+            last_touch = xTaskGetTickCount();
+        }
+        if (press && !lit) {
+            tr_lcd_power(true);
+            lit = true;
+            seen = ap_version() - 1; // draw it all again: it may have changed
+            was_down = down;
+            continue; // this touch only woke the screen
+        }
+        if (lit && xTaskGetTickCount() - last_touch > pdMS_TO_TICKS(ON_MS)) {
+            tr_lcd_power(false);
+            lit = false;
+        }
+        if (!lit) {
+            was_down = down;
+            vTaskDelay(pdMS_TO_TICKS(100));
+            continue;
+        }
+        if (press && y >= BAR_Y - 10) {
             const int n = ap_profile_count();
             if (x < 107) {
                 pending = (pending + n - 1) % n;

@@ -16,7 +16,7 @@ The StickS3 as a Wi-Fi client for the CoreS3 Lite's lab network ([evo-05-ap](../
 | **KEY2** (the side button) | Picks the next test: all profiles, auto, TLS, negative, then each profile |
 | **KEY1** (the blue button) | Starts the test on the screen |
 
-When the screen is off, the first press only wakes it. The screen turns off after a minute with no test.
+When the screen is off, the first press only wakes it. The screen turns off after a minute with no press, even while a test runs. Only a press wakes it.
 
 The tests:
 
