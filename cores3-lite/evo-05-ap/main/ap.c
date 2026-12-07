@@ -232,26 +232,51 @@ static const char *reason_name(int reason)
 }
 
 // The DHCP server (ESP-IDF 6.1) keeps the last name a client sent and never
-// clears it. So a client that sends no name (an iPhone) is reported with the
-// name of the last client that sent one. Remember who sent the last name,
-// and drop that name when another MAC comes with it.
+// clears it, so its event can carry another client's name (esp-idf#19572).
+// The firewall sees each DHCP request first and tells us what each client
+// really sent in option 12 (ap_dhcp_seen), so no name is guessed.
+#define N_SEEN 16
 static struct {
     uint8_t mac[6];
-    char name[sizeof(((ap_client_t *)0)->name)];
-} last_name;
+    char name[sizeof(((ap_client_t *)0)->name)]; // "" if it sent none
+} seen[N_SEEN];
+static int seen_next;
+static portMUX_TYPE seen_mux = portMUX_INITIALIZER_UNLOCKED;
 
-static const char *dhcp_name(const ip_event_assigned_ip_to_client_t *e)
+void ap_dhcp_seen(const uint8_t *mac, const char *name, size_t len)
 {
-    if (!e->hostname[0]) {
-        return "";
+    taskENTER_CRITICAL(&seen_mux);
+    int i = 0;
+    while (i < N_SEEN && memcmp(seen[i].mac, mac, 6) != 0) {
+        i++;
     }
-    if (memcmp(last_name.mac, e->mac, 6) != 0 &&
-        strncmp(last_name.name, e->hostname, sizeof(last_name.name) - 1) == 0) {
-        return ""; // left over from another client
+    if (i == N_SEEN) {
+        i = seen_next;
+        seen_next = (seen_next + 1) % N_SEEN;
+        memcpy(seen[i].mac, mac, 6);
     }
-    memcpy(last_name.mac, e->mac, 6);
-    strlcpy(last_name.name, e->hostname, sizeof(last_name.name));
-    return e->hostname;
+    // As the DHCP server does: a character that is not printable becomes '-'.
+    size_t n = 0;
+    for (; n < len && n + 1 < sizeof(seen[i].name); n++) {
+        seen[i].name[n] = name[n] > ' ' && name[n] < 0x7f ? name[n] : '-';
+    }
+    seen[i].name[n] = 0;
+    taskEXIT_CRITICAL(&seen_mux);
+}
+
+// The name the client sent. If its request was not seen (split across
+// buffers), no name: the DHCP server's one may be another client's.
+static void dhcp_name(const ip_event_assigned_ip_to_client_t *e, char *out, size_t size)
+{
+    out[0] = 0;
+    taskENTER_CRITICAL(&seen_mux);
+    for (int i = 0; i < N_SEEN; i++) {
+        if (memcmp(seen[i].mac, e->mac, 6) == 0) {
+            strlcpy(out, seen[i].name, size);
+            break;
+        }
+    }
+    taskEXIT_CRITICAL(&seen_mux);
 }
 
 static int find_client(const uint8_t *mac)
@@ -303,7 +328,8 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
         version++;
     } else if (base == IP_EVENT && id == IP_EVENT_ASSIGNED_IP_TO_CLIENT) {
         const ip_event_assigned_ip_to_client_t *e = data;
-        const char *name = dhcp_name(e);
+        char name[sizeof(((ap_client_t *)0)->name)];
+        dhcp_name(e, name, sizeof(name));
         const int i = find_client(e->mac);
         if (i >= 0) {
             clients[i].ip = e->ip.addr;

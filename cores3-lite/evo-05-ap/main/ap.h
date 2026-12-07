@@ -54,6 +54,10 @@ int ap_clients(ap_client_t *out, int max);
 int ap_channel(void);
 uint32_t ap_ip(void);
 
+// The firewall saw a DHCP request from mac, with the name it sent in option
+// 12 (len 0 if it sent none). Safe from lwIP's task.
+void ap_dhcp_seen(const uint8_t *mac, const char *name, size_t len);
+
 // The profile running now (an index), without taking the lock.
 int ap_active_profile(void);
 

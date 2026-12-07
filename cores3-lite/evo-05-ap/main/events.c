@@ -16,10 +16,20 @@ static uint32_t next_n = 1; // the number of the next event
 static uint32_t boot_id;
 static portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
 
-// ESP-IDF reports the TLS error code in an event, on another task, and it
-// can come just before or just after the failed handshake is recorded.
-static int32_t pending_code;
-static uint32_t pending_ms;
+// ESP-IDF reports the TLS error code in an event of its own, with no
+// connection in it, from another task: it can come just before or just after
+// the failed handshake is recorded. Each failed handshake sends exactly one
+// code. So codes are kept apart, with their time, and a failure gets a code
+// when the history is read, only if it is the one failure and the code is the
+// one code within PAIR_MS of it. When two handshakes fail close together,
+// both codes stay unknown: better no code than one on the wrong connection.
+#define PAIR_MS 1000
+#define N_CODES 16
+static struct {
+    uint32_t ms;
+    int32_t code;
+} codes[N_CODES];
+static uint32_t n_codes;
 
 static uint32_t now_ms(void)
 {
@@ -45,10 +55,6 @@ uint32_t events_add(event_t *e)
     e->uptime_ms = now_ms();
     e->profile = (uint8_t)ap_active_profile();
     taskENTER_CRITICAL(&mux);
-    if (e->kind == EV_TLS_FAIL && !e->code && pending_code && e->uptime_ms - pending_ms < 1000) {
-        e->code = pending_code;
-        pending_code = 0;
-    }
     e->n = next_n++;
     ring[e->n % N_EVENTS] = *e;
     taskEXIT_CRITICAL(&mux);
@@ -57,25 +63,41 @@ uint32_t events_add(event_t *e)
 
 void events_tls_code(int32_t code)
 {
-    const uint32_t t = now_ms();
     taskENTER_CRITICAL(&mux);
-    // The newest failed handshake, if it is recent and still has no code.
-    bool done = false;
-    for (uint32_t n = next_n - 1; n > 0 && n + N_EVENTS >= next_n && !done; n--) {
-        event_t *e = &ring[n % N_EVENTS];
-        if (e->kind == EV_TLS_FAIL) {
-            if (!e->code && t - e->uptime_ms < 1000) {
-                e->code = code;
-                done = true;
-            }
-            break;
+    codes[n_codes % N_CODES].ms = now_ms();
+    codes[n_codes % N_CODES].code = code;
+    n_codes++;
+    taskEXIT_CRITICAL(&mux);
+}
+
+static bool near(uint32_t a, uint32_t b)
+{
+    return a - b < PAIR_MS || b - a < PAIR_MS;
+}
+
+// The code of the failed handshake ring[n], or 0 if it is not sure. Call
+// with mux held.
+static int32_t code_of(uint32_t n, uint32_t first)
+{
+    const uint32_t t = ring[n % N_EVENTS].uptime_ms;
+    if (near(t, ring[first % N_EVENTS].uptime_ms) && first > 1) {
+        return 0; // an older failure next to it may be gone from the ring
+    }
+    int failures = 0;
+    for (uint32_t i = first; i < next_n; i++) {
+        const event_t *e = &ring[i % N_EVENTS];
+        failures += e->kind == EV_TLS_FAIL && near(e->uptime_ms, t);
+    }
+    int found = 0;
+    int32_t code = 0;
+    const uint32_t kept = n_codes < N_CODES ? n_codes : N_CODES;
+    for (uint32_t i = n_codes - kept; i < n_codes; i++) {
+        if (near(codes[i % N_CODES].ms, t)) {
+            found++;
+            code = codes[i % N_CODES].code;
         }
     }
-    if (!done) {
-        pending_code = code;
-        pending_ms = t;
-    }
-    taskEXIT_CRITICAL(&mux);
+    return failures == 1 && found == 1 ? code : 0;
 }
 
 int events_read(uint32_t since, event_t *out, int max, uint32_t *oldest, uint32_t *newest)
@@ -88,7 +110,11 @@ int events_read(uint32_t since, event_t *out, int max, uint32_t *oldest, uint32_
     uint32_t n = since + 1 > first ? since + 1 : first;
     int count = 0;
     for (; first && n <= last && count < max; n++) {
-        out[count++] = ring[n % N_EVENTS];
+        out[count] = ring[n % N_EVENTS];
+        if (out[count].kind == EV_TLS_FAIL) {
+            out[count].code = code_of(n, first);
+        }
+        count++;
     }
     taskEXIT_CRITICAL(&mux);
     return count;

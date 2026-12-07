@@ -52,8 +52,8 @@ uint32_t events_boot_id(void);
 // including lwIP's (the firewall), but not from an interrupt.
 uint32_t events_add(event_t *e);
 
-// The error code of the last failed TLS handshake, which ESP-IDF reports in
-// an event of its own: put it on the matching EV_TLS_FAIL event.
+// The error code of a failed TLS handshake, which ESP-IDF reports in an event
+// of its own. events_read puts it on its EV_TLS_FAIL event when that is sure.
 void events_tls_code(int32_t code);
 
 // Events numbered after `since`, oldest first, at most max. *oldest and
