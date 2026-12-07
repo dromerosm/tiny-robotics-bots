@@ -128,17 +128,53 @@ static bool valid_link(const lab_result_t *r, const char *key)
     return r->joined && r->got_ip && r->me_status == 200 && !strcmp(r->ap_profile, key);
 }
 
-static int isolation_status;
-static bool management_body;
+// The Core's event history, read from home. events() keeps the body in ev_text for matching.
+#define EV_SIZE 6144
+static char *ev_text;
+
+static bool events(unsigned long since, probe_ev_head_t *h)
+{
+    char url[96];
+    memset(h, 0, sizeof *h);
+    if (!ev_text && !(ev_text = malloc(EV_SIZE)))
+        return false;
+    ev_text[0] = 0;
+    snprintf(url, sizeof url, "http://%s/ap/events?since=%lu", lab_ap_host(), since);
+    return lab_wait_home() && lab_http(HTTP_METHOD_GET, url, false, ev_text, EV_SIZE) == 200 &&
+           probe_ev_head(ev_text, h);
+}
+
+static void station_mac(char *out, size_t size)
+{
+    uint8_t mac[6];
+    out[0] = 0;
+    if (esp_wifi_get_mac(WIFI_IF_STA, mac) == ESP_OK)
+        snprintf(out, size, "%02x:%02x:%02x:%02x:%02x:%02x", mac[0], mac[1], mac[2], mac[3], mac[4],
+                 mac[5]);
+}
+
+static void peer_token(uint32_t ip, char *out, size_t size)
+{
+    const unsigned char *b = (const unsigned char *)&ip;
+    snprintf(out, size, "peer=%u.%u.%u.%u:", b[0], b[1], b[2], b[3]);
+}
+
+// Lab side of the isolation check: a public control, then the management page.
+static int lab_me_status, isolation_status;
+static lab_http_id_t lab_me_id, isolation_id;
 static void check_lab_side(void)
 {
-    char body[160], key[20];
-    isolation_status = lab_http(HTTP_METHOD_GET, "http://192.168.4.1/ap", false, body, sizeof body);
-    management_body = isolation_status == 200 && lab_parse_ap_profile(body, key, sizeof key);
+    char body[160];
+    lab_me_status = lab_http_id(HTTP_METHOD_GET, "http://192.168.4.1:8080/me", false, body,
+                                sizeof body, &lab_me_id);
+    isolation_status = lab_http_id(HTTP_METHOD_GET, "http://192.168.4.1/ap", false, body,
+                                   sizeof body, &isolation_id);
 }
 
 static void profile_cases(void)
 {
+    char mac[18];
+    station_mac(mac, sizeof mac);
     for (int i = 0; i < lab_profile_count(); i++) {
         const char *key = lab_profile(i)->key;
         lab_result_t r = {.profile = i};
@@ -147,12 +183,12 @@ static void profile_cases(void)
             record(selected, key, "management readback did not confirm requested profile");
             continue;
         }
-        bool isolation = !strcmp(key, "wpa3");
-        char previous[1800] = "";
-        bool baseline = isolation && management("ap", previous, sizeof previous) == 200;
-        isolation_status = 0;
-        management_body = false;
-        probe_join(&r, NULL, isolation ? check_lab_side : NULL);
+        probe_ev_head_t before, after;
+        bool baseline = events(0, &before);
+        lab_me_status = isolation_status = 0;
+        memset(&lab_me_id, 0, sizeof lab_me_id);
+        memset(&isolation_id, 0, sizeof isolation_id);
+        probe_join(&r, NULL, check_lab_side);
         bool valid = valid_link(&r, key);
         verdict_t link = valid ? PASS : INCONCLUSIVE;
         if (r.ap_profile[0] && strcmp(r.ap_profile, key))
@@ -164,46 +200,70 @@ static void profile_cases(void)
         record(link, key, "assoc=%d DHCP=%d /me=%d profile=%s tries=%d first=%d final=%d", r.joined,
                r.got_ip, r.me_status, r.ap_profile, r.tries, r.first_reason, r.reason);
 
-        verdict_t radio = probe_radio(key, &r);
-        record(radio, "profile observation", "%s advertised=%s associated=%s cipher=%s", key,
-               r.advertised, r.auth, r.cipher);
-        if (isolation) {
-            char current[20], drops[2048], match[100];
-            const unsigned char *ip = (const unsigned char *)&r.ip;
-            snprintf(match, sizeof match, "dropped %u.%u.%u.%u > 192.168.4.1 proto 6 port 80 ",
-                     ip[0], ip[1], ip[2], ip[3]);
-            bool admin = lab_read_profile(current, sizeof current) && !strcmp(current, key);
-            bool dropped = management("ap", drops, sizeof drops) == 200 && strstr(drops, match);
-            bool fresh = baseline && dropped && !strstr(previous, match);
-            record(management_body ? FAIL_CORE
-                   : valid && admin && (isolation_status == 403 || (isolation_status < 0 && fresh))
-                       ? PASS
-                       : INCONCLUSIVE,
-                   "lab isolation", "lab /me=%d admin GET=%d home control=%d matching drop=%d",
-                   r.me_status, isolation_status, admin, dropped);
+        // Home control: the management page, identified by its handler.
+        char body[1800], current[20] = "";
+        lab_http_id_t home_id = {0};
+        char url[96];
+        snprintf(url, sizeof url, "http://%s/ap", lab_ap_host());
+        int home_status =
+            lab_wait_home() ? lab_http_id(HTTP_METHOD_GET, url, false, body, sizeof body, &home_id)
+                            : -1;
+        bool home = home_status == 200 && !strcmp(home_id.resource, "management-ap") &&
+                    lab_parse_ap_profile(body, current, sizeof current) && !strcmp(current, key);
+        bool read = baseline && events(before.newest, &after);
+        bool fresh = read && probe_ev_fresh(&before, &after);
+
+        // The Core's view of the join. Its AP driver reports these fields as unknown.
+        char join[40], core_auth[16] = "", core_cipher[16] = "", core_sa[16] = "";
+        const char *line = NULL;
+        snprintf(join, sizeof join, "detail=join %s", mac);
+        const char *want_join[] = {"kind=wifi", join};
+        if (read && probe_ev_match(ev_text, before.newest, want_join, 2, &line)) {
+            probe_ev_value(line, "auth", core_auth, sizeof core_auth);
+            probe_ev_value(line, "cipher", core_cipher, sizeof core_cipher);
+            probe_ev_value(line, "sa", core_sa, sizeof core_sa);
         }
+        verdict_t radio = probe_radio(key, &r);
+        record(radio, "profile observation",
+               "%s advertised=%s associated=%s cipher=%s | Core auth=%s cipher=%s sa=%s", key,
+               r.advertised, r.auth, r.cipher, core_auth[0] ? core_auth : "-",
+               core_cipher[0] ? core_cipher : "-", core_sa[0] ? core_sa : "-");
+
+        char peer[32];
+        peer_token(r.ip, peer, sizeof peer);
+        const char *want_drop[] = {"kind=drop", "if=lab", peer, "local=192.168.4.1:80"};
+        const char *want_deny[] = {"kind=deny", "if=lab", peer, "local=192.168.4.1:80"};
+        unsigned long drop =
+            fresh && r.got_ip ? probe_ev_match(ev_text, before.newest, want_drop, 4, NULL) : 0;
+        unsigned long deny =
+            fresh && r.got_ip ? probe_ev_match(ev_text, before.newest, want_deny, 4, NULL) : 0;
+        bool lab_control = valid && lab_me_status == 200 && !strcmp(lab_me_id.resource, "lab-me");
+        verdict_t v = probe_isolation(isolation_status, isolation_id.resource, lab_control && home,
+                                      fresh, drop, deny);
+        record(v, "lab isolation",
+               "%s lab /me=%d %s | lab /ap=%d %s | home /ap=%d %s | boot=%s since=%lu drop=%lu "
+               "deny=%lu%s",
+               key, lab_me_status, lab_me_id.resource[0] ? lab_me_id.resource : "-",
+               isolation_status, isolation_id.resource[0] ? isolation_id.resource : "-",
+               home_status, home_id.resource[0] ? home_id.resource : "-",
+               before.ok ? before.boot : "-", before.newest, drop, deny,
+               !read    ? " (no event read)"
+               : !fresh ? " (boot or gap)"
+                        : "");
     }
 }
 
-// Keep only the newest timestamped wrong-password event for this station.
-static bool refusal_event(char *out, size_t size)
+// A new wrong-password event for this station, numbered after `since`.
+static bool refusal_event(const probe_ev_head_t *before)
 {
-    char body[2304], marker[48];
-    uint8_t mac[6];
-    out[0] = 0;
-    if (esp_wifi_get_mac(WIFI_IF_STA, mac) != ESP_OK || management("ap", body, sizeof body) != 200)
-        return false;
-    snprintf(marker, sizeof marker, "wrong password %02x:%02x:%02x:%02x:%02x:%02x", mac[0], mac[1],
-             mac[2], mac[3], mac[4], mac[5]);
-    char *start = strstr(body, "\nevents:\n");
-    if (!start)
-        return false;
-    char *next = NULL;
-    for (char *line = strtok_r(start, "\n", &next); line; line = strtok_r(NULL, "\n", &next)) {
-        if (strstr(line, marker))
-            strlcpy(out, line, size);
-    }
-    return true;
+    char mac[18], detail[48];
+    probe_ev_head_t after;
+    station_mac(mac, sizeof mac);
+    snprintf(detail, sizeof detail, "detail=wrong password %s", mac);
+    const char *want[] = {"kind=wifi", detail};
+    return mac[0] && before->ok && events(before->newest, &after) &&
+           probe_ev_fresh(before, &after) &&
+           probe_ev_match(ev_text, before->newest, want, 2, NULL) > 0;
 }
 
 static void negative_cases(void)
@@ -216,12 +276,12 @@ static void negative_cases(void)
             continue;
         }
         probe_join(&a, NULL, NULL);
-        char earlier[96], later[96];
-        bool baseline = c->wrong_password && refusal_event(earlier, sizeof earlier);
+        probe_ev_head_t before = {0};
+        if (c->wrong_password)
+            events(0, &before);
         if (lab_wait_home() && valid_link(&a, c->ap))
             probe_join(&r, c, NULL);
-        bool refused =
-            baseline && refusal_event(later, sizeof later) && later[0] && strcmp(earlier, later);
+        bool refused = c->wrong_password && r.done && refusal_event(&before);
         if (lab_wait_home())
             probe_join(&b, NULL, NULL);
         bool controls = valid_link(&a, c->ap) && valid_link(&b, c->ap);
@@ -238,26 +298,52 @@ static bool tls_control(const lab_tls_case_t *c, const lab_tls_result_t *r)
     return r->http_status == 200 && lab_tls_as_expected(c, r);
 }
 
-static void tls_checks(void)
+// Runs on the lab network. The Core's events are read from home afterwards.
+static lab_tls_result_t tls[2][3];
+static void tls_requests(void)
 {
-    for (int i = 0; i < 4; i += 2) {
-        const lab_tls_case_t *good = lab_tls_case(i), *bad = lab_tls_case(i + 1);
-        lab_tls_result_t a, r, b;
-        lab_tls_request(good, &a);
-        lab_tls_request(bad, &r);
-        lab_tls_request(good, &b);
-        bool before = tls_control(good, &a), after = tls_control(good, &b);
-        record(before && after ? PASS : INCONCLUSIVE, good->name,
-               "HTTP %d/%d transport=%s/%s CN=%s/%s", a.http_status, b.http_status, a.transport,
-               b.transport, a.client_cn, b.client_cn);
-        // IDF can report the X.509 error as a positive magnitude and leave flags empty.
-        // Both valid controls verify the same name and certificate. Only the trust anchor changes.
-        bool verify_error = r.err == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED ||
-                            r.err == -MBEDTLS_ERR_X509_CERT_VERIFY_FAILED ||
-                            (r.flags & MBEDTLS_X509_BADCERT_NOT_TRUSTED);
-        record(probe_trust(&r, before && after, bad->wrong_ca, verify_error), bad->name,
-               "controls=%d/%d handshake=%d HTTP=%d err=%d flags=0x%lx", before, after, r.connected,
-               r.http_status, r.err, (unsigned long)r.flags);
+    for (int p = 0; p < 2; p++) {
+        const lab_tls_case_t *good = lab_tls_case(2 * p), *bad = lab_tls_case(2 * p + 1);
+        lab_tls_request(good, &tls[p][0]);
+        lab_tls_request(bad, &tls[p][1]);
+        lab_tls_request(good, &tls[p][2]);
+    }
+}
+
+static void tls_checks(uint32_t ip, const probe_ev_head_t *before)
+{
+    probe_ev_head_t after;
+    bool fresh = before->ok && events(before->newest, &after) && probe_ev_fresh(before, &after);
+    char peer[32];
+    peer_token(ip, peer, sizeof peer);
+    for (int p = 0; p < 2; p++) {
+        const lab_tls_case_t *good = lab_tls_case(2 * p), *bad = lab_tls_case(2 * p + 1);
+        const lab_tls_result_t *a = &tls[p][0], *r = &tls[p][1], *b = &tls[p][2];
+        bool before_ok = tls_control(good, a), after_ok = tls_control(good, b);
+        record(before_ok && after_ok ? PASS : INCONCLUSIVE, good->name,
+               "HTTP %d/%d transport=%s/%s CN=%s/%s conn=%s/%s", a->http_status, b->http_status,
+               a->transport, b->transport, a->client_cn, b->client_cn,
+               a->tls_conn[0] ? a->tls_conn : "-", b->tls_conn[0] ? b->tls_conn : "-");
+        if (bad->wrong_ca) {
+            // IDF can report the X.509 error as a positive magnitude and leave flags empty.
+            // Both valid controls verify the same name and certificate. Only the trust anchor
+            // changes.
+            bool verify_error = r->err == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED ||
+                                r->err == -MBEDTLS_ERR_X509_CERT_VERIFY_FAILED ||
+                                (r->flags & MBEDTLS_X509_BADCERT_NOT_TRUSTED);
+            record(probe_trust(r, before_ok && after_ok, true, verify_error), bad->name,
+                   "controls=%d/%d handshake=%d HTTP=%d err=%d flags=0x%lx", before_ok, after_ok,
+                   r->connected, r->http_status, r->err, (unsigned long)r->flags);
+        } else {
+            bool refused =
+                fresh && probe_tls_refusal(ev_text, before->newest, peer, a->tls_conn, b->tls_conn);
+            record(probe_trust(r, before_ok && after_ok, false, refused), bad->name,
+                   "controls=%d/%d handshake=%d HTTP=%d err=%d | Core tls-fail between conn %s and "
+                   "%s: %d%s",
+                   before_ok, after_ok, r->connected, r->http_status, r->err,
+                   a->tls_conn[0] ? a->tls_conn : "-", b->tls_conn[0] ? b->tls_conn : "-", refused,
+                   fresh ? "" : " (no complete event read)");
+        }
     }
 }
 #endif
@@ -341,8 +427,13 @@ void probe_run(void)
 #if LAB_TLS
     if (select_profile("wpa3") == PASS) {
         lab_result_t link = {.profile = lab_profile_find("wpa3")};
-        probe_join(&link, NULL, tls_checks);
-        if (!link.got_ip)
+        probe_ev_head_t before;
+        events(0, &before);
+        memset(tls, 0, sizeof tls);
+        probe_join(&link, NULL, tls_requests);
+        if (link.got_ip)
+            tls_checks(link.ip, &before);
+        else
             record(INCONCLUSIVE, "TLS", "no lab address");
     } else
         record(INCONCLUSIVE, "TLS", "WPA3 profile unavailable");

@@ -20,18 +20,55 @@ Update the Stick with the application image at `sticks3/evo-04-lab-probe/build/p
 
 | Check | What the probe records |
 | --- | --- |
-| Profile and radio | The Core's profile readback, the auth mode reported by the scan, the auth mode on the connection and the pairwise and group ciphers. The driver sometimes reports the cipher as unknown. PMF and the SAE method are settings requested by the client. |
+| Profile and radio | The Core's profile readback, the auth mode reported by the scan, the auth mode on the connection and the pairwise and group ciphers. The driver sometimes reports the cipher as unknown. PMF and the SAE method are settings requested by the client. The row also shows the Core's join event fields. Its AP driver reports auth mode, cipher and SA reuse as `unknown`, so the verdict rests on the Stick's own observations. |
 | Connection | Association, DHCP and the HTTP response and profile from the Core's client page. The first disconnect reason survives a successful retry. |
-| Negative joins | The six cases from evo-03. A normal join on the same profile precedes and follows each case. The Stick also reads the Core's recent wrong-password events. Reason 210 indicates that the Stick filtered the beacon before trying to join. |
-| TLS and mutual TLS | A valid request before and after each negative case. A successful control must receive HTTP 200 with the expected transport. The mutual TLS control also checks the client name. The Stick checks the server identity with the lab CA. This firmware has no trusted clock for checking certificate dates. |
-| Lab isolation | An ordinary client request to the Core's management page on the lab address, with working client and home-management controls. A timeout needs a newly observed matching entry in the Core's recent firewall drops. This check covers the lab address and management port used in the test. |
+| Negative joins | The six cases from evo-03. A normal join on the same profile precedes and follows each case. For a wrong password, the Core must log a new `wrong password <mac>` event for the Stick, numbered after the one read before the attempt. Reason 210 indicates that the Stick filtered the beacon before trying to join. |
+| TLS and mutual TLS | A valid request before and after each negative case. A successful control must receive HTTP 200 with the expected transport. The mutual TLS control also checks the client name. On 8443 without a certificate, the Core must log a `tls-fail` event (`reason=no-client-certificate`, listener 8443, the Stick's lab address) between the `tls-ok` events of the two controls. The Stick finds each control's `tls-ok` event by the `tls_conn` in its `/me` answer and by `client_cn=sticks3`. The Stick checks the server identity with the lab CA. This firmware has no trusted clock for checking certificate dates. |
+| Lab isolation | Runs on all twelve profiles. Before the join, the Stick reads `newest` from the Core's event history. On the lab it asks `:8080/me` (must send `X-Lab-Resource: lab-me`) and then `http://192.168.4.1/ap`. Back home it asks `GET /ap` (must send `X-Lab-Resource: management-ap`) and reads the events after `newest`. Access counts as confirmed only if the lab answer carries `management-ap`. A block needs both controls and a new `drop` (or `deny`) event from the Stick's lab address to `192.168.4.1:80`, with the same boot ID and no lost events. Anything else is inconclusive. The check covers this address and port only. |
 | Continuity and recovery | Core uptime sampled around each block and compared with elapsed time on the Stick. The Stick saves the original profile before changing it, reads it back after restoration and saves the completed report in NVS. On startup it checks for an interrupted run and retries restoration. |
 
 A report line starts with `PASS`, `INCONCLUSIVE`, `FAIL/Core`, `FAIL/Stick` or `FAIL/unknown`. A timeout by itself is inconclusive. The two SAE-method cases illustrate the distinction. The client can establish that it filtered an incompatible beacon. That leaves the AP's response to an actual association attempt unobserved.
 
-## Hardware results, 7 December 2026
+## Hardware results with the Core's event history, 7 December 2026
 
-The final run took 6 minutes 58 seconds. The Stick recorded 34 passes and five inconclusive results across 39 checks. All twelve profiles gave the Stick an address and returned the expected profile from `/me`. A separate Mac took 89 uptime samples from the Core over the same period. Every request succeeded and the clock advanced consistently.
+The Stick ran this firmware against CoreS3 Lite evo-05-ap with the numbered event history (dromerosm/tiny-robotics-bots PR #18, Core build of 7 December 14:39, boot ID `9504bc3d` throughout). It ran the full suite twice in a row from the same station. Both runs started on `wpa3` and put it back at the end. The runs took 7 minutes 46 seconds and 7 minutes 49 seconds, and each gave **46 passes, no failures and 4 inconclusive results** out of 50 checks. Each run found its own new events, and none from run 1 counted in run 2. A Mac on the home network recorded the Core's history without gaps during run 1 and confirmed the event numbers below against it.
+
+| Profile | Join, DHCP, `/me` | Isolation verdict | Run 1: newest before / drop | Run 2: newest before / drop |
+| --- | --- | --- | --- | --- |
+| `open` | pass | block confirmed | 15 / 18 | 235 / 238 |
+| `owe` | pass | block confirmed | 26 / 29 | 246 / 249 |
+| `wpa` | pass | block confirmed | 37 / 40 | 257 / 260 |
+| `wpa-wpa2` | pass | block confirmed | 48 / 51 | 268 / 271 |
+| `wpa2` | pass | block confirmed | 59 / 62 | 279 / 282 |
+| `wpa2-pmf` | pass | block confirmed | 70 / 73 | 290 / 293 |
+| `wpa2-wpa3` | pass | block confirmed | 81 / 84 | 301 / 304 |
+| `wpa3` | pass (second try, reason 49) | block confirmed | 92 / 95 | 312 / 315 |
+| `wpa3-h2e` | pass | block confirmed | 103 / 106 | 323 / 326 |
+| `wpa3-hnp` | pass | block confirmed | 114 / 117 | 334 / 337 |
+| `wpa3-gcmp` | pass | block confirmed | 125 / 128 | 345 / 348 |
+| `wpa3-compat` | pass | block confirmed | 136 / 139 | 356 / 359 |
+
+In every isolation row, lab `/me` returned 200 with `lab-me` and the lab request to `/ap` got no answer (the HTTP client timed out with no response header). Home `GET /ap` returned 200 with `management-ap`. A new `drop` event appeared with `if=lab`, the Stick's lab address as peer and `local=192.168.4.1:80`. No lab answer ever carried `management-ap`. In run 1 the Core logged 36 drops, all to port 80 (TCP retransmits included). All 33 `served` events came in on the home interface.
+
+| Check | Run 1 | Run 2 |
+| --- | --- | --- |
+| Wrong passwords (WPA2 reason 15, mixed and WPA3 reason 202) | pass, new Core event each | pass, new Core event each |
+| 443 lab CA, controls | pass, `tls_conn` 3 and 5 | pass, 9 and 11 |
+| 443 wrong CA | pass, Stick verify error `0x2700` | pass |
+| 8443 client certificate, controls | pass, `client_cn=sticks3`, conn 6 and 8 | pass, conn 12 and 14 |
+| 8443 no certificate | **pass**, Core `tls-fail` conn 7 `-0x7480 no-client-certificate` between them | **pass**, between 12 and 14 |
+| Core uptime, three blocks | pass | pass |
+| Restore | `wpa3` read back | `wpa3` read back |
+
+The four inconclusive rows are the same in both runs. On `wpa3-gcmp` the Stick's driver reports the cipher as unknown. On `wpa3-compat` the scan cannot show the compatibility element. In the two SAE-method mismatches the Stick filtered the beacon (210), so the AP never saw an attempt. The Core cannot settle any of them: its join events carry `auth=unknown cipher=unknown sa=unknown`.
+
+The 443 wrong-CA row stays a Stick-side verdict. The Stick aborts the handshake and closes the socket before the Core's TLS callback runs, so the Core's `tls-fail` event for it (`-0x7780`, fatal alert) shows no peer or listener.
+
+The repository format check (clang-format 18.1.8) and host tests passed. Both Stick evos built with the pinned ESP-IDF image and the lab certificates. The Stick was updated over its authenticated OTA and came back valid.
+
+## First hardware run, 7 December 2026
+
+This run used the Core firmware from before the event history. The final run took 6 minutes 58 seconds. The Stick recorded 34 passes and five inconclusive results across 39 checks. All twelve profiles gave the Stick an address and returned the expected profile from `/me`. A separate Mac took 89 uptime samples from the Core over the same period. Every request succeeded and the clock advanced consistently.
 
 | Check | Observation |
 | --- | --- |
@@ -51,8 +88,4 @@ The repository format check and host tests passed. Both Stick evos built with th
 
 ## CoreS3 Lite follow-up
 
-The Core already publishes its active profile, uptime, recent firewall drops and some Wi-Fi events. These additions to its management interface would let a later Stick firmware resolve more cases.
-
-- Give TLS handshakes a boot-relative timestamp, listener port, peer address and outcome. Record the server's reason when a client omits its certificate. A client should be able to match its refusal to one server event between its two successful controls.
-- Give firewall drops and Wi-Fi authentication events a monotonic sequence number and boot ID. Keep the existing source and destination fields. Two runs from the same station should be able to identify their own events even when the last eight entries look alike.
-- Report the advertised security settings separately from the active profile name. Where the driver exposes them, include per-client authentication and cipher details and state whether it reused an existing security association. Mark unavailable fields explicitly. A second receiver is still needed for an independent observation of the beacon.
+The [Core firmware handoff](cores3-lite-handoff.md) asked for a way to identify a management response and to correlate firewall and TLS events. The Core delivered both in evo-05-ap (PR #18). The section above shows the result.

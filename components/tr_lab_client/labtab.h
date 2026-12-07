@@ -81,6 +81,7 @@ typedef struct {
     int err;            // esp-tls / mbedTLS error when it failed (0: none)
     uint32_t flags;     // certificate verify flags (mbedTLS)
     char client_cn[24]; // what the AP saw as our certificate's name
+    char tls_conn[12];  // the AP's connection number, as in its tls-ok event (evo-05)
 } lab_tls_result_t;
 
 int lab_tls_case_count(void);

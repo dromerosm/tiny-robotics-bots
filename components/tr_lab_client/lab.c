@@ -15,6 +15,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include "esp_check.h"
 #include "esp_event.h"
 #include "esp_http_client.h"
@@ -198,12 +199,40 @@ static int ping(const esp_ip4_addr_t *to)
     return (int)replies;
 }
 
+// The CoreS3 Lite names what served an answer (evo-05-ap README, "Event history").
+static esp_err_t on_http(esp_http_client_event_t *e)
+{
+    lab_http_id_t *id = e->user_data;
+    if (id && e->event_id == HTTP_EVENT_ON_HEADER && e->header_key && e->header_value) {
+        if (!strcasecmp(e->header_key, "X-Lab-Resource")) {
+            strlcpy(id->resource, e->header_value, sizeof(id->resource));
+        } else if (!strcasecmp(e->header_key, "X-Lab-Event")) {
+            strlcpy(id->event, e->header_value, sizeof(id->event));
+        }
+    }
+    return ESP_OK;
+}
+
 // One HTTP request. Returns the status, or -1 if nothing answered. body may
 // be NULL.
 int lab_http(esp_http_client_method_t method, const char *url, bool token, char *body, size_t size)
 {
-    const esp_http_client_config_t cfg = {
-        .url = url, .method = method, .timeout_ms = HTTP_MS, .disable_auto_redirect = true};
+    return lab_http_id(method, url, token, body, size, NULL);
+}
+
+// The same, and the answer's X-Lab-Resource and X-Lab-Event in *id (may be NULL).
+int lab_http_id(esp_http_client_method_t method, const char *url, bool token, char *body,
+                size_t size, lab_http_id_t *id)
+{
+    if (id) {
+        memset(id, 0, sizeof(*id));
+    }
+    const esp_http_client_config_t cfg = {.url = url,
+                                          .method = method,
+                                          .timeout_ms = HTTP_MS,
+                                          .disable_auto_redirect = true,
+                                          .event_handler = on_http,
+                                          .user_data = id};
     esp_http_client_handle_t c = esp_http_client_init(&cfg);
     if (!c) {
         return -1;
@@ -518,6 +547,7 @@ void lab_tls_request(const lab_tls_case_t *c, lab_tls_result_t *r)
         if (text && sscanf(body, "HTTP/%*d.%*d %d", &r->http_status) == 1) {
             lab_parse_value(text + 4, "transport", r->transport, sizeof(r->transport));
             lab_parse_value(text + 4, "client_cn", r->client_cn, sizeof(r->client_cn));
+            lab_parse_value(text + 4, "tls_conn", r->tls_conn, sizeof(r->tls_conn));
         }
     } else {
         esp_tls_error_handle_t e = NULL;
