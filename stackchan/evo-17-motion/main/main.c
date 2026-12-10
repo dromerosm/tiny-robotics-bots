@@ -16,14 +16,18 @@
 //   echo canceller works (talk.c). The head stays where it was: on you;
 // - when it ends, the echo canceller rests and following starts again.
 //
-// The rest is 14-record. A touch on the head starts a talk with GPT-Live,
-// and another one ends it. So does POST /talk?start=1 or stop=1. A talk ends
-// by itself after 5 minutes. Tap the right eye to record the room (rec.c),
-// and tap it again to stop. No talk while it records.
+// The rest is 14-record. Tap the mouth on the screen to start a talk with
+// GPT-Live, and tap it again to end it. So does POST /talk?start=1 or
+// stop=1. A talk ends by itself after 5 minutes. Tap the right eye to record
+// the room (rec.c), and tap it again to stop. No talk while it records.
+//
+// A touch on the head only changes the face: happy eyes (^ ^) for 1.5 s.
 //
 // The face's color: white off, yellow while a talk connects, blue while the
 // robot listens, red while it records, orange if the uploads fall behind,
-// pale red while the last pieces go up.
+// pale red while the last pieces go up. The 12 side LEDs say where the talk
+// is too: yellow, one more LED on each side every 200 ms, while it connects;
+// all blue while the robot listens; off with no talk.
 //
 //   GET  /face                  the screen, the talk, the recording and the
 //                               finder, in short. The page at /app makes
@@ -53,9 +57,10 @@
 // long as the stick's KEY1 is held. Not during a talk or a recording, and
 // not while the camera view is open.
 //
-// Tap the mouth on the screen: the status screen (tr_screen), one section per
-// page: battery, robot, network (with the update token), touch and motion,
-// and the room. PREV and NEXT change the section, X closes it.
+// Hold a hand right in front of the camera (the proximity sensor) for 1 s:
+// the status screen (tr_screen), one section per page: battery, robot,
+// network (with the update token), touch and motion, and the room. PREV and
+// NEXT change the section. X closes it, and so does the hand again.
 //
 // The robot does not sleep by itself (tr_sleep_set_after(0)), but "Sleep
 // now" on the page, or POST /sleep?now=1, works: the finder, the camera, the
@@ -94,7 +99,9 @@
 #define BEHIND       TR_LCD_RGB(255, 120, 0)   // orange: it records, but the uploads fall behind
 #define UPLOADING    TR_LCD_RGB(255, 140, 140) // pale red: stopped, still uploading
 #define BRIGHTNESS   20                        // screen backlight, in %
-#define TOUCH_GAP_US (3 * 1000 * 1000)
+#define HAPPY_US     (1500 * 1000)             // happy eyes after a touch on the head
+#define NEAR_HOLD_US (1000 * 1000)             // a hand this long in front: the status screen
+#define LED_STEP_US  (200 * 1000)              // one more LED each step while a talk connects
 #define EYE_FOLLOW_X 40.0f // pixels the eyes and mouth move with the face at the frame's edge
 #define EYE_FOLLOW_Y 25.0f
 
@@ -109,6 +116,7 @@ static volatile bool follow = true; // POST /face?follow=0 stops the finder
 typedef struct {
     int dx, dy; // the eyes and mouth look at the face the head follows
     bool closed;
+    bool happy; // after a touch on the head: eyes like ^ ^
     uint16_t color;
     int mouth; // extra mouth height in pixels, while the robot speaks
 } face_t;
@@ -121,6 +129,13 @@ static uint16_t face_pixel(int x, int y, void *ctx)
         const int cx = (i ? 225 : 95) + f->dx, cy = 95 + f->dy;
         if (f->closed) {
             if (abs(x - cx) <= 18 && abs(y - cy) <= 3) {
+                return f->color;
+            }
+        } else if (f->happy) {
+            // The top half of a ring, 5 pixels thick, a little lower than
+            // the round eye.
+            const int d2 = (x - cx) * (x - cx) + (y - cy - 6) * (y - cy - 6);
+            if (y <= cy + 6 && d2 <= 18 * 18 && d2 >= 13 * 13) {
                 return f->color;
             }
         } else if ((x - cx) * (x - cx) + (y - cy) * (y - cy) <= 16 * 16) {
@@ -152,6 +167,49 @@ static bool on_mouth(int x, int y)
     return x >= 90 && x < 230 && y >= 135 && y < 200;
 }
 
+// The side LEDs say where the talk is: off, connecting (yellow, filling up
+// from one LED to six on each side, again and again) or listening (blue).
+// Only a change goes over I2C. With a battery under 3.6 V tr_led_show()
+// refuses, and the LEDs stay off.
+static void leds_step(int64_t now, bool off)
+{
+    static int shown = -1; // 0 off, 1 to 6 yellow LEDs on each side, 7 all blue
+    static int64_t next_step;
+    int want = 0;
+    if (off) {
+        want = 0;
+    } else if (talk_live()) {
+        want = 7;
+    } else if (talk_active()) {
+        if (shown < 1 || shown > 6) {
+            want = 1;
+            next_step = now + LED_STEP_US;
+        } else if (now >= next_step) {
+            want = shown % 6 + 1;
+            next_step = now + LED_STEP_US;
+        } else {
+            want = shown;
+        }
+    }
+    if (want == shown) {
+        return;
+    }
+    for (int i = 0; i < TR_LED_COUNT / 2; i++) {
+        uint8_t r = 0, g = 0, b = 0;
+        if (want == 7) {
+            g = 40, b = 120;
+        } else if (i < want) {
+            r = 120, g = 90;
+        }
+        // 0 to 5 on the left and 6 to 11 on the right: both fill the same way.
+        tr_led_set(i, r, g, b);
+        tr_led_set(i + TR_LED_COUNT / 2, r, g, b);
+    }
+    // One try per change: a low battery refuses every time, so no retry.
+    tr_led_show();
+    shown = want;
+}
+
 static void face_task(void *arg)
 {
     const bool screen = tr_lcd_init() == ESP_OK;
@@ -164,7 +222,7 @@ static void face_task(void *arg)
     bool was_down = false;
     int tap_x = 0, tap_y = 0;
     float mouth = 0, eye_x = 0, eye_y = 0;
-    int64_t touch_ok_at = 0;
+    int64_t touch_ok_at = 0, happy_end = 0, near_since = 0;
     TickType_t wake = xTaskGetTickCount();
 
     for (;;) {
@@ -173,6 +231,7 @@ static void face_task(void *arg)
         // face again. The touch that wakes the robot does nothing else.
         if (tr_sleep_asleep()) {
             track_show(false); // the camera view closes too
+            leds_step(0, true);
             tr_sleep_wait_awake();
             open = VIEW_FACE;
             was_down = false;
@@ -189,30 +248,26 @@ static void face_task(void *arg)
         const bool near = light_near();
         if (near && !near_was) {
             events_note('N');
+            near_since = now;
         } else if (!near && near_was) {
             // The hand goes away: the frames with it and without it differ,
             // but that is not movement in the room.
             track_settle(now);
         }
         near_was = near;
-
-        // A touch on the head starts or ends a talk. One stroke gives many
-        // touches (12 in a second), so after each one the next TOUCH_GAP_US
-        // do nothing.
-        if (tr_head_touch() && now >= touch_ok_at) {
-            touch_ok_at = now + TOUCH_GAP_US;
-            if (rec_active()) {
-                ESP_LOGI("face", "head touch: recording, no talk");
-            } else if (talk_live()) {
-                ESP_LOGI("face", "head touch: end the talk");
-                talk_close();
-            } else if (talk_active()) {
-                ESP_LOGI("face", "head touch: still connecting, the talk stays");
-            } else {
-                ESP_LOGI("face", "head touch: start a talk");
-                talk_open();
-            }
+        // A hand held in front for NEAR_HOLD_US opens or closes the status
+        // screen, once: it must go away before it counts again.
+        const bool hand = near && near_since && now - near_since >= NEAR_HOLD_US;
+        if (hand) {
+            near_since = 0;
         }
+
+        // A touch on the head only changes the face: happy eyes. One stroke
+        // gives many touches (12 in a second); each one makes them last.
+        if (tr_head_touch() && now >= touch_ok_at) {
+            happy_end = now + HAPPY_US;
+        }
+        leds_step(now, false);
 
         // The head follows a face, but not during a talk or a recording.
         // The camera runs while the head follows, or the camera view is
@@ -291,9 +346,25 @@ static void face_task(void *arg)
                 rec_start();
             }
         } else if (tap && open == VIEW_FACE && on_mouth(tap_x, tap_y)) {
+            if (rec_active()) {
+                ESP_LOGI("face", "mouth: recording, no talk");
+            } else if (talk_live()) {
+                ESP_LOGI("face", "mouth: end the talk");
+                talk_close();
+            } else if (talk_active()) {
+                ESP_LOGI("face", "mouth: still connecting, the talk stays");
+            } else {
+                ESP_LOGI("face", "mouth: start a talk");
+                talk_open();
+            }
+        } else if (hand && open == VIEW_FACE) {
+            ESP_LOGI("face", "hand in front: status screen");
             open = VIEW_STATUS;
             tr_status_open();
             next_update = now + 1000000;
+        } else if (hand && open == VIEW_STATUS) {
+            open = VIEW_FACE;
+            drawn.mouth = -1; // draw the face again
         } else if (tap && open == VIEW_STATUS) {
             if (tr_screen_on_bar(tap_y)) {
                 open = VIEW_FACE;
@@ -329,6 +400,7 @@ static void face_task(void *arg)
             .dy = (int)lroundf(eye_y),
             // Something right in front of the camera: the eyes close.
             .closed = now < blink_end || near,
+            .happy = now < happy_end,
             .color = rec_behind()      ? BEHIND
                      : rec_listening() ? RECORDING
                      : rec_active()    ? UPLOADING
@@ -337,8 +409,9 @@ static void face_task(void *arg)
                                        : FG,
             .mouth = (int)lroundf(mouth) & ~1,
         };
-        if (screen && (f.dx != drawn.dx || f.dy != drawn.dy || f.closed != drawn.closed ||
-                       f.color != drawn.color || f.mouth != drawn.mouth)) {
+        if (screen &&
+            (f.dx != drawn.dx || f.dy != drawn.dy || f.closed != drawn.closed ||
+             f.happy != drawn.happy || f.color != drawn.color || f.mouth != drawn.mouth)) {
             tr_lcd_render(face_pixel, (void *)&f);
             drawn = f;
         }

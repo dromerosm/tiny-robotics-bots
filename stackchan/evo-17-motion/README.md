@@ -13,6 +13,23 @@ Faces far away are found more often than in 15. The face model shrinks each fram
 
 The radar from 15 is gone, and so is its tap above the eyes. Without the radar, the robot no longer turns on the 5 V of the Grove ports. Everything else is as in 15: talk, record, the camera view, the StickS3 remote, sleep, and the page at `http://stackchan.local/app`.
 
+### Controls
+
+The controls are not the same as in 15. Now each one does one thing:
+
+- **Tap the mouth** to start a talk. Tap it again to end it. In 15, a touch on the head did this.
+- **Touch the head** and the robot is happy: its eyes turn into `^ ^` for 1.5 s. Nothing else happens.
+- **Hold a hand in front of the camera** (1 to 2 cm) for 1 s to open the status screen. Do it again, or tap X, to close it. In 15, a tap on the mouth opened it.
+- **Tap the left eye** for the camera view, and **the right eye** to record, as in 15.
+
+The 12 side LEDs show the talk, like the face's color:
+
+- **Connecting:** yellow. One more LED lights on each side every 200 ms, then it starts again.
+- **Listening:** all blue, and they stay on.
+- **No talk:** off.
+
+The LEDs need USB power or a battery at 3.6 V or more. Below that they stay off.
+
 | | |
 | --- | --- |
 | **Robot** | StackChan (CoreS3, ESP32-S3) |
