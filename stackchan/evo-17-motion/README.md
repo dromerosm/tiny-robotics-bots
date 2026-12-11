@@ -92,6 +92,24 @@ The faces were 33 to 51 pixels wide in the frame, with scores of 0.69 to 1.0. It
 
 **Fewer frames per second, for less noise: not used.** In a dim room the camera already exposes each frame as long as it can (480 lines) and then adds gain, which is noise. With the frame made longer (10 frames per second, up to 960 lines, through `POST /cam`), the camera did use the longer time. But the noise stayed the same: 0.36 and 0.37 at 10 frames per second, 0.36 and 0.36 at 20. The light in the room changed during the test, so the contrast numbers do not compare. With no gain, and frames twice as old while the head follows a face, it stays at 20. **More light** helps the most, for the noise and for faces far away.
 
+### Another face model and a bigger data cache: not used
+
+On 2026-12-11 we tried the other face model in the package, ESPDet-Pico at 224 x 224. It has one step, not two. A test build could change the model while it ran, with `POST /face?model=msr|pico`. Espressif gives 137 ms for a find on its own board, and a better score on its test set: 0.50 against 0.37.
+
+The time of one find, on the robot:
+
+| | Data cache of 32 KB (as now) | Data cache of 64 KB |
+| --- | --- | --- |
+| MSR + MNP, no face | 94 to 95 ms | 87 to 90 ms |
+| ESPDet-Pico | 401 to 405 ms, no face | 357 ms, with a face |
+| Internal RAM free once the camera and MSR + MNP are up | 24 to 27 KB | 5 KB (biggest block 1 KB) |
+
+- **ESPDet-Pico is 4 times slower here.** It gives 2 finds per second at most, and following needs about 12. It did find a face 65 pixels wide, with scores of 0.89 to 0.91. A face 3 m away was not tried. The app grows from 2.06 to 2.68 MB, and `face-req.yml` needs five more operations: Add, MaxPool, RequantizeLinear, Resize and Split.
+- **The 64 KB data cache** (`CONFIG_ESP32S3_DATA_CACHE_64KB`, with lines of 32 bytes) is what Espressif's timings use. The camera's frames stayed good: 19.9 frames per second, contrast 22. But a find was only 7 % faster with MSR + MNP and 11 % with ESPDet-Pico, and the internal RAM free fell from 24 to 5 KB. A talk needs that RAM.
+- **Each number comes from one short test,** in a dim room (1.2 lux at the sensor). The ESPDet-Pico times were taken with the camera view open.
+
+The test build also froze the screen. It loaded a model while the camera view was drawing, and two sends to the screen failed. The fault was in `tr_lcd.c`: after a send that failed, the screen waited for ever. Pull request 25 fixes it.
+
 ## Smoother moves
 
 The head moved in jumps. The servos (SCS0009) move at one speed and stop hard: they have no ramp. And each follow move took 150 ms, while the next goal came about 180 ms later. So the head stopped and started about 5 times a second. Also, 19 % of the moves turned back, because the face's box moves about 2 degrees from frame to frame.
