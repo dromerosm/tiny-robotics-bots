@@ -171,7 +171,7 @@ On every push and pull request, CI:
 4. builds the evos the change touches, with the pinned ESP-IDF image,
 5. runs each of those evos that has a `smoke.env` in `esp-emu` and checks its output (it skips the chips esp-emu does not support).
 
-So CI stays fast for small changes. [`scripts/changed-evos.sh`](scripts/changed-evos.sh) picks the evos. A change inside one evo builds only that evo. A change to the docs builds nothing. A change to something shared (`components/`, `scripts/`, `tools.env`, the workflows) builds them all. A run started by hand from the Actions tab also builds them all, and so does every release.
+So CI stays fast for small changes. [`scripts/changed-evos.sh`](scripts/changed-evos.sh) picks the evos. A change inside one evo builds only that evo. A change to the docs builds nothing. A change to something shared (`components/`, `scripts/`, `tools.env`, the workflows) builds them all. Two scripts are left out, `format.sh` and `test-host.sh`: they check the source on every change, and no firmware comes from them. A run started by hand from the Actions tab also builds them all, and so does every release.
 
 Tagged releases (`v*`) publish every firmware image (`<device>-evo-NN-<function>-<chip>.bin`), the virtual parts (`.wasm`), [LICENSE](LICENSE), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and SHA-256 checksums on the [Releases](https://github.com/dromerosm/tiny-robotics-bots/releases) page.
 
