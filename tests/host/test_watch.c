@@ -85,6 +85,27 @@ static void test_what_stays_is_seen_for_a_while(void)
     CHECK(out.cells == 0, "then it is part of the picture");
 }
 
+// Looks far apart (1 per second): the frame before is still good to compare
+// with, if old_us allows it. With the default it is too old.
+static void test_looks_far_apart(void)
+{
+    start();
+    watch_out_t out;
+    watch_cfg_t cfg = watch_default;
+    cfg.old_us = 2400 * 1000;
+    for (int i = 0; i < 3; i++) {
+        now += 9 * STEP_US; // frame() adds one more
+        frame(&cfg, 60, 0, 0, 0, 0, &out);
+    }
+    CHECK(out.ref_t == now - 10 * STEP_US, "against the frame of 1 s before");
+    now += 9 * STEP_US;
+    frame(&cfg, 60, 20, 10, 40, 0, &out);
+    CHECK(out.cells == 16, "and movement shows");
+    now += 9 * STEP_US;
+    frame(&watch_default, 60, 20, 10, 40, 0, &out);
+    CHECK(out.ref_t == 0, "with the default, 1 s is too old");
+}
+
 // One frame with movement is noise. The second one, at the same place, is
 // movement.
 static void test_two_frames_agree(void)
@@ -215,6 +236,7 @@ int main(void)
 {
     printf("watch host tests\n");
     test_needs_an_older_frame();
+    test_looks_far_apart();
     test_what_stays_is_seen_for_a_while();
     test_two_frames_agree();
     test_one_frame_alone_is_noise();

@@ -6,6 +6,7 @@
 const watch_cfg_t watch_default = {
     .ref_us = 400 * 1000,
     .gap_us = 150 * 1000,
+    .old_us = 800 * 1000,
     .diff = 10,
     .min_cells = 6,
     .max_cells = WATCH_CELLS * 2 / 5,
@@ -38,13 +39,13 @@ uint8_t *watch_slot(watch_t *w)
 
 // The kept frame to compare with: the newest one that is ref_us old. If none
 // is, the oldest one, if it is gap_us old. Never one taken before not_before,
-// or more than 2 x ref_us ago (the frames stopped for a while). -1: none.
+// or more than old_us ago (the frames stopped for a while). -1: none.
 static int pick(const watch_t *w, const watch_cfg_t *cfg, int now, int64_t t, int64_t not_before)
 {
     int best = -1, oldest = -1;
     for (int i = 0; i < WATCH_KEEP; i++) {
         const int64_t at = w->t[i];
-        if (i == now || !at || at < not_before || at >= t || t - at > 2 * cfg->ref_us) {
+        if (i == now || !at || at < not_before || at >= t || t - at > cfg->old_us) {
             continue;
         }
         if (t - at >= cfg->ref_us && (best < 0 || at > w->t[best])) {

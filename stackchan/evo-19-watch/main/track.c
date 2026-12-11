@@ -334,6 +334,10 @@ static bool watch_frame(const camera_fb_t *fb, int64_t taken, watch_out_t *out)
     cfg.ref_us = watch_ref_ms * 1000LL;
     // If no frame is that old yet, one two looks old will do.
     cfg.gap_us = cfg.ref_us < 150000 ? cfg.ref_us : 150000;
+    // The last frame must always be young enough, however far apart the
+    // looks are (a look with a find takes longer than watch_ms).
+    const int64_t apart = cfg.ref_us + 2 * (watch_ms + SLOW_FIND_MS) * 1000LL;
+    cfg.old_us = apart > 2 * cfg.ref_us ? apart : 2 * cfg.ref_us;
     cfg.diff = motion_diff;
     cfg.min_cells = motion_min;
     cfg.max_cells = MOTION_MAX;
@@ -923,7 +927,12 @@ static int motion_step(int64_t now)
         }
         return 0;
     }
-    if (!fresh || following || t.n > 0 || now - t.moved > MOTION_FRESH_US) {
+    // The frames may count no more since the finder saw the movement (a
+    // hand in front of the camera went away, or the torque went off).
+    taskENTER_CRITICAL(&still_lock);
+    const int64_t not_before = still_at;
+    taskEXIT_CRITICAL(&still_lock);
+    if (!fresh || following || t.n > 0 || now - t.moved > MOTION_FRESH_US || t.moved < not_before) {
         return 0;
     }
     motion_last = t.cells;

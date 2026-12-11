@@ -35,6 +35,7 @@ extern "C" {
 typedef struct {
     int64_t ref_us; // compare with a frame this old (the newest one that is)
     int64_t gap_us; // if none is that old yet, the oldest one, if it is this old
+    int64_t old_us; // never one older than this (the frames stopped for a while)
     int diff;       // a cell changed if its brightness changed by more than this
     int min_cells;  // fewer changed cells: noise
     int max_cells;  // more: the whole picture changed (the light, the head)
