@@ -7,6 +7,7 @@ for test in tests/host/test_*.c; do
   name="$(basename "$test" .c)"
   case "$name" in
     test_pid)  extra="components/tr_pid/tr_pid.c" ; libs="-lm" ;;
+    test_aim)  extra="stackchan/evo-18-aim/main/aim.c" ; libs="-lm" ;;
     *)         extra="" ; libs="" ;;
   esac
   # shellcheck disable=SC2086
