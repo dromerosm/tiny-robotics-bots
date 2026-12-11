@@ -28,7 +28,8 @@ Each evo is one ESP-IDF project. It builds with `scripts/build.sh stackchan/<evo
 | [evo-15-follow-talk](evo-15-follow-talk) | Follows your face, then stops to talk or record. Takes head moves from the StickS3 | tested on robot | tr_ota, tr_board, tr_web, tr_remote |
 | [evo-16-servo-console](evo-16-servo-console) | The head servos from the serial console, with the real driver | tested on robot | tr_ota, tr_board |
 | [evo-17-motion](evo-17-motion) | 15-follow, but with no face the head turns toward movement, with help from the light and proximity sensor. A 2x zoom finds faces farther away. No radar | tested on robot | tr_ota, tr_board, tr_web, tr_remote |
-| [evo-18-aim](evo-18-aim) | 17-motion, but the head keeps to one face, smooths its place and aims at where it is now | **on the robot now** | tr_ota, tr_board, tr_web, tr_remote |
+| [evo-18-aim](evo-18-aim) | 17-motion, but the head keeps to one face, smooths its place and aims at where it is now | tested on robot | tr_ota, tr_board, tr_web, tr_remote |
+| [evo-19-watch](evo-19-watch) | 18-aim, but with no face it looks for movement 10 times per second, not 2, and turns only when 2 of the last 3 frames agree | **on the robot now** | tr_ota, tr_board, tr_web, tr_remote |
 | 17 | Removed (home project) | retired | |
 
 Status:
