@@ -11,6 +11,7 @@
 #include "esp_lcd_panel_io.h"
 #include "esp_lcd_panel_ops.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "font5x7.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -315,9 +316,25 @@ static inline uint16_t wire(uint16_t color)
 
 // Send w x h pixels from the band to (x, y). It returns at once: the band goes
 // out by DMA while the caller fills the other one.
+//
+// If the send fails, the band never goes out, so on_band_sent() never runs
+// for it: give the band back here. Without this, two failed sends left no
+// free band, and the next take_band() waited for ever: the screen and the
+// task that draws it stopped (2026-12-11, two SPI commands failed while a
+// face model loaded). That part of the screen keeps its old picture.
 static void send_band(int x, int y, int w, int h)
 {
-    esp_lcd_panel_draw_bitmap(panel, x, y, x + w, y + h, band);
+    const esp_err_t err = esp_lcd_panel_draw_bitmap(panel, x, y, x + w, y + h, band);
+    if (err != ESP_OK) {
+        xSemaphoreGive(band_free);
+        static int64_t next_log; // at most one line every 10 s
+        const int64_t now = esp_timer_get_time();
+        if (now >= next_log) {
+            next_log = now + 10 * 1000 * 1000;
+            ESP_LOGW(TAG, "a band was not sent (%s): that part of the screen is old",
+                     esp_err_to_name(err));
+        }
+    }
 }
 
 // Wait for a free band and make it the one to fill. The bands are sent in
