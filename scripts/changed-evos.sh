@@ -14,6 +14,8 @@
 #     workers/, tests/, parts/, the QEMU build in bala2-fire/emulator/ and a
 #     few repo files build nothing (CI checks parts/ and QEMU in their own
 #     steps, and tests/ in the host tests);
+#   - scripts/format.sh and scripts/test-host.sh build nothing: they check
+#     the source and run on every change, and no firmware comes from them;
 #   - anything else (scripts/, tools.env, the workflows...) is shared, so
 #     every evo is built.
 # With no base, an unknown base or the all-zero base of a new branch, every
@@ -48,6 +50,7 @@ $evo"
     *.png | *.jpg | *.jpeg | *.svg | *.gif | *.mov | *.mp4) continue ;;
     docs/* | */docs/* | accessories/* | tools/* | workers/* | tests/* | parts/*) continue ;;
     bala2-fire/emulator/*) continue ;;
+    scripts/format.sh | scripts/test-host.sh) continue ;;
     LICENSE | .gitignore | .editorconfig | .github/dependabot.yml) continue ;;
     .github/ISSUE_TEMPLATE/* | .github/PULL_REQUEST_TEMPLATE*) continue ;;
     *)
