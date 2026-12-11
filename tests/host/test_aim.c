@@ -144,6 +144,24 @@ static void test_a_much_bigger_face_takes_over(void)
     CHECK(fabsf(a.x[0] - 10) < 1e-3f, "now at the bigger face");
 }
 
+// The much bigger face comes and goes: finds with it take turns with finds
+// with no face at all. It is never there bigger_finds finds in a row, so it
+// does not take over.
+static void test_a_bigger_face_must_stay(void)
+{
+    aim_t a;
+    aim_reset(&a);
+    const aim_face_t first = {-10, 0, 40};
+    int64_t t = 1000000;
+    aim_update(&a, &aim_default, &first, 1, t);
+    for (int i = 0; i < 20; i++) {
+        const aim_face_t faces[] = {{10, 0, 90}, {-10, 0, 40}};
+        CHECK(aim_update(&a, &aim_default, faces, 2, t += STEP_US) == 1, "stays with its face");
+        CHECK(aim_update(&a, &aim_default, NULL, 0, t += STEP_US) == -1, "a find with no face");
+    }
+    CHECK(fabsf(a.x[0] + 10) < 1e-3f, "still at its own face");
+}
+
 // Our face is not found for two finds (it was in none of the boxes): the
 // head stays with it. After miss_finds, it takes the one that is there.
 static void test_misses(void)
@@ -186,6 +204,7 @@ int main(void)
     test_lead_and_rate_have_limits();
     test_keeps_its_face();
     test_a_much_bigger_face_takes_over();
+    test_a_bigger_face_must_stay();
     test_misses();
     test_lost_starts_again();
     if (failures) {

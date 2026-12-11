@@ -120,10 +120,10 @@ static const char *TAG = "track";
 
 // What the finder found last, for the face task.
 typedef struct {
-    uint32_t seq;  // one more for each find
-    int n, w, h;   // faces, and the frame size
+    uint32_t seq;               // one more for each find
+    int n, w, h;                // faces, and the frame size
     face_box_t boxes[FACE_MAX]; // the faces, biggest first
-    int64_t taken; // when the camera started the frame (esp_timer_get_time)
+    int64_t taken;              // when the camera started the frame (esp_timer_get_time)
     // Movement since the frame before, taken at prev_taken (0: none): the
     // cells that changed, and their center in frame pixels.
     int cells, mx, my;
@@ -809,8 +809,8 @@ static bool follow_step(int64_t now, bool move)
                 last_seen = now;
                 err_x = ex[k];
                 err_y = ey[k];
-                const bool turn = fabsf(to_x) > dead_out || fabsf(to_y) > dead_out || moving[0] ||
-                                  moving[1];
+                const bool turn =
+                    fabsf(to_x) > dead_out || fabsf(to_y) > dead_out || moving[0] || moving[1];
                 if (move && turn && !page_moved(now) && servos && power_for_moves(now) &&
                     tr_web_head_power() == ESP_OK) {
                     if (!powered) {
@@ -1183,10 +1183,9 @@ int track_status(char *text, size_t size)
         return at;
     }
     at += z;
-    const int m = snprintf(text + at, size - at,
-                           "aim: %s, alpha %.2f, beta %.2f, looks ahead %d ms at most\n",
-                           aim_on ? "on" : "off", aim_cfg.alpha, aim_cfg.beta,
-                           (int)(aim_lead_s * 1000));
+    const int m = snprintf(
+        text + at, size - at, "aim: %s, alpha %.2f, beta %.2f, looks ahead %d ms at most\n",
+        aim_on ? "on" : "off", aim_cfg.alpha, aim_cfg.beta, (int)(aim_lead_s * 1000));
     if (m < 0 || at + m >= (int)size) {
         return at;
     }

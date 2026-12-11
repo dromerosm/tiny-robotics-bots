@@ -56,6 +56,7 @@ int aim_update(aim_t *a, const aim_cfg_t *cfg, const aim_face_t *faces, int n, i
     if (n <= 0) {
         if (a->on) {
             a->misses++;
+            a->bigger = 0; // "in a row" means with our face in each find
         }
         return -1;
     }
@@ -80,6 +81,7 @@ int aim_update(aim_t *a, const aim_cfg_t *cfg, const aim_face_t *faces, int n, i
     }
     if (near_d > cfg->gate_deg + cfg->gate_rate * dt) {
         // None of them is ours. After a few such finds, take the biggest.
+        a->bigger = 0;
         if (++a->misses >= cfg->miss_finds) {
             const int i = biggest(faces, n);
             return start(a, &faces[i], i, t);
