@@ -386,14 +386,18 @@ int tr_head_touch(void)
         tr_sleep_touch(1, false);
         return 0;
     }
-    static int before;
+    // The first read only says where the zones rest: against 0, a zone that
+    // rests at a level looked like a touch at every start.
+    static int before = -1;
     uint8_t v = 0;
     xSemaphoreTake(lock, portMAX_DELAY);
     const bool ok = rd(HEAD_TOUCH, 0x10, &v, 1) == ESP_OK;
     xSemaphoreGive(lock);
     const int now = ok ? v & 0x3F : 0;
-    const bool rise = head_rise(now, before);
-    before = now;
+    const bool rise = before >= 0 && head_rise(now, before);
+    if (ok || before >= 0) {
+        before = now;
+    }
     return tr_sleep_touch(1, rise) ? now : 0;
 }
 
