@@ -263,6 +263,11 @@ esp_err_t tr_sleep_wake(void);
 esp_err_t tr_sleep_now(uint32_t steps);
 // Seconds with no touch before it sleeps. 0 turns sleep off.
 void tr_sleep_set_after(int seconds);
+// Only the head touch wakes the robot (off at start: the screen wakes it too).
+// With it on, the screen's touch chip (FT6336) hibernates while the robot
+// sleeps, about 4 mA less, and a reset starts it again on wake: the screen
+// answers touches again about 0.3 s later.
+void tr_sleep_head_only(bool on);
 // fn(true) runs before the robot sleeps, fn(false) after it wakes, in the
 // sleep task. Up to 4.
 typedef void (*tr_sleep_fn)(bool going_to_sleep);

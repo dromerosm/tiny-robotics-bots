@@ -118,11 +118,12 @@ if (tr_power_read(&p) == ESP_OK) { ... } // the power chip as numbers: %, USB, v
 
 ## Sleep
 
-`tr_sleep_start()` starts one small task (3 KB of stack). [tr_web](../tr_web) calls it, so every example that runs on the robot sleeps. Every 100 ms the task checks the touch (when no example did), once a second it reads the battery and the USB power, and it puts the robot to sleep or wakes it.
+`tr_sleep_start()` starts one small task (3 KB of stack). [tr_web](../tr_web) calls it, so every example that runs on the robot sleeps. Every 100 ms (300 ms while asleep) the task checks the touch (when no example did), once a second it reads the battery and the USB power, and it puts the robot to sleep or wakes it.
 
 - **When:** after `CONFIG_TR_SLEEP_AFTER_S` seconds (60) with no activity, and only on battery. With USB power it never sleeps, and plugging USB in wakes it. `POST /sleep?after=N` changes the time until the next restart, and `0` turns sleep off.
 - **Activity:** a touch on the screen or the head, a request that changes something (`POST /head`, `/leds`, `/face`), and a screen the example keeps open (`tr_sleep_activity()`). Reading the page (`GET`) is not activity, so an open page does not keep the robot awake.
 - **Wake:** a touch on the screen or the head, `POST /sleep?wake=1`, a request that needs the screen or the head, or USB power. The touch that wakes the robot is not passed to the example (`tr_touch_read()` hides it until the finger lets go), so it does not open a screen by mistake.
+- **Only the head:** after `tr_sleep_head_only(true)` the screen does not wake the robot. Its touch chip (FT6336) hibernates while the robot sleeps (`0xA5` = 3), and a reset (AW9523 P0_0) starts it again on wake; it answers again about 0.3 s later. Used in [20-sleep](../../stackchan/evo-20-sleep).
 - **Head touch:** only a zone that gets stronger counts. A hand that stays on the head (or a zone that stays high) does not keep the robot awake.
 
 What goes off, in this order (wake does the opposite):

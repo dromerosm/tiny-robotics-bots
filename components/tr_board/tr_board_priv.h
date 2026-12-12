@@ -16,4 +16,6 @@ void tr_tof_release(void);
 
 // The sleep steps of tr_sensors and tr_cam. Called from the sleep task.
 void tr_sensors_sleep(bool asleep, bool camera, bool motion);
+// The screen's touch chip: hibernate (asleep), or reset it so it runs again.
+void tr_touch_sleep(bool asleep);
 esp_err_t tr_cam_power_off(void);
