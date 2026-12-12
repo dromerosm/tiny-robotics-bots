@@ -48,6 +48,7 @@
 //                              sets it back to 21 when it ends)
 //   POST /talk?nlp=0|1|2        how hard the AEC cuts what is left of the echo
 #include "talk.h"
+#include "rec.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -335,8 +336,8 @@ static void audio_task(void *arg)
             t_io = 0;
             window = now;
         }
-        if (state == T_OPEN) {
-            tr_sleep_activity(); // a talk keeps the robot awake
+        if (state == T_OPEN || rec_active()) {
+            tr_sleep_activity(); // a talk or a recording keeps the robot awake
         }
     }
 }

@@ -38,7 +38,7 @@ No task was busy and no chip was left on, so it had to be the radio. The StickS3
 
 | What | How |
 | --- | --- |
-| Sleep after 2 minutes with no face | `tr_sleep_set_after(120)`, and the finder calls `tr_sleep_activity()` for each find with a face. A touch, a talk and a recording count too. Movement with no face does not |
+| Sleep after 2 minutes with no face | `tr_sleep_set_after(120)`, and the finder calls `tr_sleep_activity()` for each find with a face. A touch counts too, and a talk or a recording keeps the robot awake for as long as it runs. Movement with no face does not |
 | Only on battery | As before ([tr_board](../../components/tr_board#sleep)): with USB power the robot never sleeps |
 | The radio sleeps between beacons | A sleep hook calls `esp_now_set_wake_window(0)` before the robot sleeps, and sets it back to the largest window when it wakes (`remote_sleep()` in `remote.c`). Asleep, the robot does not hear the stick. The stick is for a robot that is awake |
 | Only the head wakes the robot | `tr_sleep_head_only(true)`: the screen's touch chip (FT6336) hibernates while the robot sleeps, and a reset starts it again on wake. The screen answers touches again about 0.3 s later |
