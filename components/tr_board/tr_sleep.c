@@ -20,6 +20,7 @@
 static const char *TAG = "tr_sleep";
 
 #define TICK_MS     100
+#define TICK_ASLEEP 300    // asleep: as often as the touch poll, so the CPU sleeps longer
 #define POLL_US     300000 // poll the touch ourselves if no example did for this long
 #define BATTERY_MAH 550    // StackChan's battery (M5Stack's docs)
 #define MAX_HOOKS   4
@@ -34,6 +35,8 @@ static volatile int after_s = CONFIG_TR_SLEEP_AFTER_S;
 static volatile uint32_t steps_asked = TR_SLEEP_ALL;
 static uint32_t steps_done;
 static bool screen_given_light = true;
+static volatile bool head_only;
+static bool touch_asleep;
 static float avg_ma; // above 0 while the battery discharges
 static volatile int minutes_left = -1;
 #if CONFIG_PM_ENABLE
@@ -84,6 +87,11 @@ void tr_sleep_set_after(int seconds)
 {
     after_s = seconds < 0 ? 0 : seconds;
     tr_sleep_activity();
+}
+
+void tr_sleep_head_only(bool on)
+{
+    head_only = on;
 }
 
 esp_err_t tr_sleep_add_hook(tr_sleep_fn fn)
@@ -167,6 +175,10 @@ static void go_to_sleep(uint32_t steps)
     }
     if (steps & TR_SLEEP_SCREEN) {
         tr_lcd_power(false);
+        if (head_only) {
+            touch_asleep = true;
+            tr_touch_sleep(true);
+        }
     }
     if (steps & (TR_SLEEP_CAMERA | TR_SLEEP_MOTION)) {
         tr_sensors_sleep(true, steps & TR_SLEEP_CAMERA, steps & TR_SLEEP_MOTION);
@@ -194,6 +206,10 @@ static void wake_up(void)
 #endif
     if (steps & (TR_SLEEP_CAMERA | TR_SLEEP_MOTION)) {
         tr_sensors_sleep(false, steps & TR_SLEEP_CAMERA, steps & TR_SLEEP_MOTION);
+    }
+    if (touch_asleep) {
+        touch_asleep = false;
+        tr_touch_sleep(false);
     }
     if (steps & TR_SLEEP_SCREEN) {
         tr_lcd_power(true);
@@ -226,7 +242,7 @@ static void sleep_task(void *arg)
         // Check the touch ourselves when no example does: always while
         // asleep (the examples wait), and in examples without a screen.
         int x, y;
-        if (now - last_poll[0] >= POLL_US) {
+        if (now - last_poll[0] >= POLL_US && !touch_asleep) {
             tr_touch_read(&x, &y);
         }
         if (now - last_poll[1] >= POLL_US) {
@@ -248,7 +264,7 @@ static void sleep_task(void *arg)
             }
         }
         // Wait for the next tick, or less if someone asks to wake or sleep.
-        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(TICK_MS));
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(asleep ? TICK_ASLEEP : TICK_MS));
     }
 }
 

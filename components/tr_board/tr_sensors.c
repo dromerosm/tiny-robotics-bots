@@ -16,6 +16,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "esp_timer.h"
 #include "tr_board.h"
 #include "tr_board_priv.h"
 
@@ -345,13 +346,43 @@ void tr_sensors_status(char *text, size_t size)
     xSemaphoreGive(lock);
 }
 
+// The FT6336 in hibernate (0xA5 = 3) uses about 55 uA, not 4 mA, and does not
+// answer on I2C. Only a reset wakes it (AW9523 P0_0), and it needs about
+// 300 ms after it before it answers.
+static volatile bool touch_off;
+static volatile int64_t touch_ready_at;
+static bool polling;
+
+void tr_touch_sleep(bool asleep)
+{
+    if (!lock || !dev[SCREEN_TOUCH] || asleep == touch_off) {
+        return;
+    }
+    if (asleep) {
+        touch_off = true;
+        xSemaphoreTake(lock, portMAX_DELAY);
+        wr(SCREEN_TOUCH, 0xA5, 0x03);
+        xSemaphoreGive(lock);
+        return;
+    }
+    tr_board_aw9523_off(0x01, 0);
+    vTaskDelay(pdMS_TO_TICKS(10));
+    tr_board_aw9523_on(0x01, 0);
+    polling = false; // the reset lost the polling mode: set it again
+    touch_ready_at = esp_timer_get_time() + 300000;
+    touch_off = false;
+}
+
 bool tr_touch_read(int *x, int *y)
 {
     if (!lock || !dev[SCREEN_TOUCH]) {
         tr_sleep_touch(0, false);
         return false;
     }
-    static bool polling;
+    if (touch_off || esp_timer_get_time() < touch_ready_at) {
+        tr_sleep_touch(0, false); // hibernating, or still starting after its reset
+        return false;
+    }
     uint8_t b[5];
     xSemaphoreTake(lock, portMAX_DELAY);
     const bool ok = rd(SCREEN_TOUCH, 0x02, b, 5) == ESP_OK;
