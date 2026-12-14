@@ -39,4 +39,12 @@ Status:
 - **on the robot now:** what the robot runs today (checked on 2026-12-11).
 - **retired:** no longer here. The code is in the git history.
 
+## Benches
+
+A bench compares two ways of doing the same thing on the same robot. It builds like an evo: `scripts/build.sh stackchan/<bench>`.
+
+| Bench | What it compares | Status |
+| --- | --- | --- |
+| [bench-01-official](bench-01-official) | Our face following and our look for people against M5Stack's own: the UiFlow2 face tracking example and the factory firmware's idle moves | simulation only. Not tried on the robot |
+
 The shared code is in [components/](../components). [workers/talk-key](../workers/talk-key) serves evo-12 to evo-15 and evo-17, and [workers/rec](../workers/rec) serves evo-14, evo-15 and evo-17.

@@ -9,6 +9,7 @@ for test in tests/host/test_*.c; do
     test_pid)  extra="components/tr_pid/tr_pid.c" ; libs="-lm" ;;
     test_aim)  extra="stackchan/evo-18-aim/main/aim.c" ; libs="-lm" ;;
     test_watch) extra="stackchan/evo-19-watch/main/watch.c" ; libs="-lm" ;;
+    test_bench) extra="stackchan/bench-01-official/main/official.c stackchan/bench-01-official/main/follow.c" ; libs="-lm" ;;
     *)         extra="" ; libs="" ;;
   esac
   # shellcheck disable=SC2086

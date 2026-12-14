@@ -7,7 +7,7 @@
 # CI uses it so that a small change does not build all the evos:
 #   - text (*.md) builds nothing, wherever it is: no firmware embeds it;
 #   - a file inside <device>/evo-*/ builds that evo only, pictures too (an
-#     evo can embed them);
+#     evo can embed them). The same for a bench, <device>/bench-*/;
 #   - a file inside components/ builds every evo, pictures too: tr_ota
 #     embeds favicon.svg and apple-touch-icon.png in the firmware;
 #   - other pictures (*.png, *.jpg, *.svg...), docs/, accessories/, tools/,
@@ -42,7 +42,7 @@ for f in $files; do
     components/*)
         exec scripts/list-examples.sh
         ;;
-    */evo-*/*)
+    */evo-*/* | */bench-*/*)
         evo="$(echo "$f" | cut -d/ -f1-2)"
         [ -f "$evo/sdkconfig.defaults" ] && evos="$evos
 $evo"
