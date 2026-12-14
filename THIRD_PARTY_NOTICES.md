@@ -24,6 +24,8 @@ We also read other code to learn the registers and the start-up steps, and wrote
 - [StackChan-BSP](https://github.com/m5stack/StackChan-BSP): Copyright (c) 2026 M5Stack Technology CO LTD. Head touch and servos (`tr_board`).
 - [M5Bala2](https://github.com/m5stack/M5Bala2): Copyright (c) 2026 M5Stack Technology CO LTD. The balancing app that `06-balance` started from.
 - [xiaozhi-esp32](https://github.com/78/xiaozhi-esp32): Copyright (c) 2025 Shenzhen Xinzhi Future Technology Co., Ltd. and Project Contributors. Audio setup (`tr_audio.c`).
+- [uiflow-micropython](https://github.com/m5stack/uiflow-micropython): Copyright (c) 2023 M5Stack. The follow rule of its StackChan face tracking example, written again in C to compare it with ours (`stackchan/bench-01-official/main/official.c`).
+- [StackChan](https://github.com/m5stack/StackChan): Copyright (c) 2026 M5Stack Technology CO LTD. The idle head moves of the factory firmware, written again in C for the same comparison (`official.c`).
 
 ## Libraries built into the images
 
