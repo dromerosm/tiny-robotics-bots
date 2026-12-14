@@ -98,9 +98,12 @@ On 2026-12-11 and 2026-12-12:
 - With a face in front, the time left stayed at 120 s.
 - The numbers above, and the talk.
 
+On 2026-12-14:
+
+- A touch on the head woke the sleeping robot.
+
 Not checked yet:
 
-- **The head touch.** Nobody touched the head of the sleeping robot with this evo. The same code woke it in the evos before.
 - **The screen and the stick after a wake.** The screen's touch chip starts again from a reset, and the robot listens for the stick again. Neither was tried.
 - **A recording.** It sends more over Wi-Fi, and for longer, than a talk.
 
