@@ -74,20 +74,40 @@ def measure(start, end, rows):
         for r in rows
         if r["event"] == "move" and r["axis"] == "yaw"
     ]
+    # A new move often comes before the last one ends (ours: every 83 ms,
+    # for moves of 250 ms or more). So the head is followed along each move
+    # in a straight line, up to the moment the next one takes over. Only
+    # that part counts as travel. The first move starts where the record
+    # says; after that, where this model has the head. Both follow rules are
+    # measured the same way: ours records where the servo was, M5Stack's
+    # rule records its last goal.
     backs = stops = counted = 0
     last_dir = 0
     travel = 0.0
+    seg_start = seg_goal = None  # the move that is going on
+    seg_ms = seg_dur = 0
+
+    def head_at(ms):
+        if seg_dur <= 0 or ms >= seg_ms + seg_dur:
+            return seg_goal
+        return seg_start + (seg_goal - seg_start) * (ms - seg_ms) / seg_dur
+
     for i, (ms, frm, goal, dur) in enumerate(yaw):
-        travel += abs(goal - frm)
+        here = frm if seg_start is None else head_at(ms)
+        if seg_start is not None:
+            travel += abs(here - seg_start)
         if i and ms - (yaw[i - 1][0] + yaw[i - 1][3]) > STOP_GAP_MS:
             stops += 1
-        if abs(goal - frm) < SMALL_DEG:
+        seg_start, seg_goal, seg_ms, seg_dur = here, goal, ms, dur
+        if abs(goal - here) < SMALL_DEG:
             continue
-        direction = 1 if goal > frm else -1
+        direction = 1 if goal > here else -1
         counted += 1
         if last_dir and direction != last_dir:
             backs += 1
         last_dir = direction
+    if seg_start is not None:
+        travel += abs(head_at(t1) - seg_start)  # the last move, up to the end of the run
     out["yaw_moves"] = len(yaw)
     out["yaw_travel"] = travel
     out["stops"] = stops

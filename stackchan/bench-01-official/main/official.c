@@ -42,7 +42,8 @@ official_move_t official_face(official_t *o, float ex, float ey, float yaw_sign)
     o->pitch += OFFICIAL_SMOOTH * (y_target - o->pitch);
     o->neutral = false;
     o->lost = 0;
-    return (official_move_t){.move = true, .yaw = o->yaw, .pitch = o->pitch, .ms = OFFICIAL_MOVE_MS};
+    return (official_move_t){
+        .move = true, .yaw = o->yaw, .pitch = o->pitch, .ms = OFFICIAL_MOVE_MS};
 }
 
 //   lost_frame = lost_frame + 1

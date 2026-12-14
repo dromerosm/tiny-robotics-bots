@@ -466,17 +466,17 @@ static esp_err_t face_get(httpd_req_t *req)
     // mode the robot is in. "view:" is the screen now, also after a tap.
     static char text[1280];
     int n = snprintf(text, sizeof(text),
-                           "views: face status track\nview: %s\ntalk: %s\nrecording: %s\n"
-                           "following: %s\n",
-                           view_names[shown],
-                           talk_live()     ? "on, the robot listens"
-                           : talk_active() ? "connecting"
-                                           : "off",
-                           rec_behind()      ? "on, the uploads are behind"
-                           : rec_listening() ? "on"
-                           : rec_active()    ? "stopped, the last pieces go up"
-                                             : "off",
-                           follow ? "on" : "off");
+                     "views: face status track\nview: %s\ntalk: %s\nrecording: %s\n"
+                     "following: %s\n",
+                     view_names[shown],
+                     talk_live()     ? "on, the robot listens"
+                     : talk_active() ? "connecting"
+                                     : "off",
+                     rec_behind()      ? "on, the uploads are behind"
+                     : rec_listening() ? "on"
+                     : rec_active()    ? "stopped, the last pieces go up"
+                                       : "off",
+                     follow ? "on" : "off");
     n += track_bench_status(text + n, sizeof(text) - n);
     const int t = track_status(text + n, sizeof(text) - n);
     if (t >= 0 && n + t < (int)sizeof(text)) {

@@ -1520,6 +1520,5 @@ void track_bench(int follow, int search)
 int track_bench_status(char *text, size_t size)
 {
     return snprintf(text, size, "bench: follow %s, search %s; %d idle looks, %d moves home\n",
-                    follow_names[bench_follow], search_names[bench_search], idle_looks,
-                    home_moves);
+                    follow_names[bench_follow], search_names[bench_search], idle_looks, home_moves);
 }

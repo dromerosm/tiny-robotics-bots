@@ -202,7 +202,8 @@ static result_t run(const scene_t *sc, const setup_t *su)
             const bool seen = fabs(truth) <= SEEN_UP_TO;
             const float ex = (float)(truth + noise() * NOISE_DEG / HALF_VIEW);
             if (su->official) {
-                const official_move_t m = seen ? official_face(&off, ex, 0, 1) : official_no_face(&off);
+                const official_move_t m =
+                    seen ? official_face(&off, ex, 0, 1) : official_no_face(&off);
                 if (m.move) {
                     head_move(m.yaw, m.ms, now, counted);
                 }

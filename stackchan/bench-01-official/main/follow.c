@@ -23,8 +23,8 @@ int follow_move_ms(float degrees, int ms_per_deg, int min_ms, int max_ms)
 // before a move ended added that move again: the head went past the face,
 // mostly up and down.
 bool follow_plan(const follow_cfg_t *cfg, bool *active, float goal, float err, float sign,
-                 float half_view, float lo, float hi, float was, float here, bool moving,
-                 float *to, int *ms)
+                 float half_view, float lo, float hi, float was, float here, bool moving, float *to,
+                 int *ms)
 {
     const float t = fminf(fmaxf(was + sign * err * half_view * cfg->gain, lo), hi);
     // Out of the dead zone: turn. In it, but the head still goes somewhere

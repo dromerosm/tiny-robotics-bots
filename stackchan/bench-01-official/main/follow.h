@@ -39,8 +39,8 @@ int follow_move_ms(float degrees, int ms_per_deg, int min_ms, int max_ms);
 // the frame. active: the axis follows now (between the two dead zones),
 // updated. True if the head should move: to *to, in *ms.
 bool follow_plan(const follow_cfg_t *cfg, bool *active, float goal, float err, float sign,
-                 float half_view, float lo, float hi, float was, float here, bool moving,
-                 float *to, int *ms);
+                 float half_view, float lo, float hi, float was, float here, bool moving, float *to,
+                 int *ms);
 
 #ifdef __cplusplus
 }
