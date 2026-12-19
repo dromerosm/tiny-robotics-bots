@@ -35,8 +35,13 @@
 
 static const char *TAG = "video";
 
-#define BUFFERS 3                   // camera frames: one being encoded, two for the driver
-#define OUT_MAX (VIDEO_W * VIDEO_H) // the largest H.264 frame we take
+// One camera frame, given to the driver only just before the next frame
+// is due. With no buffer queued, the DVP driver copies nothing to PSRAM, so
+// between frames the camera costs nothing (at 20 frames per second it
+// copied 3 MB/s, and that slowed Opus and the encoder in a talk).
+#define BUFFERS 1
+#define LEAD_US 60000                   // queue the buffer this long before the frame is due
+#define OUT_MAX (VIDEO_W * VIDEO_H * 2) // the largest H.264 frame we take
 
 static int fd = -1;
 static uint8_t *bufs[BUFFERS];
@@ -44,9 +49,12 @@ static uint32_t pixfmt; // what the sensor gives: YUYV or UYVY
 static esp_h264_enc_handle_t enc;
 static esp_h264_enc_param_sw_handle_t param;
 static uint8_t *out;
+static uint8_t *i420; // the frame to encode: VIDEO_W x VIDEO_H, I420
 static TaskHandle_t task;
 static video_sink_fn volatile sink;
 static volatile bool want_on, running, want_key;
+static struct v4l2_buffer held; // the frame we hold (not queued) while holding
+static bool holding;
 static volatile int fps = 4, kbps = 250;
 static char error[80];
 
@@ -100,18 +108,19 @@ esp_err_t video_init(void)
         fail("open " ESP_VIDEO_DVP_DEVICE_NAME);
         return ESP_FAIL;
     }
-    // 320 x 240, YUV422 in either byte order (both go to the encoder as they are).
+    // 320 x 240, YUYV (sdkconfig.defaults picks the sensor's YUYV mode). UYVY
+    // works too: video_task() swaps its bytes for the encoder.
     static const uint32_t wanted[] = {V4L2_PIX_FMT_YUYV, V4L2_PIX_FMT_UYVY};
     struct v4l2_format f = {.type = V4L2_BUF_TYPE_VIDEO_CAPTURE};
     for (int i = 0; i < 2 && !pixfmt; i++) {
         memset(&f, 0, sizeof(f));
         f.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
-        f.fmt.pix.width = VIDEO_W;
-        f.fmt.pix.height = VIDEO_H;
+        f.fmt.pix.width = CAM_W;
+        f.fmt.pix.height = CAM_H;
         f.fmt.pix.pixelformat = wanted[i];
         if (ioctl(fd, VIDIOC_S_FMT, &f) == 0 && ioctl(fd, VIDIOC_G_FMT, &f) == 0 &&
-            f.fmt.pix.pixelformat == wanted[i] && f.fmt.pix.width == VIDEO_W &&
-            f.fmt.pix.height == VIDEO_H) {
+            f.fmt.pix.pixelformat == wanted[i] && f.fmt.pix.width == CAM_W &&
+            f.fmt.pix.height == CAM_H) {
             pixfmt = wanted[i];
         }
     }
@@ -141,21 +150,33 @@ esp_err_t video_init(void)
         }
     }
     out = heap_caps_malloc(OUT_MAX, MALLOC_CAP_SPIRAM);
-    if (!out) {
+    i420 = heap_caps_aligned_alloc(16, VIDEO_W * VIDEO_H * 3 / 2, MALLOC_CAP_SPIRAM);
+    if (!out || !i420) {
         return ESP_ERR_NO_MEM;
     }
-    ESP_LOGI(TAG, "camera ready: %.4s %dx%d", (char *)&pixfmt, VIDEO_W, VIDEO_H);
+    ESP_LOGI(TAG, "camera ready: %.4s %dx%d", (char *)&pixfmt, CAM_W, CAM_H);
     return ESP_OK;
 }
 
-// The GC0308 gives UYVY; the software encoder takes YUYV (or I420). Same
-// samples, each pair of bytes swapped: done in place, 32 bits at a time.
-static void uyvy_to_yuyv(uint8_t *buf, size_t len)
+// The camera's YUV422 (YUYV or UYVY) at CAM_W x CAM_H to I420 at half the
+// size, which the encoder takes as it is: Y from every other pixel of every
+// other line, U and V from every other pair of every fourth line.
+
+static void to_i420(const uint8_t *src)
 {
-    uint32_t *w = (uint32_t *)buf;
-    for (size_t i = 0; i < len / 4; i++) {
-        const uint32_t v = w[i];
-        w[i] = ((v & 0x00FF00FFu) << 8) | ((v >> 8) & 0x00FF00FFu);
+    const int y_off = pixfmt == V4L2_PIX_FMT_UYVY ? 1 : 0, u_off = 1 - y_off, v_off = u_off + 2;
+    uint8_t *y = i420, *u = i420 + VIDEO_W * VIDEO_H, *v = u + VIDEO_W * VIDEO_H / 4;
+    for (int row = 0; row < VIDEO_H; row++) {
+        const uint8_t *line = src + (size_t)row * 2 * CAM_W * 2;
+        for (int x = 0; x < VIDEO_W; x++) {
+            *y++ = line[x * 4 + y_off]; // one pair of pixels (4 bytes) per output pixel
+        }
+        if (row % 2 == 0) {
+            for (int x = 0; x < VIDEO_W / 2; x++) {
+                *u++ = line[x * 8 + u_off];
+                *v++ = line[x * 8 + v_off];
+            }
+        }
     }
 }
 
@@ -175,7 +196,7 @@ static bool encoder_open(void)
 {
     encoder_close();
     const esp_h264_enc_cfg_sw_t cfg = {
-        .pic_type = ESP_H264_RAW_FMT_YUYV, // UYVY is swapped first
+        .pic_type = ESP_H264_RAW_FMT_I420, // to_i420() makes it
         .gop = (uint8_t)(fps * 2),
         .fps = (uint8_t)fps,
         .res = {.width = VIDEO_W, .height = VIDEO_H},
@@ -225,6 +246,10 @@ static void video_task(void *arg)
             live_mark("before encoder");
             const bool opened = encoder_open();
             live_mark("encoder");
+            if (holding) { // stopped while we held the buffer: give it back first
+                ioctl(fd, VIDIOC_QBUF, &held);
+                holding = false;
+            }
             if (!opened || !stream(true)) {
                 encoder_close();
                 want_on = false;
@@ -236,19 +261,21 @@ static void video_task(void *arg)
             n_cam = n_sent = n_enc = 0;
             t_enc = 0;
         }
-        // Waits for the next frame (20 per second). If the camera gives none,
-        // the task waits here and the screen shows 0 frames per second.
+        // Waits for the next frame (the sensor gives one every 50 ms). If the
+        // camera gives none, the task waits here and shows 0 frames per second.
         struct v4l2_buffer b = {.type = V4L2_BUF_TYPE_VIDEO_CAPTURE, .memory = V4L2_MEMORY_MMAP};
         if (ioctl(fd, VIDIOC_DQBUF, &b) != 0) {
             dq_errors++;
             vTaskDelay(pdMS_TO_TICKS(20));
             continue;
         }
+        held = b;
+        holding = true;
         n_cam++;
         cam_frames++;
         const int64_t now = esp_timer_get_time();
         video_sink_fn to = sink;
-        if (to && now >= next) {
+        if (to && now >= next - LEAD_US) {
             next += 1000000 / fps;
             if (next < now) {
                 next = now; // we fell behind: do not try to catch up
@@ -258,14 +285,12 @@ static void video_task(void *arg)
                 encoder_open();
             }
             esp_h264_enc_in_frame_t in = {
-                .raw_data = {.buffer = bufs[b.index], .len = b.bytesused},
+                .raw_data = {.buffer = i420, .len = VIDEO_W * VIDEO_H * 3 / 2},
                 .pts = (uint32_t)(now / 1000),
             };
             esp_h264_enc_out_frame_t o = {.raw_data = {.buffer = out, .len = OUT_MAX}};
             const int64_t t0 = esp_timer_get_time();
-            if (pixfmt == V4L2_PIX_FMT_UYVY) {
-                uyvy_to_yuyv(bufs[b.index], b.bytesused);
-            }
+            to_i420(bufs[b.index]);
             const esp_h264_err_t e = enc ? esp_h264_enc_process(enc, &in, &o) : ESP_H264_ERR_FAIL;
             const int ms = (int)((esp_timer_get_time() - t0) / 1000);
             t_enc += ms;
@@ -282,7 +307,17 @@ static void video_task(void *arg)
                 snprintf(error, sizeof(error), "encode error %d", e);
             }
         }
+        // Give the buffer back just before the next frame is due. video_on()
+        // and video_off() wake the task early.
+        const int64_t wait = next - LEAD_US - esp_timer_get_time();
+        if (to && wait > 0) {
+            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(wait / 1000));
+        }
+        if (!want_on) {
+            continue; // keep the buffer; the next start gives it back
+        }
         ioctl(fd, VIDIOC_QBUF, &b);
+        holding = false;
         if (now - window >= 1000000) {
             const float s = (now - window) / 1e6f;
             cam_fps = n_cam / s;
@@ -371,11 +406,22 @@ const char *video_error(void)
 void video_stats(char *text, size_t size)
 {
     snprintf(text, size,
-             "video: %s, %.4s %dx%d, camera %.1f fps, sent %.1f fps (target %d), encode %d ms "
+             "video: %s, %.4s %dx%d sent as %dx%d, camera %.1f fps, sent %.1f fps (target %d), "
+             "encode %d ms "
              "(max %d), last frame %d bytes, %d IDR, %d frames and %lld KB sent, %d camera "
              "frames, %d dequeue errors, %d kbit/s target, stack left %u bytes%s%s\n",
-             running ? "on" : "off", fd >= 0 ? (char *)&pixfmt : "none", VIDEO_W, VIDEO_H, cam_fps,
-             sent_fps, fps, enc_ms, enc_max_ms, frame_bytes, idr, frames_sent, bytes_sent / 1024,
-             cam_frames, dq_errors, kbps, task ? (unsigned)uxTaskGetStackHighWaterMark(task) : 0u,
-             error[0] ? ", error: " : "", error);
+             running ? "on" : "off", fd >= 0 ? (char *)&pixfmt : "none", CAM_W, CAM_H, VIDEO_W,
+             VIDEO_H, cam_fps, sent_fps, fps, enc_ms, enc_max_ms, frame_bytes, idr, frames_sent,
+             bytes_sent / 1024, cam_frames, dq_errors, kbps,
+             task ? (unsigned)uxTaskGetStackHighWaterMark(task) : 0u, error[0] ? ", error: " : "",
+             error);
+}
+
+esp_err_t video_frame_get(httpd_req_t *req)
+{
+    if (!i420) {
+        return httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "no camera");
+    }
+    httpd_resp_set_type(req, "application/octet-stream");
+    return httpd_resp_send(req, (const char *)i420, VIDEO_W * VIDEO_H * 3 / 2);
 }

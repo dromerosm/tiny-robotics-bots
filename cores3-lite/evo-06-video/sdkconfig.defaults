@@ -47,10 +47,14 @@ CONFIG_MBEDTLS_X509_CREATE_C=y
 
 # The camera through esp_video and esp_cam_sensor (video.c): the GC0308 on
 # the DVP port, YUV422 at 320 x 240, 20 frames per second (xiaozhi-esp32's
-# settings for this board).
+# settings for this board, which give UYVY).
 CONFIG_CAMERA_GC0308=y
 CONFIG_CAMERA_GC0308_AUTO_DETECT_DVP_INTERFACE_SENSOR=y
 CONFIG_CAMERA_GC0308_DVP_YUV422_320X240_20FPS=y
+# Its YUYV mode too, the byte order the software H.264 encoder takes, and as
+# the format the sensor starts in.
+CONFIG_CAMERA_GC0308_DVP_YUV422_YUYV_320X240_20FPS=y
+CONFIG_CAMERA_GC0308_DVP_DEFAULT_FMT_YUV422_YUYV_320X240_20FPS=y
 # The DVP's bounce buffer is internal RAM (DMA); 16 KB instead of 32.
 CONFIG_CAM_CTRL_DVP_DMA_BUFFER_SIZE=16384
 # tr_board still links esp32-camera (tr_cam.c, unused here). Its sensor

@@ -3,13 +3,18 @@
 // second, for the WebRTC video track.
 #pragma once
 
+#include "esp_http_server.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include "esp_err.h"
 
-#define VIDEO_W 320
-#define VIDEO_H 240
+// The camera's size, and the size we encode and send: every other pixel and
+// line. At 320 x 240 the encoder slowed Opus too much in a talk.
+#define CAM_W   320
+#define CAM_H   240
+#define VIDEO_W 160
+#define VIDEO_H 120
 
 // One encoded frame (Annex B, with start codes), its time in ms.
 typedef void (*video_sink_fn)(const uint8_t *h264, int len, uint32_t pts_ms);
@@ -38,3 +43,7 @@ int video_encode_ms(void);
 const char *video_error(void);
 // One block of numbers for GET /video.
 void video_stats(char *text, size_t size);
+
+// GET /video/frame: the last frame encoded, as it went to the encoder
+// (VIDEO_W x VIDEO_H, I420, no header), to see what the model sees.
+esp_err_t video_frame_get(httpd_req_t *req);

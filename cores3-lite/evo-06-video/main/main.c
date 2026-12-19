@@ -41,6 +41,7 @@ void app_main(void)
     static const httpd_uri_t uris[] = {
         {.uri = "/video", .method = HTTP_GET, .handler = live_get},
         {.uri = "/video", .method = HTTP_POST, .handler = live_post},
+        {.uri = "/video/frame", .method = HTTP_GET, .handler = video_frame_get},
     };
     for (size_t i = 0; i < sizeof(uris) / sizeof(uris[0]); i++) {
         ESP_ERROR_CHECK(tr_ota_add_uri(&uris[i]));

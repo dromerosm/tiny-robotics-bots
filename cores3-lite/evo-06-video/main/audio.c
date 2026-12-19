@@ -36,8 +36,9 @@ static const char *TAG = "audio";
 // the video and WebRTC.
 #define MICS 1
 // The voice comes in 20 ms packets. After the buffer runs empty, play waits
-// for PREFILL (fewer gaps); above MAX_BUFFERED the oldest part goes.
-#define PREFILL      (AUDIO_RATE * 60 / 1000)
+// for PREFILL (fewer gaps); above MAX_BUFFERED the oldest part goes. With the
+// camera on, packets come in bursts: 60 ms gave 20 to 50 gaps per talk.
+#define PREFILL      (AUDIO_RATE * 160 / 1000)
 #define MAX_BUFFERED (AUDIO_RATE * 400 / 1000)
 // ES7210 inputs 0 and 2 are the microphones (1 is the amplifier's output).
 #define MIC_A 0
