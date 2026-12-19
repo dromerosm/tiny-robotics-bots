@@ -67,10 +67,11 @@ static SemaphoreHandle_t peer_done;
 // main loop (peer task) take this lock first. Without it the board crashed
 // in srtp_protect_rtcp() as soon as the video started.
 static SemaphoreHandle_t peer_lock;
+// A call on a talk that has ended (peer is NULL) does nothing and fails.
 #define PEER_CALL(call)                                                                            \
     ({                                                                                             \
         xSemaphoreTake(peer_lock, portMAX_DELAY);                                                  \
-        const int peer_ret_ = (call);                                                              \
+        const int peer_ret_ = peer ? (call) : ESP_PEER_ERR_WRONG_STATE;                            \
         xSemaphoreGive(peer_lock);                                                                 \
         peer_ret_;                                                                                 \
     })
@@ -468,11 +469,14 @@ static void session_end(void)
         vTaskDeleteWithCaps(peer_task_h);
         peer_task_h = NULL;
     }
+    // Under the lock: the Opus and video tasks may be sending right now.
+    xSemaphoreTake(peer_lock, portMAX_DELAY);
     if (peer) {
         esp_peer_disconnect(peer);
         esp_peer_close(peer);
         peer = NULL;
     }
+    xSemaphoreGive(peer_lock);
     dc_open = dc_wanted = false;
     audio_play_flush();
     esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
