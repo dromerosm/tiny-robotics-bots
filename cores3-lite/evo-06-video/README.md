@@ -15,8 +15,9 @@ board  <== WebRTC: Opus audio both ways, H.264 video to OpenAI, "oai-events" dat
 | Part | File | What it does |
 | --- | --- | --- |
 | Audio | `audio.c` | The speaker, one microphone and esp-sr's echo canceller (from 04-talk), always on, 16 kHz |
-| Video | `video.c` | The GC0308 through Espressif's V4L2 driver (`esp_video`), 320 x 240, 20 frames per second from the sensor. A few of them a second go to H.264 in software (`esp_h264`, openh264) |
+| Video | `video.c` | The GC0308 through Espressif's V4L2 driver (`esp_video`), 320 x 240 YUYV. Only the frames we send are taken (2 a second by default), cut to 160 x 120 and encoded to H.264 in software (`esp_h264`, openh264) |
 | Talk | `live.c` | `esp_peer` (Espressif's WebRTC): the offer, the Worker, the answer, Opus at 24 kbit/s, the video track, and the session's events on `oai-events` |
+| Crashes | `crash.c` | Keeps the reason, the task and the backtrace of the last panic across the restart; `GET /video` shows them |
 | Screen | `ui.c` | State, numbers and the last words of each side, with three buttons: **START/STOP**, **CAM** (send the camera or not) and **FPS** (1, 2, 4, 6, 8, 10) |
 
 The Worker's side is `POST /rtc` in [talk-key](../../workers/talk-key). The voice is `senda`, one of the new Spanish (Spain) voices of `gpt-live-1.2`.
@@ -24,7 +25,13 @@ The Worker's side is `POST /rtc` in [talk-key](../../workers/talk-key). The voic
 ## What we had to change for it to fit
 
 - **The camera works while the audio runs.** With `esp32-camera` (04-talk), the camera gave no frames while I2S ran, so each picture paused the audio. With `esp_video`, set up before the audio (as xiaozhi-esp32 does on this board), the sensor gives 19 frames per second with the audio in real time.
-- **UYVY to YUYV.** The sensor gives UYVY and the software encoder takes only YUYV or I420. `video.c` swaps each pair of bytes in place before encoding.
+- **Video in a talk.** With the video at 320 x 240 and the sensor's 20 frames a second copied into PSRAM all the time, Opus took 37 ms per 20 ms frame and the data channel never opened. Now:
+  - `video.c` keeps its one buffer until just before the next frame is due, so the driver copies only the frames we send.
+  - The sensor runs in its YUYV mode, and `video.c` cuts each frame to 160 x 120 I420 for the encoder (about 200 ms a frame instead of 600 to 900).
+  - The video starts once the session has started, not when WebRTC connects.
+  - Opus runs at complexity 0, on core 1.
+- **One lock around `esp_peer`.** It is not safe to call from two tasks. With audio and video sent from different tasks, the board crashed in `srtp_protect_rtcp()`. Every call now takes one mutex.
+- **A larger playback buffer.** With the camera on, the voice comes in bursts. Playback now waits for 160 ms of voice (it was 60) after the buffer runs empty. Gaps went from 20 to 50 per talk to none.
 - **One microphone in the echo canceller.** With two (04-talk) it took 136 KB of internal RAM. We had noted about 90 KB, so we measured on the board. With one it takes 92 KB and 4.5 ms of each 32 ms frame. The echo cancelling may be worse than in 04-talk; we have not compared them yet. `MICS` in `audio.c` sets it back to two.
 - **Internal RAM.** Four changes:
   - The data cache is 32 KB, not 64, which gives 31 KB back.
@@ -46,6 +53,19 @@ With the audio, the camera and the encoder on at once, before a talk:
 | Internal RAM | 37 KB free, 35 KB at the lowest |
 | Image | 1.8 MB, in a 4.9 MB slot |
 
+In a talk with the camera on (2 frames a second at 160 x 120):
+
+| What | Value |
+| --- | --- |
+| Steps after the tap | Offer 50 ms, answer 3.0 to 3.6 s, WebRTC connected 4.5 to 5.2 s, session started 5.0 to 6.2 s |
+| Audio | 42 to 47 packets a second sent, 50 received; no gaps with the 160 ms buffer |
+| Opus | Encode 7 to 19 ms, decode 3 to 7 ms per 20 ms frame |
+| Video | 1 to 2 frames a second sent, 160 to 320 ms a frame |
+| CPU | `peer` 71 % and `opus` 72 % of a core; core 1 has 18 % left |
+| Internal RAM | 26 KB free, 23 KB at the lowest |
+
+Asked by text (`ask=1`) what it sees, the model answered "it is all very dark, I can barely see a blurry shape". `GET /video/frame` showed a face in a dark image (mean brightness 29 of 255), so the video arrives as it is. The picture is just too dark.
+
 `GET /video` shows the free internal RAM after each boot step. In KB: start 297, Wi-Fi and updates 218, camera 217, I2S 206, echo canceller 113, the rest of the audio 103, talk 102, screen 76, encoder open 57, camera streaming 38.
 
 ## Endpoints
@@ -56,6 +76,8 @@ With the audio, the camera and the encoder on at once, before a talk:
 | `POST /video?start=1` / `stop=1` | Start or end a talk (header `X-Token`) |
 | `POST /video?cam=0\|1&fps=N&kbps=N&volume=N&voice=NAME` | Settings (header `X-Token`) |
 | `POST /video?test=cam\|encode\|off` | With no talk: the camera alone, or the camera and the encoder, with nothing sent |
+| `POST /video?ask=1` | In a talk: asks the model by text what the camera shows |
+| `GET /video/frame` | The last frame encoded: 160 x 120 I420, no header |
 | `GET /`, `POST /update` | Status and updates over Wi-Fi (tr_ota) |
 
 ## Build and flash
@@ -72,4 +94,6 @@ It needs `TALK_URL` and `TALK_TOKEN` in the `WIFI_ENV` file, as 04-talk. The boa
 - Tools: `brain_ask` and `look` need the sideband WebSocket (`/v1/live/sessions/{id}/attach`) on the Worker.
 - Compare the echo cancelling with one and two microphones in a real talk.
 - Show the camera on the screen.
+- A brighter picture: the GC0308's exposure and brightness through V4L2 controls.
+- More frames a second: core 1 has little time left in a talk.
 - Restart the encoder only on a real PLI. The software encoder cannot force a key frame, so it opens again.
