@@ -1,0 +1,40 @@
+// video: the camera (GC0308, 320 x 240 YUV422) through Espressif's V4L2
+// driver (esp_video), encoded to H.264 in software (esp_h264) a few times a
+// second, for the WebRTC video track.
+#pragma once
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include "esp_err.h"
+
+#define VIDEO_W 320
+#define VIDEO_H 240
+
+// One encoded frame (Annex B, with start codes), its time in ms.
+typedef void (*video_sink_fn)(const uint8_t *h264, int len, uint32_t pts_ms);
+
+// Power the camera, find the sensor and open the video device. Call it
+// before audio_start(): xiaozhi-esp32 sets the camera up before the audio
+// on this board too.
+esp_err_t video_init(void);
+// Start or stop the camera and the encoder. Frames go to sink while on.
+void video_on(video_sink_fn sink);
+void video_off(void);
+bool video_running(void);
+// Frames per second to encode and send, 1 to 15 (the sensor gives 20).
+void video_set_fps(int fps);
+int video_get_fps(void);
+// Target bitrate in kbit/s.
+void video_set_kbps(int kbps);
+// The next frame starts a new picture (an IDR frame): the other side asked
+// for one (RTCP PLI). The software encoder cannot force one, so it restarts.
+void video_key_frame(void);
+// For the screen: camera frames and sent frames per second, last second.
+float video_cam_fps(void);
+float video_sent_fps(void);
+int video_encode_ms(void);
+// The last error (empty if none).
+const char *video_error(void);
+// One block of numbers for GET /video.
+void video_stats(char *text, size_t size);

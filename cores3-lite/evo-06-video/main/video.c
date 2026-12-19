@@ -1,0 +1,381 @@
+// video: see video.h.
+//
+// Why esp_video and not esp32-camera (as tr_board's tr_cam does): in 04-talk
+// esp32-camera gave no frames while the audio (I2S) ran, so each picture
+// paused the audio for 1 to 2 s. xiaozhi-esp32 drives this board's camera
+// with esp_video, set up before the audio, and its audio always runs. This
+// evo checks that frames keep coming with the audio on.
+//
+// The GC0308 gives YUV422 at 320 x 240, 20 frames per second. The software
+// H.264 encoder (openh264 in esp_h264) takes that format as it is: no
+// conversion. Espressif measured 11.2 frames per second at this size on an
+// ESP32-S3 with the whole core, so we encode only a few frames a second, on
+// core 1 next to the echo canceller.
+#include "video.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#include "esp_check.h"
+#include "esp_h264_enc_single_sw.h"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "esp_video_device.h"
+#include "esp_video_init.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "linux/videodev2.h"
+#include "live.h"
+#include "tr_board.h"
+
+static const char *TAG = "video";
+
+#define BUFFERS 3                   // camera frames: one being encoded, two for the driver
+#define OUT_MAX (VIDEO_W * VIDEO_H) // the largest H.264 frame we take
+
+static int fd = -1;
+static uint8_t *bufs[BUFFERS];
+static uint32_t pixfmt; // what the sensor gives: YUYV or UYVY
+static esp_h264_enc_handle_t enc;
+static esp_h264_enc_param_sw_handle_t param;
+static uint8_t *out;
+static TaskHandle_t task;
+static video_sink_fn volatile sink;
+static volatile bool want_on, running, want_key;
+static volatile int fps = 4, kbps = 250;
+static char error[80];
+
+// Numbers for the screen and GET /video.
+static volatile float cam_fps, sent_fps;
+static volatile int enc_ms, enc_max_ms, frame_bytes, idr, frames_sent, cam_frames, dq_errors;
+static volatile int64_t bytes_sent;
+
+static void fail(const char *what)
+{
+    snprintf(error, sizeof(error), "%s: errno %d", what, errno);
+    ESP_LOGW(TAG, "%s", error);
+}
+
+esp_err_t video_init(void)
+{
+    esp_err_t err = tr_cam_power(); // the AXP2101's camera LDOs and AW9523 P1_0
+    if (err != ESP_OK) {
+        snprintf(error, sizeof(error), "camera power: %s", esp_err_to_name(err));
+        return err;
+    }
+    vTaskDelay(pdMS_TO_TICKS(100));
+    i2c_master_bus_handle_t bus;
+    ESP_RETURN_ON_ERROR(tr_board_i2c(&bus), TAG, "I2C");
+    // The CoreS3's pins (as tr_cam.c). The GC0308 has its own clock, so no XCLK.
+    static const esp_video_init_dvp_config_t dvp = {
+        .sccb_config = {.init_sccb = false, .i2c_handle = NULL, .freq = 100000},
+        .reset_pin = -1,
+        .pwdn_pin = -1,
+        .dvp_pin =
+            {
+                .data_width = CAM_CTLR_DATA_WIDTH_8,
+                .data_io = {39, 40, 41, 42, 15, 16, 48, 47},
+                .vsync_io = 46,
+                .de_io = 38,
+                .pclk_io = 45,
+                .xclk_io = -1,
+            },
+        .xclk_freq = 20000000,
+    };
+    esp_video_init_dvp_config_t cfg = dvp;
+    cfg.sccb_config.i2c_handle = bus; // share tr_board's I2C bus
+    const esp_video_init_config_t init = {.dvp = &cfg};
+    err = esp_video_init(&init);
+    if (err != ESP_OK) {
+        snprintf(error, sizeof(error), "esp_video_init: %s", esp_err_to_name(err));
+        return err;
+    }
+    fd = open(ESP_VIDEO_DVP_DEVICE_NAME, O_RDWR);
+    if (fd < 0) {
+        fail("open " ESP_VIDEO_DVP_DEVICE_NAME);
+        return ESP_FAIL;
+    }
+    // 320 x 240, YUV422 in either byte order (both go to the encoder as they are).
+    static const uint32_t wanted[] = {V4L2_PIX_FMT_YUYV, V4L2_PIX_FMT_UYVY};
+    struct v4l2_format f = {.type = V4L2_BUF_TYPE_VIDEO_CAPTURE};
+    for (int i = 0; i < 2 && !pixfmt; i++) {
+        memset(&f, 0, sizeof(f));
+        f.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+        f.fmt.pix.width = VIDEO_W;
+        f.fmt.pix.height = VIDEO_H;
+        f.fmt.pix.pixelformat = wanted[i];
+        if (ioctl(fd, VIDIOC_S_FMT, &f) == 0 && ioctl(fd, VIDIOC_G_FMT, &f) == 0 &&
+            f.fmt.pix.pixelformat == wanted[i] && f.fmt.pix.width == VIDEO_W &&
+            f.fmt.pix.height == VIDEO_H) {
+            pixfmt = wanted[i];
+        }
+    }
+    if (!pixfmt) {
+        snprintf(error, sizeof(error), "no 320x240 YUV422 (got %.4s %lux%lu)",
+                 (char *)&f.fmt.pix.pixelformat, (unsigned long)f.fmt.pix.width,
+                 (unsigned long)f.fmt.pix.height);
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+    struct v4l2_requestbuffers req = {
+        .count = BUFFERS, .type = V4L2_BUF_TYPE_VIDEO_CAPTURE, .memory = V4L2_MEMORY_MMAP};
+    if (ioctl(fd, VIDIOC_REQBUFS, &req) != 0) {
+        fail("VIDIOC_REQBUFS");
+        return ESP_FAIL;
+    }
+    for (int i = 0; i < BUFFERS; i++) {
+        struct v4l2_buffer b = {
+            .type = V4L2_BUF_TYPE_VIDEO_CAPTURE, .memory = V4L2_MEMORY_MMAP, .index = i};
+        if (ioctl(fd, VIDIOC_QUERYBUF, &b) != 0) {
+            fail("VIDIOC_QUERYBUF");
+            return ESP_FAIL;
+        }
+        bufs[i] = mmap(NULL, b.length, PROT_READ | PROT_WRITE, MAP_SHARED, fd, b.m.offset);
+        if (bufs[i] == MAP_FAILED || ioctl(fd, VIDIOC_QBUF, &b) != 0) {
+            fail("mmap/VIDIOC_QBUF");
+            return ESP_FAIL;
+        }
+    }
+    out = heap_caps_malloc(OUT_MAX, MALLOC_CAP_SPIRAM);
+    if (!out) {
+        return ESP_ERR_NO_MEM;
+    }
+    ESP_LOGI(TAG, "camera ready: %.4s %dx%d", (char *)&pixfmt, VIDEO_W, VIDEO_H);
+    return ESP_OK;
+}
+
+// The GC0308 gives UYVY; the software encoder takes YUYV (or I420). Same
+// samples, each pair of bytes swapped: done in place, 32 bits at a time.
+static void uyvy_to_yuyv(uint8_t *buf, size_t len)
+{
+    uint32_t *w = (uint32_t *)buf;
+    for (size_t i = 0; i < len / 4; i++) {
+        const uint32_t v = w[i];
+        w[i] = ((v & 0x00FF00FFu) << 8) | ((v >> 8) & 0x00FF00FFu);
+    }
+}
+
+static void encoder_close(void)
+{
+    if (enc) {
+        esp_h264_enc_close(enc);
+        esp_h264_enc_del(enc);
+        enc = NULL;
+        param = NULL;
+    }
+}
+
+// A new encoder starts with an IDR frame (with SPS and PPS), so it also
+// answers a PLI. GOP: a new IDR every 2 s, so a lost one does not last.
+static bool encoder_open(void)
+{
+    encoder_close();
+    const esp_h264_enc_cfg_sw_t cfg = {
+        .pic_type = ESP_H264_RAW_FMT_YUYV, // UYVY is swapped first
+        .gop = (uint8_t)(fps * 2),
+        .fps = (uint8_t)fps,
+        .res = {.width = VIDEO_W, .height = VIDEO_H},
+        .rc = {.bitrate = (uint32_t)kbps * 1000, .qp_min = 22, .qp_max = 42},
+    };
+    esp_h264_err_t e = esp_h264_enc_sw_new(&cfg, &enc);
+    if (e == ESP_H264_ERR_OK) {
+        e = esp_h264_enc_open(enc);
+    }
+    if (e != ESP_H264_ERR_OK) {
+        snprintf(error, sizeof(error), "H.264 encoder did not open (%d)", e);
+        encoder_close();
+        return false;
+    }
+    esp_h264_enc_sw_get_param_hd(enc, &param);
+    return true;
+}
+
+static bool stream(bool on)
+{
+    int type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+    if (ioctl(fd, on ? VIDIOC_STREAMON : VIDIOC_STREAMOFF, &type) != 0) {
+        fail(on ? "VIDIOC_STREAMON" : "VIDIOC_STREAMOFF");
+        return false;
+    }
+    return true;
+}
+
+static void video_task(void *arg)
+{
+    int64_t next = 0, window = 0;
+    int n_cam = 0, n_sent = 0, n_enc = 0;
+    int64_t t_enc = 0;
+    for (;;) {
+        if (!want_on) {
+            if (running) {
+                stream(false);
+                encoder_close();
+                running = false;
+                cam_fps = sent_fps = 0;
+            }
+            ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+            continue;
+        }
+        if (!running) {
+            error[0] = 0;
+            live_mark("before encoder");
+            const bool opened = encoder_open();
+            live_mark("encoder");
+            if (!opened || !stream(true)) {
+                encoder_close();
+                want_on = false;
+                continue;
+            }
+            live_mark("camera on");
+            running = true;
+            next = window = esp_timer_get_time();
+            n_cam = n_sent = n_enc = 0;
+            t_enc = 0;
+        }
+        // Waits for the next frame (20 per second). If the camera gives none,
+        // the task waits here and the screen shows 0 frames per second.
+        struct v4l2_buffer b = {.type = V4L2_BUF_TYPE_VIDEO_CAPTURE, .memory = V4L2_MEMORY_MMAP};
+        if (ioctl(fd, VIDIOC_DQBUF, &b) != 0) {
+            dq_errors++;
+            vTaskDelay(pdMS_TO_TICKS(20));
+            continue;
+        }
+        n_cam++;
+        cam_frames++;
+        const int64_t now = esp_timer_get_time();
+        video_sink_fn to = sink;
+        if (to && now >= next) {
+            next += 1000000 / fps;
+            if (next < now) {
+                next = now; // we fell behind: do not try to catch up
+            }
+            if (want_key) {
+                want_key = false;
+                encoder_open();
+            }
+            esp_h264_enc_in_frame_t in = {
+                .raw_data = {.buffer = bufs[b.index], .len = b.bytesused},
+                .pts = (uint32_t)(now / 1000),
+            };
+            esp_h264_enc_out_frame_t o = {.raw_data = {.buffer = out, .len = OUT_MAX}};
+            const int64_t t0 = esp_timer_get_time();
+            if (pixfmt == V4L2_PIX_FMT_UYVY) {
+                uyvy_to_yuyv(bufs[b.index], b.bytesused);
+            }
+            const esp_h264_err_t e = enc ? esp_h264_enc_process(enc, &in, &o) : ESP_H264_ERR_FAIL;
+            const int ms = (int)((esp_timer_get_time() - t0) / 1000);
+            t_enc += ms;
+            n_enc++;
+            enc_max_ms = ms > enc_max_ms ? ms : enc_max_ms;
+            if (e == ESP_H264_ERR_OK && o.length > 0) {
+                to(out, (int)o.length, in.pts);
+                n_sent++;
+                frames_sent++;
+                bytes_sent += o.length;
+                frame_bytes = (int)o.length;
+                idr += o.frame_type == ESP_H264_FRAME_TYPE_IDR;
+            } else if (e != ESP_H264_ERR_OK) {
+                snprintf(error, sizeof(error), "encode error %d", e);
+            }
+        }
+        ioctl(fd, VIDIOC_QBUF, &b);
+        if (now - window >= 1000000) {
+            const float s = (now - window) / 1e6f;
+            cam_fps = n_cam / s;
+            sent_fps = n_sent / s;
+            enc_ms = n_enc ? (int)(t_enc / n_enc) : 0;
+            n_cam = n_sent = n_enc = 0;
+            t_enc = 0;
+            window = now;
+        }
+    }
+}
+
+void video_on(video_sink_fn to)
+{
+    if (fd < 0) {
+        return;
+    }
+    if (!task) {
+        // Core 1, under the echo canceller (6): the AEC must never wait for
+        // a frame. openh264 uses the stack a lot: 16 KB, in PSRAM (internal
+        // RAM is what runs out).
+        xTaskCreatePinnedToCoreWithCaps(video_task, "video", 16384, NULL, 3, &task, 1,
+                                        MALLOC_CAP_SPIRAM);
+    }
+    sink = to;
+    want_on = true;
+    xTaskNotifyGive(task);
+}
+
+void video_off(void)
+{
+    sink = NULL;
+    want_on = false;
+    if (task) {
+        xTaskNotifyGive(task);
+    }
+}
+
+bool video_running(void)
+{
+    return running;
+}
+
+void video_set_fps(int f)
+{
+    fps = f < 1 ? 1 : f > 15 ? 15 : f;
+    want_key = running; // the encoder takes the new rate when it opens again
+}
+
+int video_get_fps(void)
+{
+    return fps;
+}
+
+void video_set_kbps(int k)
+{
+    kbps = k < 50 ? 50 : k > 2000 ? 2000 : k;
+    want_key = running;
+}
+
+void video_key_frame(void)
+{
+    want_key = true;
+}
+
+float video_cam_fps(void)
+{
+    return cam_fps;
+}
+
+float video_sent_fps(void)
+{
+    return sent_fps;
+}
+
+int video_encode_ms(void)
+{
+    return enc_ms;
+}
+
+const char *video_error(void)
+{
+    return error;
+}
+
+void video_stats(char *text, size_t size)
+{
+    snprintf(text, size,
+             "video: %s, %.4s %dx%d, camera %.1f fps, sent %.1f fps (target %d), encode %d ms "
+             "(max %d), last frame %d bytes, %d IDR, %d frames and %lld KB sent, %d camera "
+             "frames, %d dequeue errors, %d kbit/s target, stack left %u bytes%s%s\n",
+             running ? "on" : "off", fd >= 0 ? (char *)&pixfmt : "none", VIDEO_W, VIDEO_H, cam_fps,
+             sent_fps, fps, enc_ms, enc_max_ms, frame_bytes, idr, frames_sent, bytes_sent / 1024,
+             cam_frames, dq_errors, kbps, task ? (unsigned)uxTaskGetStackHighWaterMark(task) : 0u,
+             error[0] ? ", error: " : "", error);
+}
