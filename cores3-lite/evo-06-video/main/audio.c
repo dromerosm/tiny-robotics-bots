@@ -51,6 +51,7 @@ typedef struct {
     volatile uint32_t in, out;
 } ring_t;
 static ring_t voice = {.size = RING}, clean = {.size = MIC_RING};
+static bool ready; // audio_start() finished: the rings and tasks exist
 
 static void ring_push(ring_t *r, const int16_t *s, int n)
 {
@@ -200,6 +201,7 @@ esp_err_t audio_start(void)
     xTaskCreatePinnedToCore(aec_task, "aec", 4096, NULL, 6, NULL, 1);
     xTaskCreatePinnedToCore(audio_task, "audio", 4096, NULL, 7, NULL, 0);
     ESP_LOGI(TAG, "AEC %s, frame %d", aec_get_config_string(aec), frame);
+    ready = true;
     return ESP_OK;
 }
 
@@ -261,4 +263,9 @@ void audio_stats(char *text, size_t size)
              frames10, frame ? 10 * AUDIO_RATE / frame : 0, aec_us, io_us,
              frame ? frame * 1000000 / AUDIO_RATE : 0, overruns, gaps, skips,
              (int)((voice.in - voice.out) * 1000 / AUDIO_RATE), volume);
+}
+
+bool audio_ready(void)
+{
+    return ready;
 }

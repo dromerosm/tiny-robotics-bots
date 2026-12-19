@@ -670,6 +670,10 @@ void live_start(void)
     if (state != LIVE_OFF) {
         return;
     }
+    if (!audio_ready()) {
+        set_error("no audio: see the log of the boot");
+        return;
+    }
     // TLS for the Worker and DTLS need some internal RAM (their big buffers
     // are in PSRAM).
     const size_t free_int = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);

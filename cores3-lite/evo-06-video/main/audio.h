@@ -3,6 +3,7 @@
 // network: live.c takes the cleaned sound from here and gives back the voice.
 #pragma once
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include "esp_err.h"
@@ -12,6 +13,9 @@
 // Start the audio and the echo canceller. It runs from then on; with no
 // voice to play, the speaker plays silence.
 esp_err_t audio_start(void);
+
+// True once audio_start() has worked; a talk needs it.
+bool audio_ready(void);
 // The cleaned microphone sound, ready to send: how many samples are waiting,
 // and take up to n of them (returns how many it took).
 int audio_clean_available(void);
