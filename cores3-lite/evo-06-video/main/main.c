@@ -25,6 +25,9 @@ void app_main(void)
     live_mark("start");
     ESP_ERROR_CHECK(tr_ota_start()); // home Wi-Fi, POST /update, rollback
     live_mark("ota");
+    // The touch chip and the power chip (charging). Without it the screen's
+    // buttons read no touch.
+    tr_sensors_init();
     // The camera before the audio, as xiaozhi-esp32 does on this board.
     esp_err_t err = video_init();
     if (err != ESP_OK) {
