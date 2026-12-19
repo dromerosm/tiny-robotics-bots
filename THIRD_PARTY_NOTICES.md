@@ -31,20 +31,31 @@ We also read other code to learn the registers and the start-up steps, and wrote
 | --- | --- | --- | --- | --- |
 | ESP-IDF (v6.1), with its own third-party parts | Every image | Espressif Systems (Shanghai) Co., Ltd. and others | Apache-2.0, plus the licenses listed in ESP-IDF's [COPYRIGHT](https://docs.espressif.com/projects/esp-idf/en/stable/esp32/COPYRIGHT.html) page (FreeRTOS, lwIP, Mbed TLS, newlib and more) | [esp-idf](https://github.com/espressif/esp-idf) |
 | mdns | `tr_ota`, `bala2_link` | Espressif Systems (Shanghai) Co., Ltd. | Apache-2.0 | [esp-protocols](https://github.com/espressif/esp-protocols) |
-| esp_websocket_client | StackChan 12 to 15, CoreS3 Lite 03-apps | Espressif Systems (Shanghai) Co., Ltd. | Apache-2.0 | [esp-protocols](https://github.com/espressif/esp-protocols) |
+| esp_websocket_client | StackChan 12 to 15, CoreS3 Lite 03-apps, 04-talk | Espressif Systems (Shanghai) Co., Ltd. | Apache-2.0 | [esp-protocols](https://github.com/espressif/esp-protocols) |
 | esp_lcd_ili9341 | `tr_board` | Espressif Systems (Shanghai) Co., Ltd. | Apache-2.0 | [esp-bsp](https://github.com/espressif/esp-bsp) |
 | esp32-camera | `tr_board` | Espressif Systems (Shanghai) Co., Ltd. | Apache-2.0 | [esp32-camera](https://github.com/espressif/esp32-camera) |
 | esp_codec_dev | `tr_board` | Espressif Systems (Shanghai) Co., Ltd. | Apache-2.0 | [esp-adf](https://github.com/espressif/esp-adf) |
 | esp_jpeg | Images with `tr_board` (through esp32-camera) | Espressif Systems (Shanghai) Co., Ltd. | Apache-2.0 | [idf-extra-components](https://github.com/espressif/idf-extra-components) |
-| cJSON (through esp-sr) | StackChan 12 to 15, CoreS3 Lite 03-apps | Dave Gamble and cJSON contributors, 2009-2017 | MIT | [cJSON](https://github.com/DaveGamble/cJSON) |
-| esp-sr (wake word, audio front end and its models) | StackChan 12 to 15, CoreS3 Lite 03-apps | Espressif Systems (Shanghai) Pte Ltd, 2018 | Espressif MIT License (for Espressif products only) | [esp-sr](https://github.com/espressif/esp-sr) |
-| esp_new_jpeg (through esp-dl) | StackChan 10 to 15, CoreS3 Lite 03-apps | Espressif Systems (Shanghai) Co., Ltd., 2024 | Espressif MIT License (for Espressif products only) | [esp-adf-libs](https://github.com/espressif/esp-adf-libs) |
-| esp-dl, dl_fft | StackChan 10 to 15, CoreS3 Lite 03-apps | Espressif Systems (Shanghai) Co., Ltd., 2021 | MIT | [esp-dl](https://github.com/espressif/esp-dl) |
+| cJSON (through esp-sr) | StackChan 12 to 15, CoreS3 Lite 03-apps, 04-talk, 06-video | Dave Gamble and cJSON contributors, 2009-2017 | MIT | [cJSON](https://github.com/DaveGamble/cJSON) |
+| esp-sr (wake word, audio front end and its models) | StackChan 12 to 15, CoreS3 Lite 03-apps, 04-talk, 06-video | Espressif Systems (Shanghai) Pte Ltd, 2018 | Espressif MIT License (for Espressif products only) | [esp-sr](https://github.com/espressif/esp-sr) |
+| esp_new_jpeg (through esp-dl) | StackChan 10 to 15, CoreS3 Lite 03-apps, 04-talk, 06-video | Espressif Systems (Shanghai) Co., Ltd., 2024 | Espressif MIT License (for Espressif products only) | [esp-adf-libs](https://github.com/espressif/esp-adf-libs) |
+| esp-dl, dl_fft | StackChan 10 to 15, CoreS3 Lite 03-apps, 04-talk, 06-video | Espressif Systems (Shanghai) Co., Ltd., 2021 | MIT | [esp-dl](https://github.com/espressif/esp-dl) |
 | human_face_detect | StackChan 10, 11, 15 | Espressif Systems (Shanghai) Co., Ltd., 2021 | MIT | [esp-dl](https://github.com/espressif/esp-dl) |
+| esp_peer (1.6.0, WebRTC connection) | CoreS3 Lite 06-video | Espressif Systems (Shanghai) Co., Ltd., 2025 | Espressif Modified MIT License (for Espressif products only) | [esp-webrtc-solution](https://github.com/espressif/esp-webrtc-solution) |
+| esp_libsrtp (1.0.0, libSRTP 3.0.0, through esp_peer) | CoreS3 Lite 06-video | Cisco Systems, Inc., 2001-2017; Dolby Laboratories, Inc., 2022 (one file) | BSD-3-Clause (libSRTP) | [esp-adf-libs](https://github.com/espressif/esp-adf-libs), from [libSRTP](https://github.com/cisco/libsrtp) |
+| esp_h264 (1.5.2, software H.264 encoder) | CoreS3 Lite 06-video | Espressif Systems (Shanghai) Co., Ltd.; Cisco Systems, 2013 (openh264) | Apache-2.0; the openh264 encoder inside is BSD-2-Clause | [esp-h264-component](https://github.com/espressif/esp-h264-component), encoder from [openh264](https://github.com/cisco/openh264) v2.2.0 |
+| esp_video (2.6.0, camera driver) | CoreS3 Lite 06-video | Espressif Systems (Shanghai) Co., Ltd., 2024 | Espressif MIT License (for Espressif products only) | [esp-video-components](https://github.com/espressif/esp-video-components) |
+| esp_cam_sensor (2.7.0, camera sensor drivers) | CoreS3 Lite 06-video | Espressif Systems (Shanghai) Co., Ltd. | Apache-2.0 | [esp-video-components](https://github.com/espressif/esp-video-components) |
+| esp_sccb_intf (1.0.1, camera control bus) | CoreS3 Lite 06-video | Espressif Systems (Shanghai) Co., Ltd. | Apache-2.0 | [esp-video-components](https://github.com/espressif/esp-video-components) |
+| esp_audio_codec (2.7.0, with the Opus codec) | CoreS3 Lite 06-video | Espressif Systems (Shanghai) Co., Ltd., 2025; Opus: Xiph.Org and others (see below) | Espressif Modified MIT License (for Espressif products only); Opus is BSD-3-Clause | [esp-adf-libs](https://github.com/espressif/esp-adf-libs), Opus from [opus](https://github.com/xiph/opus) |
 | M5GFX (0.2.36), with LovyanGFX and the parts it bundles | BALA2 03 to 06 | M5Stack, 2021; lovyan03, 2020; others below | MIT, FreeBSD and others (see below) | [M5GFX](https://github.com/m5stack/M5GFX) |
 
 
 M5GFX is MIT, Copyright (c) 2021 M5Stack. It contains LovyanGFX (FreeBSD License, Copyright (c) 2020 lovyan03). LovyanGFX has code from Adafruit and TFT_eSPI, and small libraries in `src/lgfx/utility`: TJpgDec (Copyright (C) 2019 ChaN), pngle (MIT, Copyright (c) 2019 kikuchan), miniz (public domain, Unlicense), QR code (MIT, Copyright (c) 2017 Richard Moore) and QOI (MIT). LovyanGFX's `license.txt` is copied in full below.
+
+esp_h264's README says its software encoder comes from openh264 v2.2.0 and its decoder from [tinyH264](https://github.com/udevbe/tinyh264). The headers of the tinyH264 part say Copyright (C) 2009 The Android Open Source Project, Apache-2.0. 06-video only uses the encoder, so the linker should drop the decoder.
+
+esp_audio_codec ships Opus as a prebuilt library and has no Opus notice of its own. Its README points to the [ESP-ADF copyright page](http://docs.espressif.com/projects/esp-adf/en/latest/COPYRIGHT.html) for third-party licenses. The Opus text below is the `COPYING` file from the Opus repo.
 
 ## The virtual parts (`*.wasm`)
 
@@ -83,7 +94,7 @@ SOFTWARE.
 
 ### Espressif MIT License
 
-Used by esp-sr and esp_new_jpeg:
+Used by esp-sr, esp_new_jpeg and esp_video. The text below is esp-sr's, from 2018. esp_video's copy is the same except the year: Copyright (c) 2024.
 
 ```text
 ESPRESSIF MIT License
@@ -106,6 +117,158 @@ FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
 COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+### Espressif Modified MIT License
+
+Used by esp_peer and esp_audio_codec. Both copies say Copyright (c) 2025. The wording is the same; esp_audio_codec's copy only drops the indent on two continuation lines. The text below is esp_peer's:
+
+```text
+Espressif Modified MIT License
+
+Copyright (c) 2025 Espressif Systems (Shanghai) CO., LTD
+
+Permission is hereby granted for use EXCLUSIVELY with Espressif Systems products.
+This includes the right to use, copy, modify, merge, publish, distribute, and sublicense
+the Software, subject to the following conditions:
+
+1. This Software MUST BE USED IN CONJUNCTION WITH ESPRESSIF SYSTEMS PRODUCTS.
+2. The above copyright notice and this permission notice shall be included in all copies
+   or substantial portions of the Software.
+3. Redistribution of the Software in source or binary form FOR USE WITH NON-ESPRESSIF PRODUCTS
+   is strictly prohibited.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
+FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+SPDX-License-Identifier: LicenseRef-Espressif-Modified-MIT
+```
+
+### BSD-3-Clause (libSRTP)
+
+Used by esp_libsrtp. One file also has Copyright (c) 2022, Dolby Laboratories, Inc. under the same terms. The text is libSRTP's `LICENSE`, as shipped in esp_libsrtp:
+
+```text
+/*
+ *	
+ * Copyright (c) 2001-2017 Cisco Systems, Inc.
+ * All rights reserved.
+ * 
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions
+ * are met:
+ * 
+ *   Redistributions of source code must retain the above copyright
+ *   notice, this list of conditions and the following disclaimer.
+ * 
+ *   Redistributions in binary form must reproduce the above
+ *   copyright notice, this list of conditions and the following
+ *   disclaimer in the documentation and/or other materials provided
+ *   with the distribution.
+ * 
+ *   Neither the name of the Cisco Systems, Inc. nor the names of its
+ *   contributors may be used to endorse or promote products derived
+ *   from this software without specific prior written permission.
+ * 
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+ * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+ * LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
+ * FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
+ * COPYRIGHT HOLDERS OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT,
+ * INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+ * (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+ * SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+ * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT,
+ * STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED
+ * OF THE POSSIBILITY OF SUCH DAMAGE.
+ *
+ */
+```
+
+### BSD-2-Clause (openh264)
+
+Used by the software encoder in esp_h264. The text is openh264's `LICENSE` (the same at tag v2.2.0 and on master):
+
+```text
+Copyright (c) 2013, Cisco Systems
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification,
+are permitted provided that the following conditions are met:
+
+* Redistributions of source code must retain the above copyright notice, this
+  list of conditions and the following disclaimer.
+
+* Redistributions in binary form must reproduce the above copyright notice, this
+  list of conditions and the following disclaimer in the documentation and/or
+  other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR
+ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
+ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+### BSD-3-Clause (Opus)
+
+Used by the Opus codec in esp_audio_codec. The text is Opus's `COPYING` file:
+
+```text
+Copyright 2001-2023 Xiph.Org, Skype Limited, Octasic,
+                    Jean-Marc Valin, Timothy B. Terriberry,
+                    CSIRO, Gregory Maxwell, Mark Borgerding,
+                    Erik de Castro Lopo, Mozilla, Amazon
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+
+- Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+
+- Redistributions in binary form must reproduce the above copyright
+notice, this list of conditions and the following disclaimer in the
+documentation and/or other materials provided with the distribution.
+
+- Neither the name of Internet Society, IETF or IETF Trust, nor the
+names of specific contributors, may be used to endorse or promote
+products derived from this software without specific prior written
+permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+``AS IS'' AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER
+OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+Opus is subject to the royalty-free patent licenses which are
+specified at:
+
+Xiph.Org Foundation:
+https://datatracker.ietf.org/ipr/1524/
+
+Microsoft Corporation:
+https://datatracker.ietf.org/ipr/1914/
+
+Broadcom Corporation:
+https://datatracker.ietf.org/ipr/1526/
 ```
 
 ### BSD-3-Clause (Bosch Sensortec)
@@ -429,7 +592,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 ### Apache License 2.0
 
-Used by ESP-IDF, mdns, esp_websocket_client, esp_lcd_ili9341, esp32-camera, esp_codec_dev, esp_jpeg, esp-bsp and esp-part:
+Used by ESP-IDF, mdns, esp_websocket_client, esp_lcd_ili9341, esp32-camera, esp_codec_dev, esp_jpeg, esp-bsp, esp_h264, esp_cam_sensor, esp_sccb_intf, tinyH264 (inside esp_h264) and esp-part:
 
 ```text
                                  Apache License
