@@ -1,3 +1,13 @@
+menu "tr_ota reads"
+    # GET / (status) and GET /log are open to anyone on the network by
+    # default, so a browser can read them. With this on they need the
+    # X-Token header too, like POST /update. For robots with a microphone or
+    # a camera, whose log can hold what was said.
+    config TR_OTA_PRIVATE_READS
+        bool "GET / and GET /log need the X-Token"
+        default n
+endmenu
+
 menu "tr_ota home Wi-Fi"
     # The name on the network: http://<name>.local/. Each device at home
     # needs its own, or mDNS gives one of them another name.

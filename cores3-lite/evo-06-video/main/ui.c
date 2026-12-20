@@ -579,6 +579,7 @@ esp_err_t ui_start(void)
                : ESP_ERR_NO_MEM;
 }
 
+#if CONFIG_EVO06_DEBUG
 esp_err_t ui_screen_get(httpd_req_t *req)
 {
     const uint16_t *c = gfx_canvas();
@@ -588,3 +589,4 @@ esp_err_t ui_screen_get(httpd_req_t *req)
     httpd_resp_set_type(req, "application/octet-stream");
     return httpd_resp_send(req, (const char *)c, GFX_W * GFX_H * 2);
 }
+#endif

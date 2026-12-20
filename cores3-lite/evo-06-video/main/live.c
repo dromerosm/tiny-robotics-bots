@@ -65,7 +65,6 @@ static volatile bool standby;
 static volatile int64_t t_standby;
 static char voice[24] = "senda"; // gpt-live-1.2's Spanish (Spain) voice
 static char last_error[120];
-static char said[160], heard[160];
 
 // The whole talk for the screen, in PSRAM: each turn is a marker byte
 // (LOG_YOU or LOG_BOT) and its words. Deltas of the same side go on the
@@ -268,30 +267,16 @@ static bool json_str(const char *msg, const char *key, char *out, size_t size)
     return true;
 }
 
-// Words come in small pieces: keep the end of the line for the screen, and
-// log it at the end of a sentence.
-static void words(char *line, size_t size, const char *piece, const char *who)
-{
-    size_t n = strlen(line);
-    if (n + strlen(piece) + 1 > size) {
-        size_t half = n / 2;
-        while ((line[half] & 0xC0) == 0x80) {
-            half++; // not inside a UTF-8 character
-        }
-        memmove(line, line + half, n - half + 1); // drop the older half
-    }
-    strncat(line, piece, size - strlen(line) - 1);
-    n = strlen(line);
-    if (n > 0 && strchr(".?!", line[n - 1])) {
-        ESP_LOGI(TAG, "%s:%s", who, line);
-    }
-}
-
 // The types of the events received, in order, a repeat written once: to
 // see what the API sends (GET /video).
+#if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
+static void cpu_mark(void);
+#endif
 static char event_types[600];
+#if CONFIG_EVO06_DEBUG
 static char last_event[700];       // the last event that is not a transcript delta, cut
 static char last_heard_event[300]; // the last input transcript event, cut
+#endif
 static char last_type[56];
 
 static void note_type(const char *type)
@@ -314,30 +299,31 @@ static void on_event(const char *msg)
     }
     dc_msgs++;
     note_type(type);
+#if CONFIG_EVO06_DEBUG
     if (!strstr(type, "transcript.delta")) {
         snprintf(last_event, sizeof(last_event), "%s", msg);
     }
-    char t[160];
+#endif
+    char t[160] = "";
+    // The words go to the talk log only (the screen and GET /video), never
+    // to ESP_LOG: the log ring outlives the talk.
     if (strcmp(type, "session.output_transcript.delta") == 0) {
         if (json_str(msg, "delta", t, sizeof(t))) {
-            if (said[0] && strchr(".?!", said[strlen(said) - 1])) {
-                said[0] = 0;
-            }
-            words(said, sizeof(said), t, "robot");
             log_add(LOG_BOT, t);
         }
     } else if (strcmp(type, "session.input_transcript.delta") == 0) {
+#if CONFIG_EVO06_DEBUG
         snprintf(last_heard_event, sizeof(last_heard_event), "%s", msg);
+#endif
         if (json_str(msg, "delta", t, sizeof(t))) {
-            if (heard[0] && strchr(".?!", heard[strlen(heard) - 1])) {
-                heard[0] = 0;
-            }
-            words(heard, sizeof(heard), t, "you");
             log_add(LOG_YOU, t);
         }
     } else if (strcmp(type, "session.started") == 0) {
         t_live = esp_timer_get_time();
         state = LIVE_TALKING;
+#if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
+        cpu_mark();
+#endif
         ESP_LOGI(TAG, "live %lld ms after the tap", (t_live - t_tap) / 1000);
     } else if (strcmp(type, "session.paused") == 0) {
         t_standby = esp_timer_get_time();
@@ -557,10 +543,12 @@ static void video_out(const uint8_t *h264, int len, uint32_t pts_ms)
     PEER_CALL(esp_peer_send_video(peer, &f));
 }
 
+#if CONFIG_EVO06_DEBUG
 // POST /video?test=encode: encode, send nothing.
 static void video_discard(const uint8_t *h264, int len, uint32_t pts_ms)
 {
 }
+#endif
 
 // ---------------------------------------------------------------------------
 // The session
@@ -645,7 +633,9 @@ static void session_end(void)
     }
     xSemaphoreGive(peer_lock);
     dc_open = dc_wanted = false;
-    said[0] = heard[0] = 0; // the screen clears with the talk (last_heard_event keeps a copy)
+#if CONFIG_EVO06_DEBUG
+    last_event[0] = last_heard_event[0] = 0;
+#endif
     log_clear();
     audio_play_flush();
     esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
@@ -748,7 +738,10 @@ static void talk_task(void *arg)
         if (state != LIVE_CONNECTING) {
             continue;
         }
-        last_error[0] = said[0] = heard[0] = state_log[0] = event_types[0] = last_type[0] = 0;
+        last_error[0] = state_log[0] = event_types[0] = last_type[0] = 0;
+#if CONFIG_EVO06_DEBUG
+        last_event[0] = last_heard_event[0] = 0;
+#endif
         log_clear();
         frames_in = tx_errors = tx_last_error = 0;
         audio_pts = 0;
@@ -919,24 +912,19 @@ bool live_standby(void)
     return standby && state == LIVE_TALKING;
 }
 
+// The name goes into the Worker's URL: lowercase letters only.
 void live_set_voice(const char *name)
 {
+    const size_t n = strlen(name);
+    if (n == 0 || n >= sizeof(voice) || strspn(name, "abcdefghijklmnopqrstuvwxyz") != n) {
+        return;
+    }
     snprintf(voice, sizeof(voice), "%s", name);
 }
 
 const char *live_error(void)
 {
     return last_error[0] ? last_error : video_error();
-}
-
-const char *live_said(void)
-{
-    return said;
-}
-
-const char *live_heard(void)
-{
-    return heard;
 }
 
 int live_audio_tx(void)
@@ -954,6 +942,7 @@ static int ms_since(int64_t t)
     return t && t_tap ? (int)((t - t_tap) / 1000) : -1;
 }
 
+#if CONFIG_EVO06_DEBUG
 // The media lines of an SDP (m=, rtpmap, fmtp, direction), to check what
 // both sides agreed on.
 static void sdp_media(const char *name, const char *sdp, httpd_req_t *req)
@@ -978,9 +967,65 @@ static void sdp_media(const char *name, const char *sdp, httpd_req_t *req)
         p = end + strspn(end, "\r\n");
     }
 }
+#endif
+
+#if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
+// The CPU per task since the talk went live (debug build): a snapshot of the
+// run-time counters at session.started, and the difference at GET /video.
+// Both arrays in PSRAM: internal RAM is short in a talk.
+#define CPU_TASKS 40
+static TaskStatus_t *cpu_then;
+static UBaseType_t cpu_then_n;
+static configRUN_TIME_COUNTER_TYPE cpu_then_total;
+
+static void cpu_mark(void)
+{
+    if (!cpu_then) {
+        cpu_then = heap_caps_calloc(CPU_TASKS, sizeof(TaskStatus_t), MALLOC_CAP_SPIRAM);
+    }
+    if (cpu_then) {
+        cpu_then_n = uxTaskGetSystemState(cpu_then, CPU_TASKS, &cpu_then_total);
+    }
+}
+
+static void cpu_text(httpd_req_t *req)
+{
+    TaskStatus_t *now = heap_caps_calloc(CPU_TASKS, sizeof(TaskStatus_t), MALLOC_CAP_SPIRAM);
+    if (!now || !cpu_then || !cpu_then_n) {
+        free(now);
+        httpd_resp_sendstr_chunk(req, "CPU per task: no talk yet\n");
+        return;
+    }
+    configRUN_TIME_COUNTER_TYPE total;
+    const UBaseType_t n = uxTaskGetSystemState(now, CPU_TASKS, &total);
+    const uint64_t span = total - cpu_then_total; // the time of one core
+    char line[80];
+    snprintf(line, sizeof(line), "CPU per task (%% of one core) in the last %llu s:\n",
+             (unsigned long long)(span / 1000000));
+    httpd_resp_sendstr_chunk(req, line);
+    for (UBaseType_t i = 0; i < n && span; i++) {
+        uint64_t before = 0;
+        for (UBaseType_t k = 0; k < cpu_then_n; k++) {
+            if (cpu_then[k].xHandle == now[i].xHandle) {
+                before = cpu_then[k].ulRunTimeCounter;
+                break;
+            }
+        }
+        const uint64_t used = now[i].ulRunTimeCounter - before;
+        snprintf(line, sizeof(line), "  %-12s %5.1f %% (core %d)\n", now[i].pcTaskName,
+                 100.0 * (double)used / (double)span,
+                 now[i].xCoreID == tskNO_AFFINITY ? -1 : (int)now[i].xCoreID);
+        httpd_resp_sendstr_chunk(req, line);
+    }
+    free(now);
+}
+#endif
 
 esp_err_t live_get(httpd_req_t *req)
 {
+    if (!tr_ota_token_ok(req)) { // the talk and the room's light: not for anyone
+        return ESP_OK;
+    }
     static const char *names[] = {"off", "connecting", "live", "closing"};
     static char text[1700];
     snprintf(text, sizeof(text),
@@ -989,13 +1034,12 @@ esp_err_t live_get(httpd_req_t *req)
              "audio packets per second: sent %d, received %d; Opus encode %d us, decode %d us; "
              "in this talk: %d frames, %d sends failed (last error %d)\n"
              "data channel: %s, %d messages, %d handed to gpt-6-luna; peer states: %s\n"
-             "event types: %s\nyou: %s\nrobot: %s\n",
+             "event types: %s\n",
              names[state], live_standby() ? " (standby)" : "",
              last_error[0] ? ", last error: " : "", last_error, voice, cam_on ? "on" : "off",
              ms_since(t_offer), ms_since(t_answer), ms_since(t_connected), ms_since(t_live),
              peer_state, audio_tx, audio_rx, enc_us, dec_us, frames_in, tx_errors, tx_last_error,
-             dc_open ? "open" : "closed", dc_msgs, delegations, state_log, event_types, heard,
-             said);
+             dc_open ? "open" : "closed", dc_msgs, delegations, state_log, event_types);
     httpd_resp_set_type(req, "text/plain; charset=utf-8");
     httpd_resp_sendstr_chunk(req, text);
     audio_stats(text, sizeof(text));
@@ -1027,6 +1071,7 @@ esp_err_t live_get(httpd_req_t *req)
         }
         httpd_resp_sendstr_chunk(req, "\n");
     }
+#if CONFIG_EVO06_DEBUG
     httpd_resp_sendstr_chunk(req, "last input transcript event: ");
     httpd_resp_sendstr_chunk(req, last_heard_event);
     httpd_resp_sendstr_chunk(req, "\n");
@@ -1035,6 +1080,7 @@ esp_err_t live_get(httpd_req_t *req)
     httpd_resp_sendstr_chunk(req, "\n");
     sdp_media("offer", offer, req);
     sdp_media("answer", answer, req);
+#endif
     snprintf(text, sizeof(text),
              "internal RAM: free %u KB, lowest %u KB, biggest block %u KB; PSRAM free %u KB\n",
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024,
@@ -1055,14 +1101,13 @@ esp_err_t live_get(httpd_req_t *req)
     httpd_resp_sendstr_chunk(req, "internal RAM free after each boot step (KB): ");
     httpd_resp_sendstr_chunk(req, boot_marks);
     httpd_resp_sendstr_chunk(req, "\n");
-    // CPU time per task since boot (FreeRTOS run-time stats).
-    static char stats[2048];
-    vTaskGetRunTimeStats(stats);
-    httpd_resp_sendstr_chunk(req, "CPU per task since boot:\n");
-    httpd_resp_sendstr_chunk(req, stats);
+#if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
+    cpu_text(req);
+#endif
     return httpd_resp_sendstr_chunk(req, NULL);
 }
 
+#if CONFIG_EVO06_DEBUG
 // GET /video/mic: the last 2 s of the cleaned microphone sound (what goes to
 // Opus), as a 16 kHz mono WAV file.
 esp_err_t live_mic_get(httpd_req_t *req)
@@ -1095,6 +1140,8 @@ esp_err_t live_mic_get(httpd_req_t *req)
     return err;
 }
 
+#endif
+
 esp_err_t live_post(httpd_req_t *req)
 {
     if (!tr_ota_token_ok(req)) {
@@ -1117,6 +1164,7 @@ esp_err_t live_post(httpd_req_t *req)
         if (httpd_query_key_value(query, "cam", value, sizeof(value)) == ESP_OK) {
             live_camera(value[0] != '0');
         }
+#if CONFIG_EVO06_DEBUG
         // Tests with no talk, with the audio running: the camera alone
         // (test=cam), the camera and the encoder (test=encode), or off.
         if (httpd_query_key_value(query, "test", value, sizeof(value)) == ESP_OK &&
@@ -1138,6 +1186,7 @@ esp_err_t live_post(httpd_req_t *req)
                        "\"Describe en una frase lo que ves ahora mismo por la camara.\"}]}}");
             send_event("{\"type\":\"response.create\"}");
         }
+#endif
         // sleep=1: sleep now (not in a talk); wake=1: wake now.
         if (httpd_query_key_value(query, "sleep", value, sizeof(value)) == ESP_OK) {
             httpd_resp_set_type(req, "text/plain");
@@ -1151,6 +1200,7 @@ esp_err_t live_post(httpd_req_t *req)
             httpd_resp_set_type(req, "text/plain");
             return httpd_resp_sendstr(req, tr_sleep_wake() == ESP_OK ? "awake\n" : "no answer\n");
         }
+#if CONFIG_EVO06_DEBUG
         // page=-1: the talk screen; page=0..4: an info page (without reg=).
         if (httpd_query_key_value(query, "reg", value, sizeof(value)) != ESP_OK &&
             httpd_query_key_value(query, "page", value, sizeof(value)) == ESP_OK) {
@@ -1175,6 +1225,7 @@ esp_err_t live_post(httpd_req_t *req)
         if (httpd_query_key_value(query, "loopback", value, sizeof(value)) == ESP_OK) {
             audio_loopback(value[0] == '1');
         }
+#endif
         if (httpd_query_key_value(query, "start", value, sizeof(value)) == ESP_OK) {
             live_start();
         }

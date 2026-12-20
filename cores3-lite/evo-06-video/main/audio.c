@@ -328,6 +328,7 @@ bool audio_ready(void)
     return ready;
 }
 
+#if CONFIG_EVO06_DEBUG
 void audio_loopback(bool on)
 {
     loopback = on;
@@ -347,3 +348,4 @@ int audio_clean_last(int16_t *dst, int n)
     }
     return n;
 }
+#endif

@@ -468,6 +468,7 @@ void video_off(void)
 {
     sink = NULL;
     want_on = false;
+    have_frame = false; // the last picture is not for later
     if (task) {
         xTaskNotifyGive(task);
     }
@@ -534,6 +535,7 @@ void video_stats(char *text, size_t size)
              error);
 }
 
+#if CONFIG_EVO06_DEBUG
 esp_err_t video_frame_get(httpd_req_t *req)
 {
     if (!ready || !have_frame) { // before the first frame i420 holds nothing yet
@@ -543,10 +545,14 @@ esp_err_t video_frame_get(httpd_req_t *req)
     return httpd_resp_send(req, (const char *)i420, VIDEO_W * VIDEO_H * 3 / 2);
 }
 
+#endif
+
 // The GC0308 at 0x21 on tr_board's I2C bus, for video_reg(): its own device
 // handle, made on first use (the camera driver keeps its own).
 static i2c_master_dev_handle_t reg_dev;
-static char reg_text[64];
+#if CONFIG_EVO06_DEBUG
+static char reg_text[64]; // the last video_reg() result
+#endif
 
 static esp_err_t reg_open(void)
 {
@@ -579,6 +585,7 @@ static esp_err_t sensor_write(int page, int reg, int val)
     return err;
 }
 
+#if CONFIG_EVO06_DEBUG
 esp_err_t video_reg(int page, int reg, int val)
 {
     if (reg_open() != ESP_OK) {
@@ -605,6 +612,7 @@ const char *video_reg_text(void)
 {
     return reg_text;
 }
+#endif
 
 unsigned video_preview_count(void)
 {
