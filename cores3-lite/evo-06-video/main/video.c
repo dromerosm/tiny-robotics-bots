@@ -26,6 +26,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "esp_video_device.h"
+#include "esp_video_ioctl.h"
 #include "esp_video_init.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -46,6 +47,7 @@ static const char *TAG = "video";
 
 static int fd = -1;
 static uint8_t *bufs[BUFFERS];
+static size_t buf_len[BUFFERS];
 static uint32_t pixfmt; // what the sensor gives: YUYV or UYVY
 static esp_h264_enc_handle_t enc;
 static esp_h264_enc_param_sw_handle_t param;
@@ -59,6 +61,10 @@ static volatile unsigned preview_n;
 // encoder's). have_frame: i420 holds a frame, not uninitialized memory.
 static bool ready;
 static volatile bool have_frame;
+// The sleep (tr_sleep) cut the camera's power: the sensor lost its register
+// table, which esp_video writes only at start and on a format change.
+static volatile bool sensor_lost;
+static void on_sleep(bool going_to_sleep);
 static SemaphoreHandle_t preview_lock;
 static TaskHandle_t task;
 static video_sink_fn volatile sink;
@@ -77,6 +83,56 @@ static void fail(const char *what)
 {
     snprintf(error, sizeof(error), "%s: errno %d", what, errno);
     ESP_LOGW(TAG, "%s", error);
+}
+
+// The capture buffers: asked for, mapped and queued.
+static bool buffers_setup(void)
+{
+    struct v4l2_requestbuffers req = {
+        .count = BUFFERS, .type = V4L2_BUF_TYPE_VIDEO_CAPTURE, .memory = V4L2_MEMORY_MMAP};
+    if (ioctl(fd, VIDIOC_REQBUFS, &req) != 0) {
+        fail("VIDIOC_REQBUFS");
+        return false;
+    }
+    for (int i = 0; i < BUFFERS; i++) {
+        struct v4l2_buffer b = {
+            .type = V4L2_BUF_TYPE_VIDEO_CAPTURE, .memory = V4L2_MEMORY_MMAP, .index = i};
+        if (ioctl(fd, VIDIOC_QUERYBUF, &b) != 0) {
+            fail("VIDIOC_QUERYBUF");
+            return false;
+        }
+        bufs[i] = mmap(NULL, b.length, PROT_READ | PROT_WRITE, MAP_SHARED, fd, b.m.offset);
+        buf_len[i] = b.length;
+        if (bufs[i] == MAP_FAILED || ioctl(fd, VIDIOC_QBUF, &b) != 0) {
+            fail("mmap/VIDIOC_QBUF");
+            return false;
+        }
+    }
+    return true;
+}
+
+// After the camera's power came back: the sensor's whole table again.
+// esp_video refuses a sensor format while capture buffers exist (EBUSY), so
+// they go first and come back after. Only with the stream off.
+static bool sensor_setup_again(void)
+{
+    holding = false; // the held buffer goes with the others
+    for (int i = 0; i < BUFFERS; i++) {
+        if (bufs[i] && bufs[i] != MAP_FAILED) {
+            munmap(bufs[i], buf_len[i]);
+        }
+        bufs[i] = NULL;
+    }
+    struct v4l2_requestbuffers none = {
+        .count = 0, .type = V4L2_BUF_TYPE_VIDEO_CAPTURE, .memory = V4L2_MEMORY_MMAP};
+    esp_cam_sensor_format_t sf;
+    if (ioctl(fd, VIDIOC_REQBUFS, &none) != 0) {
+        fail("VIDIOC_REQBUFS 0");
+    } else if (ioctl(fd, VIDIOC_G_SENSOR_FMT, &sf) != 0 ||
+               ioctl(fd, VIDIOC_S_SENSOR_FMT, &sf) != 0) {
+        fail("VIDIOC_S_SENSOR_FMT");
+    }
+    return buffers_setup(); // the buffers back in any case
 }
 
 esp_err_t video_init(void)
@@ -140,24 +196,8 @@ esp_err_t video_init(void)
                  (unsigned long)f.fmt.pix.height);
         return ESP_ERR_NOT_SUPPORTED;
     }
-    struct v4l2_requestbuffers req = {
-        .count = BUFFERS, .type = V4L2_BUF_TYPE_VIDEO_CAPTURE, .memory = V4L2_MEMORY_MMAP};
-    if (ioctl(fd, VIDIOC_REQBUFS, &req) != 0) {
-        fail("VIDIOC_REQBUFS");
+    if (!buffers_setup()) {
         return ESP_FAIL;
-    }
-    for (int i = 0; i < BUFFERS; i++) {
-        struct v4l2_buffer b = {
-            .type = V4L2_BUF_TYPE_VIDEO_CAPTURE, .memory = V4L2_MEMORY_MMAP, .index = i};
-        if (ioctl(fd, VIDIOC_QUERYBUF, &b) != 0) {
-            fail("VIDIOC_QUERYBUF");
-            return ESP_FAIL;
-        }
-        bufs[i] = mmap(NULL, b.length, PROT_READ | PROT_WRITE, MAP_SHARED, fd, b.m.offset);
-        if (bufs[i] == MAP_FAILED || ioctl(fd, VIDIOC_QBUF, &b) != 0) {
-            fail("mmap/VIDIOC_QBUF");
-            return ESP_FAIL;
-        }
     }
     out = heap_caps_malloc(OUT_MAX, MALLOC_CAP_SPIRAM);
     i420 = heap_caps_aligned_alloc(16, VIDEO_W * VIDEO_H * 3 / 2, MALLOC_CAP_SPIRAM);
@@ -168,6 +208,7 @@ esp_err_t video_init(void)
         return ESP_ERR_NO_MEM;
     }
     ready = true;
+    tr_sleep_add_hook(on_sleep);
     ESP_LOGI(TAG, "camera ready: %.4s %dx%d", (char *)&pixfmt, CAM_W, CAM_H);
     return ESP_OK;
 }
@@ -291,6 +332,13 @@ static void video_task(void *arg)
                 ioctl(fd, VIDIOC_QBUF, &held);
                 holding = false;
             }
+            if (sensor_lost) { // write the sensor's table again: same format, all registers
+                error[0] = 0;
+                if (sensor_setup_again() && !error[0]) {
+                    sensor_lost = false;
+                    live_mark("sensor again");
+                }
+            }
             if (!opened || !stream(true)) {
                 encoder_close();
                 want_on = false;
@@ -378,8 +426,25 @@ static void video_task(void *arg)
     }
 }
 
+// Before the robot sleeps: the video off (its stream must not run while the
+// camera's power goes), and the sensor to set up again at the next start.
+static void on_sleep(bool going_to_sleep)
+{
+    if (!going_to_sleep) {
+        return;
+    }
+    video_off();
+    for (int i = 0; i < 20 && running; i++) { // the task stops the stream
+        vTaskDelay(pdMS_TO_TICKS(50));
+    }
+    sensor_lost = true;
+}
+
 void video_on(video_sink_fn to)
 {
+    if (tr_sleep_asleep()) {
+        tr_sleep_wake(); // the camera's power comes back first
+    }
     if (!ready) { // video_init() failed part way: fd may be open, buffers missing
         return;
     }

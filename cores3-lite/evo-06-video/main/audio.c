@@ -94,6 +94,23 @@ static void audio_task(void *arg)
     bool waiting = true;
     int64_t t_io = 0, window = esp_timer_get_time();
     for (;;) {
+        // Asleep (tr_sleep: never in a talk): stop the speaker, the
+        // microphones and I2S until a touch wakes the robot. I2S keeps the
+        // CPU awake, so without this there is no light sleep.
+        if (tr_sleep_asleep()) {
+            tr_audio_pause(true);
+            ESP_LOGI(TAG, "asleep: audio stopped");
+            tr_sleep_wait_awake();
+            tr_audio_pause(false);
+            ESP_LOGI(TAG, "awake: audio on again");
+            voice.out = voice.in; // nothing old to play or to send
+            clean.out = clean.in;
+            waiting = true;
+            window = esp_timer_get_time();
+            count = 0;
+            t_io = 0;
+            continue;
+        }
         if (waiting && voice.in - voice.out >= PREFILL) {
             waiting = false;
         }

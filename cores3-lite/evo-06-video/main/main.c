@@ -55,4 +55,15 @@ void app_main(void)
         ESP_LOGW(TAG, "no screen");
     }
     live_mark("ui");
+    // Low power after 1 minute with no touch and no talk, also on USB power
+    // (this robot lives on its cable): the screen, the speaker and
+    // microphones, the camera and light sensor, the motion sensor off, and
+    // the CPU at 80 MHz with light sleep between ticks. Wi-Fi stays on, so
+    // updates and POST /video still work. A touch on the screen wakes it.
+    tr_sleep_on_usb(true);
+    tr_sleep_set_after(60);
+    if (tr_sleep_start() != ESP_OK) {
+        ESP_LOGW(TAG, "no low power mode");
+    }
+    live_mark("sleep");
 }

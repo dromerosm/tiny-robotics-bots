@@ -19,6 +19,11 @@
 // window at the top right (picture in picture), and the words wrap to its
 // left.
 //
+// Low power (tr_sleep, set up in main.c): after 1 minute with no touch and
+// no talk, the screen goes off with the rest. This task then waits, and a
+// touch on the screen wakes the robot: that touch only wakes it, and the
+// screen comes back as it was.
+//
 // Everything is drawn on gfx's canvas in PSRAM, in Inter with antialiasing,
 // and sent to the screen in one go. Lines wrap at their width in pixels.
 #include "ui.h"
@@ -342,6 +347,11 @@ static void info_page(void)
             add(WHITE, GFX_TEXT, "PSRAM: %u KB free",
                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024);
             add(DIM, GFX_TEXT, "Up %lld min", (long long)(now / 60000000));
+            char sl[64];
+            tr_sleep_status(sl, sizeof(sl));
+            sl[strcspn(sl, "\n")] = 0;
+            sl[0] = 'S'; // "sleep: awake, sleeps in 42 s" -> "Sleep: ..."
+            add(DIM, GFX_TEXT, "%s", sl);
             break;
     }
     if (page == PAGES - 1) { // the System page: the Off button under its lines
@@ -443,6 +453,15 @@ static void ui_task(void *arg)
     int x0 = 0, y0 = 0, scroll0 = 0, last_x = 0;
     int64_t drawn = 0;
     for (;;) {
+        // Asleep: nothing to draw (the panel is off). Wait for the touch
+        // that wakes it, then draw everything again.
+        if (tr_sleep_asleep()) {
+            tr_sleep_wait_awake();
+            was_down = false;
+            asking = 0;
+            drawn = 0;
+            continue;
+        }
         int x, y;
         const bool down = tr_touch_read(&x, &y);
         bool redraw = false;

@@ -272,6 +272,10 @@ void tr_sleep_set_after(int seconds);
 // sleeps, about 4 mA less, and a reset starts it again on wake: the screen
 // answers touches again about 0.3 s later.
 void tr_sleep_head_only(bool on);
+// Sleep with USB power too (off at start: USB keeps the robot awake, and
+// plugging it in wakes it). For a robot that stays on its cable, as a
+// CoreS3 on a desk: the screen still goes off when nobody uses it.
+void tr_sleep_on_usb(bool on);
 // fn(true) runs before the robot sleeps, fn(false) after it wakes, in the
 // sleep task. Up to 4.
 typedef void (*tr_sleep_fn)(bool going_to_sleep);
