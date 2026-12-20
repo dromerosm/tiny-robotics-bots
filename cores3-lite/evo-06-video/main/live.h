@@ -33,8 +33,6 @@ bool live_standby(void);
 void live_set_voice(const char *name);
 // For the screen: the last error, and the last words of each side.
 const char *live_error(void);
-const char *live_said(void);
-const char *live_heard(void);
 // The whole talk so far (cleared when it ends): turns that start with
 // '\x01' (you) or '\x02' (the bot). Copies the newest size - 1 bytes into
 // dst and returns how many; *version changes whenever the talk does.

@@ -33,11 +33,9 @@ void audio_clean_flush(void);
 // The voice to play (16 kHz mono), and drop what is still waiting.
 void audio_play(const int16_t *samples, int n);
 void audio_play_flush(void);
-// Loudness now, 0 to 1: the voice being played, and the cleaned microphones.
-float audio_level(void);
+// Loudness now, 0 to 1, of the cleaned microphones.
 float audio_mic_level(void);
 // Speaker volume, 0 to 100.
 void audio_volume(int percent);
-int audio_get_volume(void);
 // One block of numbers for GET /video.
 void audio_stats(char *text, size_t size);

@@ -27,6 +27,7 @@
 // Everything is drawn on gfx's canvas in PSRAM, in Inter with antialiasing,
 // and sent to the screen in one go. Lines wrap at their width in pixels.
 #include "ui.h"
+#include "tr_ota.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -459,6 +460,22 @@ void ui_show(int p)
     show = p < 0 ? -1 : p % PAGES;
 }
 
+// What the talk screen shows, as one number: the screen is drawn again
+// only when it changes (the info pages, with their live values, every 0.5 s).
+static uint32_t talk_key(void)
+{
+    uint32_t h = 2166136261u; // FNV-1a
+    const uint32_t v[] = {live_talk_version(), live_state(), live_standby(), live_camera_on(),
+                          video_running()};
+    for (size_t i = 0; i < sizeof(v) / sizeof(v[0]); i++) {
+        h = (h ^ v[i]) * 16777619u;
+    }
+    for (const char *e = live_error(); *e; e++) {
+        h = (h ^ (uint8_t)*e) * 16777619u;
+    }
+    return h;
+}
+
 static void ui_task(void *arg)
 {
     bool was_down = false, dragged = false;
@@ -546,7 +563,10 @@ static void ui_task(void *arg)
             asking = 0;
             redraw = true;
         }
-        if (redraw || now - drawn > 500000) { // the values every 0.5 s
+        static uint32_t key;
+        const uint32_t k = info || asking ? 0 : talk_key();
+        if (redraw || k != key || now - drawn > (info ? 500000 : 5000000)) {
+            key = k;
             drawn = now;
             draw();
         }
@@ -579,8 +599,12 @@ esp_err_t ui_start(void)
                : ESP_ERR_NO_MEM;
 }
 
+#if CONFIG_EVO06_DEBUG
 esp_err_t ui_screen_get(httpd_req_t *req)
 {
+    if (!tr_ota_token_ok(req)) {
+        return ESP_OK;
+    }
     const uint16_t *c = gfx_canvas();
     if (!c) {
         return httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "no screen");
@@ -588,3 +612,4 @@ esp_err_t ui_screen_get(httpd_req_t *req)
     httpd_resp_set_type(req, "application/octet-stream");
     return httpd_resp_send(req, (const char *)c, GFX_W * GFX_H * 2);
 }
+#endif

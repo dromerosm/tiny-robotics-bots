@@ -26,11 +26,14 @@
 
 static const char *TAG = "audio";
 
-#define RING      AUDIO_RATE       // 1 s of voice to play
-#define MIC_RING  (AUDIO_RATE * 2) // 2 s of cleaned sound to send
-#define MAX_DELAY 2048             // reference delay line, in samples
-#define SLOTS     4                // frames on their way to the AEC
-#define FILTER    4                // AEC filter, in frames
+// Powers of two: the indexes are free-running uint32_t, and `% size` must
+// stay continuous when they wrap (after about 74 h).
+#define RING     16384 // about 1 s of voice to play
+#define MIC_RING 32768 // about 2 s of cleaned sound to send
+_Static_assert((RING & (RING - 1)) == 0 && (MIC_RING & (MIC_RING - 1)) == 0, "powers of two");
+#define MAX_DELAY 2048 // reference delay line, in samples
+#define SLOTS     4    // frames on their way to the AEC
+#define FILTER    4    // AEC filter, in frames
 // Microphones through the echo canceller. Two (04-talk) take 136 KB of
 // internal RAM, measured here; one takes about half, and leaves room for
 // the video and WebRTC.
@@ -54,12 +57,17 @@ static ring_t voice = {.size = RING}, clean = {.size = MIC_RING};
 static bool ready;             // audio_start() finished: the rings and tasks exist
 static volatile bool loopback; // test: the voice we play goes up as the microphone
 
-static void ring_push(ring_t *r, const int16_t *s, int n)
+static volatile int mic_lost; // cleaned samples dropped: the sender fell behind
+
+// Returns how many samples did not fit.
+static int ring_push(ring_t *r, const int16_t *s, int n)
 {
-    for (int i = 0; i < n && r->in - r->out < r->size; i++) {
+    int i = 0;
+    for (; i < n && r->in - r->out < r->size; i++) {
         r->s[r->in % r->size] = s[i];
         r->in++;
     }
+    return n - i;
 }
 
 static int ring_pop(ring_t *r, int16_t *s, int n)
@@ -76,7 +84,7 @@ static aec_handle_t *aec;
 static int frame; // samples per AEC frame
 static QueueHandle_t to_aec;
 static int16_t *slots[SLOTS]; // the microphones, then the reference: each `frame` samples
-static volatile float level, mic_level;
+static volatile float mic_level;
 // Loudest 1 s of the microphone before and after the echo canceller (RMS).
 static volatile int raw_peak_rms, clean_peak_rms;
 static volatile int volume = 60; // 04-talk: 40 was too quiet
@@ -126,7 +134,6 @@ static void audio_task(void *arg)
         t_io += esp_timer_get_time() - t0;
 
         int16_t *s = slots[slot];
-        int64_t sq_play = 0;
         for (int i = 0; i < frame; i++) {
             delay[delay_pos % MAX_DELAY] = play[i];
             s[i] = in[i * TR_AUDIO_INPUTS + MIC_A];
@@ -135,14 +142,12 @@ static void audio_task(void *arg)
             }
             s[MICS * frame + i] = delay[(delay_pos + MAX_DELAY - ref_delay) % MAX_DELAY];
             delay_pos++;
-            sq_play += play[i] * play[i];
         }
         if (xQueueSend(to_aec, &slot, 0) == pdTRUE) {
             slot = (slot + 1) % SLOTS;
         } else {
             overruns++; // the AEC fell behind: this frame is lost
         }
-        level = fminf(1.0f, sqrtf((float)sq_play / frame) / 6000.0f);
         if (++count == 5 * AUDIO_RATE / frame) { // every 5 s
             const int64_t now = esp_timer_get_time();
             frames10 = count * 10 * 1000000LL / (now - window);
@@ -180,7 +185,7 @@ static void aec_task(void *arg)
             sq += mono[i] * mono[i];
         }
         if (!loopback) {
-            ring_push(&clean, mono, frame);
+            mic_lost += ring_push(&clean, mono, frame);
         }
         mic_level = fminf(1.0f, sqrtf((float)sq / frame) / 3000.0f);
         static int frames, raw_max, clean_max;
@@ -270,6 +275,7 @@ int audio_clean_read(int16_t *samples, int n)
 void audio_clean_flush(void)
 {
     clean.out = clean.in;
+    mic_lost = 0; // counted again from the start of the next talk
 }
 
 void audio_play(const int16_t *samples, int n)
@@ -287,11 +293,7 @@ void audio_play(const int16_t *samples, int n)
 void audio_play_flush(void)
 {
     voice.out = voice.in;
-}
-
-float audio_level(void)
-{
-    return level;
+    gaps = skips = 0; // counted per talk (this runs when a talk ends)
 }
 
 float audio_mic_level(void)
@@ -305,22 +307,18 @@ void audio_volume(int percent)
     tr_audio_volume(volume);
 }
 
-int audio_get_volume(void)
-{
-    return volume;
-}
-
 void audio_stats(char *text, size_t size)
 {
     snprintf(text, size,
              "audio: %d frames per 10 s (real time: %d), AEC %d us, play+record %d us per %d us "
-             "frame; AEC overruns %d, voice gaps %d, skips %d, buffered %d ms, volume %d\n"
+             "frame; AEC overruns %d, voice gaps %d, skips %d, buffered %d ms, volume %d; "
+             "microphone lost in this talk (the sender fell behind) %d ms\n"
              "microphone RMS (loudest frame of the last second): %d before the echo canceller, %d "
              "after\n",
              frames10, frame ? 10 * AUDIO_RATE / frame : 0, aec_us, io_us,
              frame ? frame * 1000000 / AUDIO_RATE : 0, overruns, gaps, skips,
-             (int)((voice.in - voice.out) * 1000 / AUDIO_RATE), volume, raw_peak_rms,
-             clean_peak_rms);
+             (int)((voice.in - voice.out) * 1000 / AUDIO_RATE), volume,
+             mic_lost * 1000 / AUDIO_RATE, raw_peak_rms, clean_peak_rms);
 }
 
 bool audio_ready(void)
@@ -328,6 +326,7 @@ bool audio_ready(void)
     return ready;
 }
 
+#if CONFIG_EVO06_DEBUG
 void audio_loopback(bool on)
 {
     loopback = on;
@@ -347,3 +346,4 @@ int audio_clean_last(int16_t *dst, int n)
     }
     return n;
 }
+#endif

@@ -152,6 +152,11 @@ static esp_err_t touch_icon_handler(httpd_req_t *req)
 // GET /log: the ring, oldest first.
 static esp_err_t log_handler(httpd_req_t *req)
 {
+#if CONFIG_TR_OTA_PRIVATE_READS
+    if (!tr_ota_token_ok(req)) {
+        return ESP_OK;
+    }
+#endif
     static char copy[LOG_SIZE];
     portENTER_CRITICAL(&ring_lock);
     const uint32_t used = ring.used, start = (ring.head + LOG_SIZE - used) % LOG_SIZE;
@@ -575,6 +580,11 @@ const char *tr_ota_token(void)
 // to /app instead, when the example has that page; curl still gets the text.
 static esp_err_t info_handler(httpd_req_t *req)
 {
+#if CONFIG_TR_OTA_PRIVATE_READS
+    if (!tr_ota_token_ok(req)) {
+        return ESP_OK;
+    }
+#endif
     char accept[128] = "";
     httpd_req_get_hdr_value_str(req, "Accept", accept, sizeof(accept));
     if (strstr(accept, "text/html") && has_app_page()) {

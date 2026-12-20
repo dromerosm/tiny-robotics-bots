@@ -93,7 +93,9 @@ An example adds its own lines to `GET /` with `tr_ota_add_status(fn)`, up to 4. 
 
 A browser that opens `/` goes to `/app` when the example has a page there. `curl` still gets the text.
 
-`GET /log` only has `ESP_LOG` lines, not `printf` output. The token is printed with `printf` on purpose, so it never reaches `/log`, which anyone on the network can read. The Wi-Fi driver's own logs are cut to warnings, so the 4 KB hold more useful lines. The log does show the network name.
+`GET /log` only has `ESP_LOG` lines, not `printf` output. The token is printed with `printf` on purpose, so it never reaches `/log`, which anyone on the network can read.
+
+`GET /` and `GET /log` are open to anyone on the network by default, so a browser can read them. A robot with a microphone or a camera can close them: with `CONFIG_TR_OTA_PRIVATE_READS=y` they need the `X-Token` header too, like `POST /update` (cores3-lite evo-06 does this). The icons stay open. The Wi-Fi driver's own logs are cut to warnings, so the 4 KB hold more useful lines. The log does show the network name.
 
 Every endpoint, ours and the example's, first checks the `Host` header. It must be `<hostname>.local`, the device's IP or `localhost` (the emulator), with or without a port. Anything else gets a 403. This stops DNS rebinding: a web page on another site points its own name at the robot's address and reads the open pages, like `/log`, through the visitor's browser. Its requests still carry its own name in `Host`. A request with no `Host` at all (HTTP/1.0) passes, because browsers always send one.
 

@@ -16,6 +16,7 @@
 // candidate is enough and the NAT's address shows up in the checks, as in
 // esp-webrtc-solution's openai_demo.
 #include "live.h"
+#include "json_text.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -35,6 +36,7 @@
 #include "esp_timer.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/ringbuf.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "sdkconfig.h"
@@ -65,7 +67,6 @@ static volatile bool standby;
 static volatile int64_t t_standby;
 static char voice[24] = "senda"; // gpt-live-1.2's Spanish (Spain) voice
 static char last_error[120];
-static char said[160], heard[160];
 
 // The whole talk for the screen, in PSRAM: each turn is a marker byte
 // (LOG_YOU or LOG_BOT) and its words. Deltas of the same side go on the
@@ -180,6 +181,17 @@ static volatile int offer_len;
 
 static void *opus_enc, *opus_dec;
 static int16_t *pcm;
+// Their Opus packets, from the peer task to the decode task: decoding takes
+// 8-15 ms a packet, and inside the peer lock it held up our own sends (34 of
+// 50 packets a second went out).
+static RingbufHandle_t rx_ring;
+// Our Opus packets, from the Opus task to the peer task, which sends them
+// with the peer lock it holds anyway: the Opus task waited for that lock,
+// and its core sat idle (19 %) while only 38 of 50 packets a second went
+// out. Each item: the packet's time (uint32_t, ms), then the packet.
+static RingbufHandle_t tx_ring;
+static TaskHandle_t dec_task_h;
+static volatile int rx_dropped;
 
 // Numbers for the screen and GET /video.
 static volatile int audio_tx, audio_rx, tx_count, rx_count, enc_us, dec_us, dc_msgs, delegations;
@@ -209,89 +221,16 @@ static void set_error(const char *fmt, ...)
 // ---------------------------------------------------------------------------
 // The session's events, on the data channel
 
-// A JSON string value after "key":, copied into out (escapes stay as they
-// are). Enough for our events, as in 04-talk.
-static bool json_str(const char *msg, const char *key, char *out, size_t size)
-{
-    char pat[32];
-    snprintf(pat, sizeof(pat), "\"%s\":", key);
-    const char *p = strstr(msg, pat);
-    if (!p) {
-        return false;
-    }
-    p += strlen(pat);
-    while (*p == ' ') {
-        p++;
-    }
-    if (*p++ != '"') {
-        return false;
-    }
-    // Undo the escapes: \" \\ \/ \n \t, and \uXXXX to UTF-8 (surrogate
-    // pairs, as emoji, become '?').
-    size_t n = 0;
-    while (*p && *p != '"' && n + 4 < size) {
-        if (*p != '\\') {
-            out[n++] = *p++;
-            continue;
-        }
-        p++;
-        const char e = *p ? *p++ : 0;
-        if (e == 'u') {
-            unsigned cp = 0;
-            int i = 0;
-            for (; i < 4 && isxdigit((unsigned char)p[i]); i++) {
-                cp = cp << 4 | (unsigned)(isdigit((unsigned char)p[i])
-                                              ? p[i] - '0'
-                                              : (tolower((unsigned char)p[i]) - 'a' + 10));
-            }
-            p += i;
-            if (cp >= 0xD800 && cp <= 0xDFFF) {
-                out[n++] = '?';
-                if (cp <= 0xDBFF && p[0] == '\\' && p[1] == 'u') {
-                    p += strnlen(p, 6); // skip the low half too
-                }
-            } else if (cp < 0x80) {
-                out[n++] = (char)cp;
-            } else if (cp < 0x800) {
-                out[n++] = (char)(0xC0 | cp >> 6);
-                out[n++] = (char)(0x80 | (cp & 0x3F));
-            } else {
-                out[n++] = (char)(0xE0 | cp >> 12);
-                out[n++] = (char)(0x80 | (cp >> 6 & 0x3F));
-                out[n++] = (char)(0x80 | (cp & 0x3F));
-            }
-        } else {
-            out[n++] = e == 'n' || e == 't' ? ' ' : e ? e : ' ';
-        }
-    }
-    out[n] = 0;
-    return true;
-}
-
-// Words come in small pieces: keep the end of the line for the screen, and
-// log it at the end of a sentence.
-static void words(char *line, size_t size, const char *piece, const char *who)
-{
-    size_t n = strlen(line);
-    if (n + strlen(piece) + 1 > size) {
-        size_t half = n / 2;
-        while ((line[half] & 0xC0) == 0x80) {
-            half++; // not inside a UTF-8 character
-        }
-        memmove(line, line + half, n - half + 1); // drop the older half
-    }
-    strncat(line, piece, size - strlen(line) - 1);
-    n = strlen(line);
-    if (n > 0 && strchr(".?!", line[n - 1])) {
-        ESP_LOGI(TAG, "%s:%s", who, line);
-    }
-}
-
 // The types of the events received, in order, a repeat written once: to
 // see what the API sends (GET /video).
+#if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
+static void cpu_mark(void);
+#endif
 static char event_types[600];
+#if CONFIG_EVO06_DEBUG
 static char last_event[700];       // the last event that is not a transcript delta, cut
 static char last_heard_event[300]; // the last input transcript event, cut
+#endif
 static char last_type[56];
 
 static void note_type(const char *type)
@@ -314,30 +253,31 @@ static void on_event(const char *msg)
     }
     dc_msgs++;
     note_type(type);
+#if CONFIG_EVO06_DEBUG
     if (!strstr(type, "transcript.delta")) {
         snprintf(last_event, sizeof(last_event), "%s", msg);
     }
-    char t[160];
+#endif
+    char t[160] = "";
+    // The words go to the talk log only (the screen and GET /video), never
+    // to ESP_LOG: the log ring outlives the talk.
     if (strcmp(type, "session.output_transcript.delta") == 0) {
         if (json_str(msg, "delta", t, sizeof(t))) {
-            if (said[0] && strchr(".?!", said[strlen(said) - 1])) {
-                said[0] = 0;
-            }
-            words(said, sizeof(said), t, "robot");
             log_add(LOG_BOT, t);
         }
     } else if (strcmp(type, "session.input_transcript.delta") == 0) {
+#if CONFIG_EVO06_DEBUG
         snprintf(last_heard_event, sizeof(last_heard_event), "%s", msg);
+#endif
         if (json_str(msg, "delta", t, sizeof(t))) {
-            if (heard[0] && strchr(".?!", heard[strlen(heard) - 1])) {
-                heard[0] = 0;
-            }
-            words(heard, sizeof(heard), t, "you");
             log_add(LOG_YOU, t);
         }
     } else if (strcmp(type, "session.started") == 0) {
         t_live = esp_timer_get_time();
         state = LIVE_TALKING;
+#if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
+        cpu_mark();
+#endif
         ESP_LOGI(TAG, "live %lld ms after the tap", (t_live - t_tap) / 1000);
     } else if (strcmp(type, "session.paused") == 0) {
         t_standby = esp_timer_get_time();
@@ -428,18 +368,44 @@ static int on_audio_info(esp_peer_audio_stream_info_t *info, void *ctx)
     return 0;
 }
 
+// In the peer task, with the peer lock held: only a copy.
 static int on_audio_data(esp_peer_audio_frame_t *f, void *ctx)
 {
-    esp_audio_dec_in_raw_t raw = {.buffer = f->data, .len = f->size};
-    esp_audio_dec_out_frame_t out = {.buffer = (uint8_t *)pcm, .len = PCM_MAX * 2};
-    esp_audio_dec_info_t info;
-    const int64_t t0 = esp_timer_get_time();
-    if (esp_opus_dec_decode(opus_dec, &raw, &out, &info) == ESP_AUDIO_ERR_OK) {
-        audio_play(pcm, out.decoded_size / 2);
+    if (f->size <= 0 || xRingbufferSend(rx_ring, f->data, f->size, 0) != pdTRUE) {
+        rx_dropped++;
     }
-    dec_us = (int)(esp_timer_get_time() - t0);
     rx_count++;
     return 0;
+}
+
+static void ring_drain(RingbufHandle_t ring)
+{
+    size_t n;
+    void *item;
+    while ((item = xRingbufferReceive(ring, &n, 0))) {
+        vRingbufferReturnItem(ring, item);
+    }
+}
+
+static void dec_task(void *arg)
+{
+    for (;;) {
+        size_t n;
+        uint8_t *item = xRingbufferReceive(rx_ring, &n, portMAX_DELAY);
+        if (!item) {
+            continue;
+        }
+        esp_audio_dec_in_raw_t raw = {.buffer = item, .len = n};
+        esp_audio_dec_out_frame_t out = {.buffer = (uint8_t *)pcm, .len = PCM_MAX * 2};
+        esp_audio_dec_info_t info;
+        const int64_t t0 = esp_timer_get_time();
+        const bool ok = esp_opus_dec_decode(opus_dec, &raw, &out, &info) == ESP_AUDIO_ERR_OK;
+        vRingbufferReturnItem(rx_ring, item);
+        if (ok) {
+            audio_play(pcm, out.decoded_size / 2);
+        }
+        dec_us = (int)(esp_timer_get_time() - t0);
+    }
 }
 
 static int on_channel_open(esp_peer_data_channel_info_t *ch, void *ctx)
@@ -477,11 +443,37 @@ static int on_video_data(esp_peer_video_frame_t *f, void *ctx)
     return 0; // GPT-Live sends no video
 }
 
+// In the peer task: send the Opus packets waiting in tx_ring.
+static void send_audio(void)
+{
+    size_t n;
+    uint8_t *item;
+    while ((item = xRingbufferReceive(tx_ring, &n, 0))) {
+        uint32_t pts;
+        memcpy(&pts, item, sizeof(pts));
+        esp_peer_audio_frame_t f = {
+            .pts = pts, .data = item + sizeof(pts), .size = (int)(n - sizeof(pts))};
+        const int sent = connected ? PEER_CALL(esp_peer_send_audio(peer, &f)) : ESP_PEER_ERR_NONE;
+        vRingbufferReturnItem(tx_ring, item);
+        if (sent == ESP_PEER_ERR_NONE) {
+            tx_count++;
+        } else {
+            tx_errors++;
+            tx_last_error = sent;
+        }
+    }
+}
+
+// esp_peer's loop: every 10 ms. Every 5 ms cost more of core 0, which is
+// full in a talk with the camera; the voice packets are 20 ms apart.
+#define PEER_LOOP_MS 10
+
 static void peer_task(void *arg)
 {
     while (peer_running) {
         PEER_CALL(esp_peer_main_loop(peer));
-        vTaskDelay(pdMS_TO_TICKS(5));
+        send_audio();
+        vTaskDelay(pdMS_TO_TICKS(PEER_LOOP_MS));
     }
     xSemaphoreGive(peer_done);
     vTaskSuspend(NULL); // session_end() deletes it (its stack is in PSRAM)
@@ -520,19 +512,19 @@ static void opus_task(void *arg)
             // The time of the sound, not of the send: frames go out in bursts,
             // and with the send time several got almost the same RTP
             // timestamp, so OpenAI heard only bits ("¿me repites eso?").
-            esp_peer_audio_frame_t f = {
-                .pts = audio_pts,
-                .data = out,
-                .size = (int)o.encoded_bytes,
-            };
-            audio_pts += OPUS_MS;
-            const int sent = PEER_CALL(esp_peer_send_audio(peer, &f));
-            if (sent == ESP_PEER_ERR_NONE) {
-                tx_count++;
+            // The packet waits in tx_ring for the peer task (send_audio).
+            uint8_t *slot;
+            const size_t need = sizeof(uint32_t) + o.encoded_bytes;
+            if (xRingbufferSendAcquire(tx_ring, (void **)&slot, need, 0) == pdTRUE) {
+                const uint32_t pts = audio_pts;
+                memcpy(slot, &pts, sizeof(pts));
+                memcpy(slot + sizeof(pts), out, o.encoded_bytes);
+                xRingbufferSendComplete(tx_ring, slot);
             } else {
                 tx_errors++;
-                tx_last_error = sent;
+                tx_last_error = -1; // the queue is full: the peer task is stuck
             }
+            audio_pts += OPUS_MS;
             frames_in++;
             if (esp_timer_get_time() - window >= 1000000) {
                 break; // update the numbers below even if we fall behind
@@ -557,10 +549,12 @@ static void video_out(const uint8_t *h264, int len, uint32_t pts_ms)
     PEER_CALL(esp_peer_send_video(peer, &f));
 }
 
+#if CONFIG_EVO06_DEBUG
 // POST /video?test=encode: encode, send nothing.
 static void video_discard(const uint8_t *h264, int len, uint32_t pts_ms)
 {
 }
+#endif
 
 // ---------------------------------------------------------------------------
 // The session
@@ -591,6 +585,10 @@ static int exchange_sdp(void)
         .buffer_size_tx = 1024,
     };
     esp_http_client_handle_t h = esp_http_client_init(&cfg);
+    if (!h) {
+        set_error("no memory for the Worker request");
+        return -1;
+    }
     esp_http_client_set_header(h, "X-Robot-Token", CONFIG_TALK_TOKEN);
     esp_http_client_set_header(h, "Content-Type", "application/sdp");
     int len = -1;
@@ -629,7 +627,14 @@ static void session_end(void)
     connected = false;
     if (peer_running) {
         peer_running = false;
-        xSemaphoreTake(peer_done, pdMS_TO_TICKS(2000));
+        if (xSemaphoreTake(peer_done, pdMS_TO_TICKS(3000)) != pdTRUE) {
+            // The peer task is stuck, maybe inside esp_peer with the peer
+            // lock held: deleting it would leave the lock taken and every
+            // later send waiting for ever. Start again instead.
+            ESP_LOGE(TAG, "the peer task did not stop: restarting");
+            vTaskDelay(pdMS_TO_TICKS(100));
+            esp_restart();
+        }
     }
     if (peer_task_h) {
         peer_stack_left = uxTaskGetStackHighWaterMark(peer_task_h);
@@ -645,8 +650,12 @@ static void session_end(void)
     }
     xSemaphoreGive(peer_lock);
     dc_open = dc_wanted = false;
-    said[0] = heard[0] = 0; // the screen clears with the talk (last_heard_event keeps a copy)
+#if CONFIG_EVO06_DEBUG
+    last_event[0] = last_heard_event[0] = 0;
+#endif
     log_clear();
+    ring_drain(rx_ring);
+    ring_drain(tx_ring);
     audio_play_flush();
     esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
     ESP_LOGI(TAG, "talk ended after %lld s; internal RAM lowest %u KB",
@@ -748,13 +757,19 @@ static void talk_task(void *arg)
         if (state != LIVE_CONNECTING) {
             continue;
         }
-        last_error[0] = said[0] = heard[0] = state_log[0] = event_types[0] = last_type[0] = 0;
+        last_error[0] = state_log[0] = event_types[0] = last_type[0] = 0;
+#if CONFIG_EVO06_DEBUG
+        last_event[0] = last_heard_event[0] = 0;
+#endif
         log_clear();
         frames_in = tx_errors = tx_last_error = 0;
         audio_pts = 0;
         close_asked = session_closed = connected = dc_open = dc_wanted = false;
         t_offer = t_answer = t_connected = t_live = 0;
         delegations = dc_msgs = 0;
+        ring_drain(rx_ring);
+        ring_drain(tx_ring);
+        rx_dropped = 0;
         esp_opus_dec_reset(opus_dec);
         esp_wifi_set_ps(WIFI_PS_NONE); // no modem sleep in a talk: less delay
         if (!CONFIG_TALK_URL[0] || !CONFIG_TALK_TOKEN[0]) {
@@ -857,6 +872,20 @@ esp_err_t live_init(void)
     // Core 1, between the echo canceller (6) and the video (3): in a talk
     // with the camera, core 0 had 1 % idle (peer 46 %, Opus 33 %, Wi-Fi 20 %)
     // and core 1 had 38 %. If core 1 runs short, the video loses frames.
+    // Their voice: a 16 KB ring of packets (about 2 s at 48 kbit/s) and its
+    // decode task, on core 0 with the peer task, one priority above it: core
+    // 0 is full in a talk with the camera, and the voice we play must not
+    // wait (the ring holds the network meanwhile).
+    rx_ring = xRingbufferCreateWithCaps(16 * 1024, RINGBUF_TYPE_NOSPLIT, MALLOC_CAP_SPIRAM);
+    tx_ring = xRingbufferCreateWithCaps(8 * 1024, RINGBUF_TYPE_NOSPLIT, MALLOC_CAP_SPIRAM);
+    if (!tx_ring) {
+        return ESP_ERR_NO_MEM;
+    }
+    if (!rx_ring || xTaskCreatePinnedToCoreWithCaps(dec_task, "decode", 32 * 1024, NULL, 6,
+                                                    &dec_task_h, 0, MALLOC_CAP_SPIRAM) != pdPASS) {
+        dec_task_h = NULL;
+        ESP_LOGE(TAG, "no memory for the decode task");
+    }
     if (xTaskCreatePinnedToCoreWithCaps(opus_task, "opus", 40 * 1024, NULL, 4, &opus_task_h, 1,
                                         MALLOC_CAP_SPIRAM) != pdPASS) {
         opus_task_h = NULL;
@@ -875,8 +904,10 @@ void live_start(void)
         set_error("no audio: see the log of the boot");
         return;
     }
-    if (!talk_task_h || !opus_task_h) {
-        set_error("no %s task: no memory at boot", !talk_task_h ? "talk" : "Opus");
+    if (!talk_task_h || !opus_task_h || !dec_task_h) {
+        set_error("no %s task: no memory at boot", !talk_task_h   ? "talk"
+                                                   : !opus_task_h ? "Opus"
+                                                                  : "decode");
         return;
     }
     // TLS for the Worker and DTLS need some internal RAM (their big buffers
@@ -919,24 +950,18 @@ bool live_standby(void)
     return standby && state == LIVE_TALKING;
 }
 
+// The name goes into the Worker's URL: lowercase letters only.
 void live_set_voice(const char *name)
 {
+    if (!voice_name_ok(name, sizeof(voice))) {
+        return;
+    }
     snprintf(voice, sizeof(voice), "%s", name);
 }
 
 const char *live_error(void)
 {
     return last_error[0] ? last_error : video_error();
-}
-
-const char *live_said(void)
-{
-    return said;
-}
-
-const char *live_heard(void)
-{
-    return heard;
 }
 
 int live_audio_tx(void)
@@ -954,6 +979,7 @@ static int ms_since(int64_t t)
     return t && t_tap ? (int)((t - t_tap) / 1000) : -1;
 }
 
+#if CONFIG_EVO06_DEBUG
 // The media lines of an SDP (m=, rtpmap, fmtp, direction), to check what
 // both sides agreed on.
 static void sdp_media(const char *name, const char *sdp, httpd_req_t *req)
@@ -978,24 +1004,79 @@ static void sdp_media(const char *name, const char *sdp, httpd_req_t *req)
         p = end + strspn(end, "\r\n");
     }
 }
+#endif
+
+#if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
+// The CPU per task since the talk went live (debug build): a snapshot of the
+// run-time counters at session.started, and the difference at GET /video.
+// Both arrays in PSRAM: internal RAM is short in a talk.
+#define CPU_TASKS 40
+static TaskStatus_t *cpu_then;
+static UBaseType_t cpu_then_n;
+static configRUN_TIME_COUNTER_TYPE cpu_then_total;
+
+static void cpu_mark(void)
+{
+    if (!cpu_then) {
+        cpu_then = heap_caps_calloc(CPU_TASKS, sizeof(TaskStatus_t), MALLOC_CAP_SPIRAM);
+    }
+    if (cpu_then) {
+        cpu_then_n = uxTaskGetSystemState(cpu_then, CPU_TASKS, &cpu_then_total);
+    }
+}
+
+static void cpu_text(httpd_req_t *req)
+{
+    TaskStatus_t *now = heap_caps_calloc(CPU_TASKS, sizeof(TaskStatus_t), MALLOC_CAP_SPIRAM);
+    if (!now || !cpu_then || !cpu_then_n) {
+        free(now);
+        httpd_resp_sendstr_chunk(req, "CPU per task: no talk yet\n");
+        return;
+    }
+    configRUN_TIME_COUNTER_TYPE total;
+    const UBaseType_t n = uxTaskGetSystemState(now, CPU_TASKS, &total);
+    const uint64_t span = total - cpu_then_total; // the time of one core
+    char line[80];
+    snprintf(line, sizeof(line), "CPU per task (%% of one core) in the last %llu s:\n",
+             (unsigned long long)(span / 1000000));
+    httpd_resp_sendstr_chunk(req, line);
+    for (UBaseType_t i = 0; i < n && span; i++) {
+        uint64_t before = 0;
+        for (UBaseType_t k = 0; k < cpu_then_n; k++) {
+            if (cpu_then[k].xHandle == now[i].xHandle) {
+                before = cpu_then[k].ulRunTimeCounter;
+                break;
+            }
+        }
+        const uint64_t used = now[i].ulRunTimeCounter - before;
+        snprintf(line, sizeof(line), "  %-12s %5.1f %% (core %d)\n", now[i].pcTaskName,
+                 100.0 * (double)used / (double)span,
+                 now[i].xCoreID == tskNO_AFFINITY ? -1 : (int)now[i].xCoreID);
+        httpd_resp_sendstr_chunk(req, line);
+    }
+    free(now);
+}
+#endif
 
 esp_err_t live_get(httpd_req_t *req)
 {
+    if (!tr_ota_token_ok(req)) { // the talk and the room's light: not for anyone
+        return ESP_OK;
+    }
     static const char *names[] = {"off", "connecting", "live", "closing"};
     static char text[1700];
     snprintf(text, sizeof(text),
              "talk: %s%s%s%s, voice %s, camera %s\n"
              "steps (ms after the tap): offer %d, answer %d, connected %d, live %d; peer state %d\n"
              "audio packets per second: sent %d, received %d; Opus encode %d us, decode %d us; "
-             "in this talk: %d frames, %d sends failed (last error %d)\n"
+             "in this talk: %d frames, %d sends failed (last error %d), %d received dropped\n"
              "data channel: %s, %d messages, %d handed to gpt-6-luna; peer states: %s\n"
-             "event types: %s\nyou: %s\nrobot: %s\n",
+             "event types: %s\n",
              names[state], live_standby() ? " (standby)" : "",
              last_error[0] ? ", last error: " : "", last_error, voice, cam_on ? "on" : "off",
              ms_since(t_offer), ms_since(t_answer), ms_since(t_connected), ms_since(t_live),
              peer_state, audio_tx, audio_rx, enc_us, dec_us, frames_in, tx_errors, tx_last_error,
-             dc_open ? "open" : "closed", dc_msgs, delegations, state_log, event_types, heard,
-             said);
+             rx_dropped, dc_open ? "open" : "closed", dc_msgs, delegations, state_log, event_types);
     httpd_resp_set_type(req, "text/plain; charset=utf-8");
     httpd_resp_sendstr_chunk(req, text);
     audio_stats(text, sizeof(text));
@@ -1027,6 +1108,7 @@ esp_err_t live_get(httpd_req_t *req)
         }
         httpd_resp_sendstr_chunk(req, "\n");
     }
+#if CONFIG_EVO06_DEBUG
     httpd_resp_sendstr_chunk(req, "last input transcript event: ");
     httpd_resp_sendstr_chunk(req, last_heard_event);
     httpd_resp_sendstr_chunk(req, "\n");
@@ -1035,6 +1117,7 @@ esp_err_t live_get(httpd_req_t *req)
     httpd_resp_sendstr_chunk(req, "\n");
     sdp_media("offer", offer, req);
     sdp_media("answer", answer, req);
+#endif
     snprintf(text, sizeof(text),
              "internal RAM: free %u KB, lowest %u KB, biggest block %u KB; PSRAM free %u KB\n",
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024,
@@ -1055,18 +1138,20 @@ esp_err_t live_get(httpd_req_t *req)
     httpd_resp_sendstr_chunk(req, "internal RAM free after each boot step (KB): ");
     httpd_resp_sendstr_chunk(req, boot_marks);
     httpd_resp_sendstr_chunk(req, "\n");
-    // CPU time per task since boot (FreeRTOS run-time stats).
-    static char stats[2048];
-    vTaskGetRunTimeStats(stats);
-    httpd_resp_sendstr_chunk(req, "CPU per task since boot:\n");
-    httpd_resp_sendstr_chunk(req, stats);
+#if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
+    cpu_text(req);
+#endif
     return httpd_resp_sendstr_chunk(req, NULL);
 }
 
+#if CONFIG_EVO06_DEBUG
 // GET /video/mic: the last 2 s of the cleaned microphone sound (what goes to
 // Opus), as a 16 kHz mono WAV file.
 esp_err_t live_mic_get(httpd_req_t *req)
 {
+    if (!tr_ota_token_ok(req)) {
+        return ESP_OK;
+    }
     const int n = 2 * AUDIO_RATE;
     uint8_t *wav = heap_caps_malloc(44 + n * 2, MALLOC_CAP_SPIRAM);
     if (!wav) {
@@ -1095,6 +1180,8 @@ esp_err_t live_mic_get(httpd_req_t *req)
     return err;
 }
 
+#endif
+
 esp_err_t live_post(httpd_req_t *req)
 {
     if (!tr_ota_token_ok(req)) {
@@ -1117,6 +1204,7 @@ esp_err_t live_post(httpd_req_t *req)
         if (httpd_query_key_value(query, "cam", value, sizeof(value)) == ESP_OK) {
             live_camera(value[0] != '0');
         }
+#if CONFIG_EVO06_DEBUG
         // Tests with no talk, with the audio running: the camera alone
         // (test=cam), the camera and the encoder (test=encode), or off.
         if (httpd_query_key_value(query, "test", value, sizeof(value)) == ESP_OK &&
@@ -1138,6 +1226,7 @@ esp_err_t live_post(httpd_req_t *req)
                        "\"Describe en una frase lo que ves ahora mismo por la camara.\"}]}}");
             send_event("{\"type\":\"response.create\"}");
         }
+#endif
         // sleep=1: sleep now (not in a talk); wake=1: wake now.
         if (httpd_query_key_value(query, "sleep", value, sizeof(value)) == ESP_OK) {
             httpd_resp_set_type(req, "text/plain");
@@ -1151,6 +1240,7 @@ esp_err_t live_post(httpd_req_t *req)
             httpd_resp_set_type(req, "text/plain");
             return httpd_resp_sendstr(req, tr_sleep_wake() == ESP_OK ? "awake\n" : "no answer\n");
         }
+#if CONFIG_EVO06_DEBUG
         // page=-1: the talk screen; page=0..4: an info page (without reg=).
         if (httpd_query_key_value(query, "reg", value, sizeof(value)) != ESP_OK &&
             httpd_query_key_value(query, "page", value, sizeof(value)) == ESP_OK) {
@@ -1175,6 +1265,7 @@ esp_err_t live_post(httpd_req_t *req)
         if (httpd_query_key_value(query, "loopback", value, sizeof(value)) == ESP_OK) {
             audio_loopback(value[0] == '1');
         }
+#endif
         if (httpd_query_key_value(query, "start", value, sizeof(value)) == ESP_OK) {
             live_start();
         }

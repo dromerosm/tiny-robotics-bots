@@ -1,14 +1,14 @@
 dependencies:
   # The echo canceller (AEC), as in 04-talk.
-  espressif/esp-sr: "*"
+  espressif/esp-sr: "~2.6.2"
   # WebRTC: ICE, DTLS-SRTP, RTP and the data channel (esp-webrtc-solution).
   espressif/esp_peer: "~1.6"
   # Opus for the voice both ways.
-  espressif/esp_audio_codec: "*"
+  espressif/esp_audio_codec: "~2.7.0"
   # H.264 in software for the camera (the ESP32-S3 has no H.264 hardware).
   espressif/esp_h264: "~1.5"
   # The camera through Espressif's V4L2 driver (esp_video, esp_cam_sensor),
   # not esp32-camera: on this board esp32-camera gave no frames while the
   # audio (I2S) ran (04-talk), and xiaozhi-esp32 runs esp_video with the
   # audio on, on the same board.
-  espressif/esp_video: "*"
+  espressif/esp_video: "~2.6.0"

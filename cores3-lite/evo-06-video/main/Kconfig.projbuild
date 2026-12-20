@@ -1,3 +1,13 @@
+menu "06-video bench tools"
+    # Off in the normal build. On in the debug build (VARIANT=debug, see
+    # sdkconfig.debug): GET /video/mic, /video/frame and /screen, POST
+    # /video test=, ask=, page=, reg= and loopback=, the raw events and the
+    # CPU per task in GET /video. All of them still need the X-Token.
+    config EVO06_DEBUG
+        bool "Bench and debug tools"
+        default n
+endmenu
+
 menu "06-video Worker"
     # From environment variables, as the Wi-Fi settings: scripts/build.sh
     # passes them from the file in WIFI_ENV. Never in git.
