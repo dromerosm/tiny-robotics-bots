@@ -67,7 +67,7 @@ In a talk with the camera on (2 frames a second at 160 x 120):
 | CPU | `peer` 71 % and `opus` 72 % of a core; core 1 has 18 % left |
 | Internal RAM | 26 KB free, 23 KB at the lowest |
 
-Asked by voice "¿Qué ves ahora mismo por la cámara?", it answered "Veo a una persona con gafas, en una habitación con poca luz" ("I see a person with glasses in a dimly lit room"). Before the exposure change, it answered "it is all very dark, I can barely see a blurry shape", and `GET /video/frame` showed a face in a dark image (mean brightness 29 of 255).
+Asked by voice "¿Qué ves ahora mismo por la cámara?", it answered "Veo a una persona con gafas, en una habitación con poca luz" ("I see a person with glasses in a dimly lit room"). Before the exposure change, it answered "it is all very dark, I can barely see a blurry shape", and `GET /video/frame` (now in the debug build only) showed a face in a dark image (mean brightness 29 of 255).
 
 `GET /video` shows the free internal RAM after each boot step. In KB: start 297, Wi-Fi and updates 218, camera 217, I2S 206, echo canceller 113, the rest of the audio 103, talk 102, screen 76, encoder open 57, camera streaming 38.
 
@@ -95,7 +95,7 @@ After 1 minute with no touch on the screen and no talk, on any screen, the CoreS
 - **Also on USB power.** On StackChan, USB keeps the robot awake. This board lives on its cable, so `tr_sleep_on_usb(true)` (new in tr_board, off by default) lets it sleep there too.
 - **Off while it sleeps:** the panel and its backlight, the speaker and the microphones (the audio task stops I2S with `tr_audio_pause`), the camera's power and the light sensor that shares it, and the motion sensor. The CPU drops to 80 MHz and goes into light sleep between ticks (`CONFIG_PM_ENABLE`, tickless idle). Awake, tr_sleep holds the CPU at 240 MHz with light sleep off, so a talk runs as before.
 - **On while it sleeps:** Wi-Fi, in modem sleep, so updates, `GET /video` and `POST /video` keep working. `POST /video?start=1` wakes it and starts the talk.
-- **Kept awake by:** a touch, a talk (from connecting to its end), and the camera test (`test=cam|encode`). The Opus task checks the last two every 10 ms, so this works even with no screen.
+- **Kept awake by:** a touch, a talk (from connecting to its end), and the camera test (`test=cam|encode`, debug build). The Opus task checks the last two every 10 ms, so this works even with no screen.
 - **The camera after sleep.** Cutting its power wipes the GC0308's registers, and `esp_video` writes them only at start or on a format change. So the next time the video starts, `video.c` frees the capture buffer, sets the same sensor format again (`VIDIOC_S_SENSOR_FMT`, which `esp_video` refuses while buffers exist), and asks for the buffer again. Without this, the stream started but no frame came.
 
 Measured on 2026-12-20, on USB power, in a dark room:
@@ -110,29 +110,80 @@ Measured on 2026-12-20, on USB power, in a dark room:
 
 Not measured: the current. The AXP2101 on this board reads the battery voltage but not its current, and on USB the battery gives none. 20-sleep went from 111 mA to about 15 mA with the same steps and the two Wi-Fi sleep options. Those two cost about 12 KB of internal RAM, which a camera talk needs, so they stay off here.
 
+In a talk on 2026-12-20, with the camera on, a dark room and two questions
+by voice. "Before" is main at b42d62b; "after" is this version. CPU is the
+share of one core since the talk went live (debug build).
+
+| What | Before | After |
+| --- | --- | --- |
+| Voice packets sent a second | 31 to 36 of 50 | 50 of 50 (also with the camera off) |
+| Microphone lost (the sender fell behind) | not counted; OpenAI lost words | 0 ms |
+| What OpenAI heard of "Hola, ¿qué ves delante de ti? ..." | "Hola, ¿qué ves delante de" or nothing | the whole question |
+| `peer` task (core 0) | 52 to 55 % | 33 to 37 %, and the decode task 32 to 34 % |
+| `ui` task (core 0) | 12.9 % | 1 to 4 % |
+| Internal RAM free in a talk | 17 KB (biggest block 9 KB) | 22 KB (biggest block 14 KB) |
+| Voice gaps in a talk (the voice we play ran empty) | 1 or 2, while a third of our packets were lost | about 10 with the camera, 4 without |
+
+What changed:
+
+- **Their voice is decoded in its own task.** The peer task only copies each packet into a ring. Decoding takes 8 to 15 ms a packet, and inside the peer lock it held up our own sends.
+- **Our packets are sent by the peer task.** The Opus task puts each packet in a ring and goes on encoding. Before, it waited for the peer lock while its core sat idle.
+- **The talk screen is drawn only when something on it changes** (or every 5 s), not every 0.5 s.
+- **The peer loop runs every 10 ms**, not 5, and the decode task runs one priority above it.
+- Tried and dropped: asking OpenAI for mono 16 kHz Opus (`a=fmtp:111 stereo=0;maxplaybackrate=16000`). Its answer ignores it, and decoding costs the same.
+
+Both cores are now nearly full in a talk with the camera (core 0 has 0 to 2 % left). See "Not done".
+
+## Security
+
+Anyone on the home network can reach the board, so:
+
+- **Every read needs the `X-Token` header**, like the writes: `GET /video` (the talk), and `GET /` and `GET /log` (tr_ota's `TR_OTA_PRIVATE_READS`, on here). Only the icons are open.
+- **The words of a talk never go to the log.** They stay in the talk log in PSRAM, which is cleared when the talk ends. The raw events (debug build) are cleared at the start and end of each talk.
+- **The bench tools are in the debug build only** (below): the microphone, the camera picture, the screen, camera registers and the other tests. They need the token too.
+- `voice=` takes lowercase letters only, because it goes into the Worker's URL.
+
+Still open: updates are not signed, the flash is not encrypted, and the update token travels in plain HTTP on the home network. See "Not done".
+
 ## Endpoints
 
 | Request | What it does |
 | --- | --- |
-| `GET /video` | State, the steps of the last talk (ms after the tap), audio and video numbers, RAM, the boot steps and CPU per task |
-| `POST /video?start=1` / `stop=1` | Start or end a talk (header `X-Token`) |
-| `POST /video?cam=0\|1&fps=N&kbps=N&volume=N&voice=NAME` | Settings (header `X-Token`). `cam` works in a talk too: off stops the camera |
+All of them need the header `X-Token`.
+
+| Request | What it does |
+| --- | --- |
+| `GET /video` | State, the steps of the last talk (ms after the tap), audio and video numbers, the talk, RAM and the boot steps |
+| `POST /video?start=1` / `stop=1` | Start or end a talk |
+| `POST /video?cam=0\|1&fps=N&kbps=N&volume=N&voice=NAME` | Settings. `cam` works in a talk too: off stops the camera |
+| `POST /video?sleep=1` / `wake=1` | Low power now (not in a talk), or wake now. `GET /video` shows the state on its `sleep:` line, and so does the System page |
+| `GET /`, `GET /log`, `POST /update` | Status, the log and updates over Wi-Fi (tr_ota) |
+
+Only in the debug build:
+
+| Request | What it does |
+| --- | --- |
+| `GET /video` | Also the raw events, the SDP media lines and the CPU per task since the talk went live |
 | `POST /video?test=cam\|encode\|off` | With no talk: the camera alone, or the camera and the encoder, with nothing sent |
 | `POST /video?ask=1` | In a talk: asks the model by text what the camera shows |
-| `GET /video/frame` | The last frame encoded: 160 x 120 I420, no header |
+| `GET /video/frame` | The last frame encoded: 160 x 120 I420, no header. Dropped when the video stops |
 | `GET /video/mic` | The last 2 s of the cleaned microphone sound, as a 16 kHz WAV |
-| `POST /video?loopback=1\|0` | Test: the voice we play goes up instead of the microphone |
-| `POST /video?reg=d3[&val=80][&page=1]` | Test: read or write a camera register (hex) |
-| `POST /video?page=-1\|0..4` | Test: show the talk screen (-1) or an info page |
-| `POST /video?sleep=1` / `wake=1` | Low power now (not in a talk), or wake now (header `X-Token`). `GET /video` shows the state on its `sleep:` line, and so does the System page |
-| `GET /screen` | Test: what the screen shows, 320 x 240 RGB565 (high byte first). A read during a redraw can catch a half-drawn picture |
-| `GET /`, `POST /update` | Status and updates over Wi-Fi (tr_ota) |
+| `POST /video?loopback=1\|0` | The voice we play goes up instead of the microphone |
+| `POST /video?reg=d3[&val=80][&page=1]` | Read or write a camera register (hex) |
+| `POST /video?page=-1\|0..4` | Show the talk screen (-1) or an info page |
+| `GET /screen` | What the screen shows, 320 x 240 RGB565 (high byte first). A read during a redraw can catch a half-drawn picture |
 
 ## Build and flash
 
 ```bash
 WIFI_ENV=path/to/wifi.env scripts/build.sh cores3-lite/evo-06-video
 curl -m 300 -H "X-Token: <token>" --data-binary @cores3-lite/evo-06-video/build/video.bin http://cores3-lite.local/update
+```
+
+The debug build (the bench tools above, and the CPU per task) goes to `build-debug/` and `out/<name>-debug.bin`:
+
+```bash
+WIFI_ENV=path/to/wifi.env VARIANT=debug scripts/build.sh cores3-lite/evo-06-video
 ```
 
 It needs `TALK_URL` and `TALK_TOKEN` in the `WIFI_ENV` file, as 04-talk. The board posts to `/rtc` on the same host as `TALK_URL`. Over the air, send `build/video.bin` (the app alone), not the merged image in `out/`: tr_ota refuses that one with `bad image`.
@@ -142,5 +193,8 @@ It needs `TALK_URL` and `TALK_TOKEN` in the `WIFI_ENV` file, as 04-talk. The boa
 - Compare the echo cancelling with one and two microphones in a real talk.
 - Encoding a bright frame takes longer (up to 0.9 s at 160 x 120), so in a talk fewer frames go out.
 - More frames a second: core 1 has little time left in a talk.
+- Fewer voice gaps with the camera on: core 0 is full (decode, peer, Wi-Fi). The next step is cheaper Opus: 8 kHz for our voice (as OpenAI's own ESP32 example), which frees core 1, and then moving work off core 0. PCMU or PCMA would cost almost nothing, but OpenAI documents them for SIP and WebSocket only, not WebRTC, and `esp_peer` takes one codec for both ways.
+- With the camera off, the model once described a scene it could not see ("una pared clara y un póster azul", in a dark room). The instructions could tell it to say when it has no picture.
+- Signed updates (`CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT`), anti-rollback, and flash and NVS encryption. Encryption, secure boot and anti-rollback burn eFuses, which cannot be undone.
 - Measure the current asleep and awake on battery, with a meter on the battery.
 - Restart the encoder only on a real PLI. The software encoder cannot force a key frame, so it opens again.
