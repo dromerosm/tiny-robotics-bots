@@ -30,6 +30,30 @@ The Worker starts the session itself (`session.start`), so the robot can't chang
 
 From the robot, the Worker passes only audio (`session.input_audio.append`) and `session.close` to OpenAI. It keeps `robot.image` for `look`. To the robot, it passes everything except the delegated model's own events (`response.event`). They are big, and the robot does not need them.
 
+## Talk with video: POST /rtc
+
+GPT-Live takes video only over WebRTC. For CoreS3 Lite [06-video](../../cores3-lite/evo-06-video) the board makes the WebRTC connection itself. The Worker only adds the session and our API key to the board's offer:
+
+```
+POST https://stackchan-talk.<account>.workers.dev/rtc[?voice=<name>]
+X-Robot-Token: <the robot's token>
+Content-Type: application/sdp
+
+<the board's SDP offer>
+```
+
+The Worker posts `{session, transport: {type: "webrtc", sdp}}` to `https://api.openai.com/v1/live/sessions` and gives back OpenAI's SDP answer (200, `application/sdp`), with the session id in `X-Live-Session`. After that, audio, video and the `oai-events` data channel go straight between the board and OpenAI.
+
+| Setting | Value |
+| --- | --- |
+| Model | `gpt-live-1.2` |
+| Voice | `?voice=` from `RTC_VOICES`: the voices of `/live` plus the ten new ones of 1.2 (`senda` and `lino` are Spanish, Spain). Otherwise `vesper` |
+| Audio | No `audio.format`: over WebRTC the codec comes from the SDP (Opus) |
+| Instructions | Those of `/live`, plus a line saying it sees the robot's camera live |
+| Delegation | `gpt-6-luna` with web search only. `brain_ask` and `look` need the sideband WebSocket, which is not done yet |
+
+Errors: 403 without the right token, 405 if not POST, 413 without a length or over 16 KB, 400 if the body is not SDP, 502 if OpenAI refuses (the reason goes to the Worker's logs). Logs and traces are on (`observability` in `wrangler.jsonc`).
+
 ## Second Brain
 
 The robot can answer from a notes app (a "second brain") that runs as another Worker, `second-brain`. It can only read. That Worker is not in this repo. Use your own, with a `RobotBrain` entrypoint that has an `ask(question)` method.

@@ -176,18 +176,102 @@ function same(a, b) {
   return x.length === y.length && crypto.subtle.timingSafeEqual(x, y);
 }
 
+// ---------------------------------------------------------------------------
+// POST /rtc: a talk with video over WebRTC (cores3-lite/evo-06-video).
+//
+// GPT-Live takes video only over WebRTC (H.264 in the SDP offer), not over
+// the WebSocket above. The board makes the offer itself (esp_peer) and posts
+// it here; the Worker adds our session with the API key and gives back
+// OpenAI's answer. From then on the board talks to OpenAI directly (audio,
+// video and the oai-events data channel): the Worker is not in the middle.
+//
+// For now gpt-6-luna has only web search. brain_ask and look need a
+// sideband WebSocket from the Worker (/v1/live/sessions/{id}/attach): later.
+const RTC_MODEL = "gpt-live-1.2";
+// The voices of gpt-live-1.2: those of 1.1 plus ten new ones (OpenAI's
+// changelog, 2026-12-18), two of them from Spain (senda, lino).
+const RTC_VOICES = new Set([
+  ...VOICES,
+  "tanyang", "bailin", "senda", "lino", "yaz", "orkun", "sandeul", "aabha", "yomna", "nader",
+]);
+// An SDP offer from esp_peer is about 2 KB.
+const MAX_OFFER = 16 * 1024;
+
+function rtcSessionFor(voice, date) {
+  const { format, ...audio } = SESSION.audio; // WebRTC sets the format in the SDP
+  const responses = SESSION.delegation.responses;
+  return {
+    ...SESSION,
+    model: RTC_MODEL,
+    instructions:
+      SESSION.instructions +
+      now(date) +
+      " Ves en directo lo que enseña la cámara del robot. Si te preguntan qué ves, míralo y responde tú.",
+    audio: { ...audio, output: { ...audio.output, voice: RTC_VOICES.has(voice) ? voice : audio.output.voice } },
+    delegation: {
+      ...SESSION.delegation,
+      responses: { ...responses, instructions: responses.instructions + now(date) },
+    },
+  };
+}
+
+async function rtc(request, env, url) {
+  if (request.method !== "POST") {
+    return new Response("POST an SDP offer\n", { status: 405 });
+  }
+  const length = Number(request.headers.get("Content-Length") || 0);
+  if (!length || length > MAX_OFFER) {
+    return new Response("the offer must be 1 to 16384 bytes, with Content-Length\n", { status: 413 });
+  }
+  const sdp = await request.text();
+  if (!sdp.startsWith("v=0")) {
+    return new Response("not an SDP offer\n", { status: 400 });
+  }
+  const r = await fetch("https://api.openai.com/v1/live/sessions", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${env.OPENAI_API_KEY}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      session: rtcSessionFor(url.searchParams.get("voice")),
+      transport: { type: "webrtc", sdp },
+    }),
+  });
+  const text = await r.text();
+  let answer = null;
+  let id = "";
+  try {
+    const m = JSON.parse(text);
+    answer = m.transport?.sdp ?? null;
+    id = m.session?.id ?? "";
+  } catch {
+    // not JSON: an error page
+  }
+  if (!r.ok || !answer) {
+    console.log("OpenAI said", r.status, text.slice(0, 500));
+    return new Response(`OpenAI said ${r.status}\n`, { status: 502 });
+  }
+  console.log("rtc session", id, "offer", sdp.length, "answer", answer.length, "bytes");
+  return new Response(answer, {
+    status: 200,
+    headers: { "Content-Type": "application/sdp", "X-Live-Session": id },
+  });
+}
+
 // For tests in Node (the Worker itself uses only the default export).
-export { sessionFor, now, VOICES, toolCall };
+export { sessionFor, rtcSessionFor, now, VOICES, RTC_VOICES, toolCall };
 
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (url.pathname !== "/live" || request.headers.get("Upgrade") !== "websocket") {
+    const isRtc = url.pathname === "/rtc";
+    if (!isRtc && (url.pathname !== "/live" || request.headers.get("Upgrade") !== "websocket")) {
       return new Response("not found\n", { status: 404 });
     }
     const token = request.headers.get("X-Robot-Token") || "";
     if (!env.ROBOT_TOKEN || !same(token, env.ROBOT_TOKEN)) {
       return new Response("forbidden\n", { status: 403 });
+    }
+    if (isRtc) {
+      return rtc(request, env, url);
     }
 
     const r = await fetch("https://api.openai.com/v1/live/sessions", {

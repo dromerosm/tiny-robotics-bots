@@ -188,6 +188,10 @@ typedef struct {
     const char *state; // "standby", "charging" or "discharging"
 } tr_power_t;
 esp_err_t tr_power_read(tr_power_t *power);
+// The light sensor (LTR553): brightness (raw, the mean of its two channels)
+// and proximity (0..2047). Needs tr_sensors_init(). ESP_ERR_INVALID_STATE
+// while the robot sleeps (the sensor has no power then).
+esp_err_t tr_light_read(int *light, int *proximity);
 // The first point touching the screen, in screen pixels. False if none.
 // Needs tr_sensors_init().
 bool tr_touch_read(int *x, int *y);

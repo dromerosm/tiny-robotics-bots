@@ -1,0 +1,47 @@
+// live: a talk with video, over WebRTC, with GPT-Live (gpt-live-1.2).
+//
+// The board makes the WebRTC offer itself (esp_peer: audio in Opus both
+// ways, H.264 video from the camera, and the oai-events data channel) and
+// posts it to our Worker (workers/talk-key, POST /rtc). The Worker adds the
+// session with our API key and gives back OpenAI's answer; then the board
+// talks to OpenAI directly.
+#pragma once
+
+#include <stdbool.h>
+#include "esp_err.h"
+#include "esp_http_server.h"
+
+typedef enum { LIVE_OFF, LIVE_CONNECTING, LIVE_TALKING, LIVE_CLOSING } live_state_t;
+
+// Note the free internal RAM after a boot step, for GET /video.
+void live_mark(const char *step);
+// Set up the tasks. audio_start() and video_init() come first.
+esp_err_t live_init(void);
+// Start or end a talk.
+void live_start(void);
+void live_stop(void);
+live_state_t live_state(void);
+// Send the camera during the talk (on by default). Off sends no frames; the
+// video track stays in the session.
+void live_camera(bool on);
+bool live_camera_on(void);
+// The voice for the next talk (a name the Worker knows; it checks).
+void live_set_voice(const char *name);
+// For the screen: the last error, and the last words of each side.
+const char *live_error(void);
+const char *live_said(void);
+const char *live_heard(void);
+// The whole talk so far (cleared when it ends): turns that start with
+// '\x01' (you) or '\x02' (the bot). Copies the newest size - 1 bytes into
+// dst and returns how many; *version changes whenever the talk does.
+int live_talk_copy(char *dst, int size, unsigned *version);
+unsigned live_talk_version(void);
+// For the screen: audio packets per second sent and received, last second.
+int live_audio_tx(void);
+int live_audio_rx(void);
+// GET /video: state and numbers. POST /video (token): start=1, stop=1,
+// cam=0|1, fps=N, kbps=N, volume=N, voice=NAME, and with no talk
+// test=cam|encode|off (the camera alone, or camera and encoder, no network).
+esp_err_t live_get(httpd_req_t *req);
+esp_err_t live_post(httpd_req_t *req);
+esp_err_t live_mic_get(httpd_req_t *req);

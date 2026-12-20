@@ -12,7 +12,7 @@
 #include "esp_lcd_panel_ops.h"
 #include "esp_log.h"
 #include "esp_timer.h"
-#include "font5x7.h"
+#include "tr_font.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -411,7 +411,7 @@ void tr_lcd_text(int x, int y, int scale, uint16_t fg, uint16_t bg, const char *
         return;
     }
     const int cell_w = 6 * scale, h = 8 * scale;
-    int n = strlen(text);
+    int n = tr_font_count(text); // characters, not bytes: the text is UTF-8
     if (x + n * cell_w > TR_LCD_W) {
         n = (TR_LCD_W - x) / cell_w; // cut what does not fit
     }
@@ -423,12 +423,9 @@ void tr_lcd_text(int x, int y, int scale, uint16_t fg, uint16_t bg, const char *
     for (int i = 0; i < w * h; i++) {
         band[i] = wire(bg);
     }
-    for (int c = 0; c < n; c++) {
-        unsigned char ch = (unsigned char)text[c];
-        if (ch < FONT_FIRST || ch > FONT_LAST) {
-            ch = '?';
-        }
-        const uint8_t *glyph = &font5x7[(ch - FONT_FIRST) * 5];
+    const char *p = text;
+    uint8_t glyph[5];
+    for (int c = 0; c < n && tr_font_next(&p, glyph); c++) {
         for (int col = 0; col < 5; col++) {
             for (int row = 0; row < 8; row++) {
                 if (!(glyph[col] >> row & 1)) {

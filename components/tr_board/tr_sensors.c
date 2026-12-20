@@ -215,6 +215,30 @@ static esp_err_t power_read(tr_power_t *p)
     return ESP_OK;
 }
 
+esp_err_t tr_light_read(int *light, int *proximity)
+{
+    if (!lock || !dev[LIGHT]) {
+        return ESP_ERR_NOT_FOUND;
+    }
+    if (light_off) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    uint8_t b[6];
+    xSemaphoreTake(lock, portMAX_DELAY);
+    esp_err_t err = rd(LIGHT, 0x88, b, 4);
+    if (err == ESP_OK) {
+        err = rd(LIGHT, 0x8D, b + 4, 2);
+    }
+    xSemaphoreGive(lock);
+    if (err == ESP_OK) {
+        // The same numbers as tr_sensors_status(): the mean of the two
+        // channels (visible + IR, IR), and the 11-bit proximity.
+        *light = ((b[0] | b[1] << 8) + (b[2] | b[3] << 8)) / 2;
+        *proximity = b[4] | (b[5] & 0x07) << 8;
+    }
+    return err;
+}
+
 esp_err_t tr_power_read(tr_power_t *p)
 {
     if (!lock) {
