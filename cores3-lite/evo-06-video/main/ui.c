@@ -4,12 +4,16 @@
 //   START/STOP   a talk with video
 //   CAM          send the camera or not, during a talk
 //   FPS          frames per second to send: 1, 2, 4, 6, 8, 10
-//   INFO/TALK    the talk screen (the state and the last words of each side)
+//   INFO/TALK    the talk screen (the state and the whole talk, to scroll)
 //                or the info screen
 //
 // The info screen has pages (network, power, camera, audio, system): swipe
 // left or right to change page, drag up or down to scroll one that is
-// longer than the screen. Dots under the title tell the page.
+// longer than the screen. Dots under the title tell the page. The System
+// page has an Off button: it asks first, and Off turns the backlight off and
+// then the AXP2101 cuts the power (as 03-apps and 04-talk do). Cancel, a
+// tap anywhere else or 5 s with no answer keeps it on. The power button
+// turns the board on again.
 //
 // Everything is drawn on gfx's canvas in PSRAM, in Inter with antialiasing,
 // and sent to the screen in one go. Lines wrap at their width in pixels.
@@ -31,32 +35,42 @@
 #include "tr_board.h"
 #include "video.h"
 
-#define BG      GFX_RGB(16, 18, 28)
-#define BAR     GFX_RGB(30, 60, 120)
-#define WHITE   GFX_RGB(255, 255, 255)
-#define DIM     GFX_RGB(150, 155, 170)
-#define RED     GFX_RGB(240, 80, 70)
-#define GREEN   GFX_RGB(70, 200, 110)
-#define AMBER   GFX_RGB(240, 180, 60)
-#define BTN     GFX_RGB(45, 50, 70)
-#define BAR_H   24
-#define BTN_Y   180
-#define BTN_H   60
-#define BTN_W   80
-#define LEFT    6
-#define TEXT_W  (GFX_W - 2 * LEFT)
-#define AREA_Y  (BAR_H + 4) // the text area, between the title and the buttons
-#define AREA_H  (BTN_Y - 4 - AREA_Y)
-#define FPS_N   6
-#define PAGES   5
-#define SWIPE   40 // pixels sideways to change page
-#define MAX_ROW 32 // wrapped lines on a page
+#define BG       GFX_RGB(16, 18, 28)
+#define BAR      GFX_RGB(30, 60, 120)
+#define WHITE    GFX_RGB(255, 255, 255)
+#define DIM      GFX_RGB(150, 155, 170)
+#define RED      GFX_RGB(240, 80, 70)
+#define GREEN    GFX_RGB(70, 200, 110)
+#define AMBER    GFX_RGB(240, 180, 60)
+#define BTN      GFX_RGB(45, 50, 70)
+#define BAR_H    24
+#define BTN_Y    180
+#define BTN_H    60
+#define BTN_W    80
+#define LEFT     6
+#define TEXT_W   (GFX_W - 2 * LEFT)
+#define AREA_Y   (BAR_H + 4) // the text area, between the title and the buttons
+#define AREA_H   (BTN_Y - 4 - AREA_Y)
+#define FPS_N    6
+#define PAGES    5
+#define SWIPE    40    // pixels sideways to change page
+#define MAX_ROW  1000  // wrapped lines: the whole talk (in PSRAM)
+#define TALK_MAX 32768 // bytes of the talk, as live.c keeps
 
 static const int fps_steps[FPS_N] = {1, 2, 4, 6, 8, 10};
 static const char *const page_names[PAGES] = {"Network", "Power", "Camera", "Audio", "System"};
-static bool info;  // the info screen, not the talk screen
-static int page;   // the info page
-static int scroll; // pixels the page is scrolled down
+// The Off button on the System page, and the question it asks.
+#define OFF_X 200
+#define OFF_Y (BTN_Y - 4 - 40)
+#define OFF_W 112
+#define OFF_H 36
+#define ASK_Y 110 // the Cancel and Off buttons of the question
+#define ASK_H 50
+
+static int64_t asking; // when the question opened; 0 when it is not open
+static bool info;      // the info screen, not the talk screen
+static int page;       // the info page
+static int scroll;     // pixels the page is scrolled down
 
 // A page's text, wrapped: each row a piece of a line, with its color.
 typedef struct {
@@ -65,21 +79,19 @@ typedef struct {
     gfx_font_t font;
 } row_t;
 
-static row_t rows[MAX_ROW];
+static row_t *rows;       // MAX_ROW of them, in PSRAM
+static char *talk, *turn; // the talk, and one turn with its label, in PSRAM
 static int n_rows;
 
 // Adds a line, wrapped at the text width.
-static void add(uint16_t color, gfx_font_t font, const char *fmt, ...)
+// Adds text wrapped at the text width. When the rows are full the oldest
+// quarter goes, so the newest words always show.
+static void wrap(uint16_t color, gfx_font_t font, const char *p)
 {
-    char text[200];
-    va_list ap;
-    va_start(ap, fmt);
-    vsnprintf(text, sizeof(text), fmt, ap);
-    va_end(ap);
-    const char *p = text;
     do {
         if (n_rows == MAX_ROW) {
-            return;
+            memmove(rows, rows + MAX_ROW / 4, (MAX_ROW - MAX_ROW / 4) * sizeof(row_t));
+            n_rows -= MAX_ROW / 4;
         }
         int n = gfx_fit(font, p, TEXT_W);
         if (n >= (int)sizeof(rows[0].text)) {
@@ -95,6 +107,17 @@ static void add(uint16_t color, gfx_font_t font, const char *fmt, ...)
             p++;
         }
     } while (*p);
+}
+
+// Adds a line, wrapped.
+static void add(uint16_t color, gfx_font_t font, const char *fmt, ...)
+{
+    char text[200];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(text, sizeof(text), fmt, ap);
+    va_end(ap);
+    wrap(color, font, text);
 }
 
 // Rows first..n_rows - 1 as a list from y (scrolled up by *off pixels) to
@@ -172,17 +195,31 @@ static const char *trim(const char *t)
     return t;
 }
 
-// The state on the first line; under it the words of both sides, a list
-// that follows the newest words, or stays where a drag up left it.
+// The state on the first line; under it the whole talk, turn by turn, a
+// list that follows the newest words, or stays where a drag up left it.
 static void draw_talk(void)
 {
     static const char *names[] = {"Off", "Connecting…", "Live", "Closing…"};
     static const uint16_t colors[] = {DIM, AMBER, GREEN, AMBER};
     const live_state_t s = live_state();
     const char *err = live_error();
+    // The whole talk, turn by turn: each starts with '\x01' (you) or '\x02'.
     n_rows = 0;
-    add(AMBER, GFX_TEXT, "You: %s", trim(live_heard()));
-    add(GREEN, GFX_TEXT, "Bot: %s", trim(live_said()));
+    unsigned version;
+    live_talk_copy(talk, TALK_MAX, &version);
+    for (char *p = talk; *p;) {
+        const bool you = *p == '\x01';
+        char *end = ++p;
+        while (*end && *end != '\x01' && *end != '\x02') {
+            end++;
+        }
+        const char next = *end;
+        *end = 0;
+        snprintf(turn, TALK_MAX + 8, "%s %s", you ? "You:" : "Bot:", trim(p));
+        wrap(you ? AMBER : GREEN, GFX_TEXT, turn);
+        *end = next;
+        p = end;
+    }
     const int lh = gfx_line_h();
     draw_list(0, AREA_Y + lh + 2, &scroll, talk_pinned);
     gfx_rect(0, BAR_H, GFX_W, lh + 6, BG); // the state over any row scrolled up
@@ -289,11 +326,60 @@ static void info_page(void)
             add(DIM, GFX_TEXT, "Up %lld min", (long long)(now / 60000000));
             break;
     }
+    if (page == PAGES - 1) { // the System page: the Off button under its lines
+        draw_list(0, AREA_Y, &scroll, false);
+        gfx_rect(OFF_X, OFF_Y, OFF_W, OFF_H, RED);
+        gfx_text(OFF_X + (OFF_W - gfx_text_width(GFX_BOLD, "Turn off")) / 2,
+                 OFF_Y + (OFF_H - gfx_line_h()) / 2, OFF_X + OFF_W, GFX_BOLD, WHITE, "Turn off");
+        return;
+    }
     draw_list(0, AREA_Y, &scroll, false);
+}
+
+// "Turn off?" over the whole screen, with Cancel and Off.
+static void draw_ask(void)
+{
+    gfx_rect(0, 0, GFX_W, GFX_H, BG);
+    const int lh = gfx_line_h();
+    gfx_text((GFX_W - gfx_text_width(GFX_BOLD, "Turn off?")) / 2, 40, GFX_W, GFX_BOLD, WHITE,
+             "Turn off?");
+    const char *note = "The power button turns it on again.";
+    gfx_text((GFX_W - gfx_text_width(GFX_TEXT, note)) / 2, 40 + lh + 8, GFX_W, GFX_TEXT, DIM, note);
+    gfx_rect(10, ASK_Y, 140, ASK_H, BTN);
+    gfx_text(10 + (140 - gfx_text_width(GFX_BOLD, "Cancel")) / 2, ASK_Y + (ASK_H - lh) / 2, 150,
+             GFX_BOLD, WHITE, "Cancel");
+    gfx_rect(170, ASK_Y, 140, ASK_H, RED);
+    gfx_text(170 + (140 - gfx_text_width(GFX_BOLD, "Off")) / 2, ASK_Y + (ASK_H - lh) / 2, 310,
+             GFX_BOLD, WHITE, "Off");
+    gfx_flush(0, GFX_H);
+}
+
+// Ends the talk (2 s at most), then the backlight, then the power: the
+// AXP2101's REG 10 bit 0, as 04-talk's power_off().
+static void power_off(void)
+{
+    if (live_state() != LIVE_OFF) {
+        live_stop();
+        for (int i = 0; i < 40 && live_state() != LIVE_OFF; i++) {
+            vTaskDelay(pdMS_TO_TICKS(50));
+        }
+    }
+    tr_lcd_brightness(0); // no flash while the rails go down
+    uint8_t v = 0;
+    if (tr_board_reg_read(0x34, 0x10, &v) == ESP_OK) {
+        tr_board_reg_write(0x34, 0x10, v | 0x01);
+    }
+    for (;;) {
+        vTaskDelay(portMAX_DELAY); // the power is gone in a moment
+    }
 }
 
 static void draw(void)
 {
+    if (asking) {
+        draw_ask();
+        return;
+    }
     gfx_rect(0, 0, GFX_W, BTN_Y, BG);
     info ? info_page() : draw_talk();
     draw_title(); // over any row scrolled out at the top
@@ -351,7 +437,8 @@ static void ui_task(void *arg)
         if (down) {
             last_x = x;
             // A drag in the text area of the info screen scrolls the page.
-            if (y0 < BTN_Y && y0 > BAR_H && abs(y - y0) > 8 && abs(y - y0) > abs(x - x0)) {
+            if (!asking && y0 < BTN_Y && y0 > BAR_H && abs(y - y0) > 8 &&
+                abs(y - y0) > abs(x - x0)) {
                 dragged = true;
                 scroll = scroll0 - (y - y0);
                 if (scroll < 0) {
@@ -361,14 +448,24 @@ static void ui_task(void *arg)
                 redraw = true;
             }
         }
-        if (!down && was_down) {
+        if (!down && was_down && asking) { // the question: Off, or anything else cancels
+            asking = 0;
+            if (x0 >= 170 && y0 >= ASK_Y && y0 < ASK_Y + ASK_H) {
+                power_off();
+            }
+            redraw = true;
+        } else if (!down && was_down) {
             const int dx = last_x - x0;
             if (dragged) { // to whole lines; back at the end, the talk follows again
                 scroll = (scroll + gfx_line_h() / 2) / gfx_line_h() * gfx_line_h();
                 talk_pinned = !info && scroll >= list_max;
                 redraw = true;
             }
-            if (y0 >= BTN_Y && abs(dx) < SWIPE) {
+            if (info && page == PAGES - 1 && !dragged && abs(dx) < SWIPE && x0 >= OFF_X &&
+                x0 < OFF_X + OFF_W && y0 >= OFF_Y && y0 < OFF_Y + OFF_H) {
+                asking = esp_timer_get_time();
+                redraw = true;
+            } else if (y0 >= BTN_Y && abs(dx) < SWIPE) {
                 press(x0);
                 redraw = true;
             } else if (info && !dragged && y0 < BTN_Y && abs(dx) >= SWIPE) { // swipe: next page
@@ -391,6 +488,10 @@ static void ui_task(void *arg)
         }
         was_down = down;
         const int64_t now = esp_timer_get_time();
+        if (asking && now - asking > 5000000) { // no answer: keep it on
+            asking = 0;
+            redraw = true;
+        }
         if (redraw || now - drawn > 500000) { // the values every 0.5 s
             drawn = now;
             draw();
@@ -408,6 +509,12 @@ esp_err_t ui_start(void)
     err = gfx_init();
     if (err != ESP_OK) {
         return err;
+    }
+    rows = heap_caps_calloc(MAX_ROW, sizeof(row_t), MALLOC_CAP_SPIRAM);
+    talk = heap_caps_malloc(TALK_MAX, MALLOC_CAP_SPIRAM);
+    turn = heap_caps_malloc(TALK_MAX + 8, MALLOC_CAP_SPIRAM);
+    if (!rows || !talk || !turn) {
+        return ESP_ERR_NO_MEM;
     }
     tr_lcd_brightness(60);
     // Low priority, on core 0: drawing must not slow the AEC or the encoder

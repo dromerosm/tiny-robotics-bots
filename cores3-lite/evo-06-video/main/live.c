@@ -61,6 +61,93 @@ static char voice[24] = "senda"; // gpt-live-1.2's Spanish (Spain) voice
 static char last_error[120];
 static char said[160], heard[160];
 
+// The whole talk for the screen, in PSRAM: each turn is a marker byte
+// (LOG_YOU or LOG_BOT) and its words. Deltas of the same side go on the
+// same turn. When it is full the oldest turns go. Cleared when a talk ends.
+#define LOG_SIZE 32768
+#define LOG_YOU  '\x01'
+#define LOG_BOT  '\x02'
+static char *talk_log;
+static int log_len;
+static char log_who;
+static unsigned log_version;
+static SemaphoreHandle_t log_lock;
+
+static void log_add(char who, const char *piece)
+{
+    if (!talk_log) {
+        return;
+    }
+    xSemaphoreTake(log_lock, portMAX_DELAY);
+    if (who != log_who) { // a new turn: no leading spaces
+        while (*piece == ' ') {
+            piece++;
+        }
+    }
+    // A sentence that starts with no space after the last one ends ("visto.La").
+    const bool gap = who == log_who && log_len > 0 && strchr(".?!:", talk_log[log_len - 1]) &&
+                     *piece && *piece != ' ';
+    const int n = (int)strlen(piece), need = n + (who != log_who) + gap + 1;
+    if (need < LOG_SIZE / 2 && log_len + need >= LOG_SIZE) {
+        // Drop the oldest turns: from the first marker after a quarter.
+        int cut = LOG_SIZE / 4;
+        while (cut < log_len && talk_log[cut] != LOG_YOU && talk_log[cut] != LOG_BOT) {
+            cut++;
+        }
+        memmove(talk_log, talk_log + cut, log_len - cut);
+        log_len -= cut;
+        if (log_len == 0) {
+            log_who = 0;
+        }
+    }
+    if (log_len + need < LOG_SIZE) {
+        if (who != log_who) {
+            talk_log[log_len++] = who;
+            log_who = who;
+        }
+        if (gap) {
+            talk_log[log_len++] = ' ';
+        }
+        memcpy(talk_log + log_len, piece, n);
+        log_len += n;
+        talk_log[log_len] = 0;
+        log_version++;
+    }
+    xSemaphoreGive(log_lock);
+}
+
+static void log_clear(void)
+{
+    if (!talk_log) {
+        return;
+    }
+    xSemaphoreTake(log_lock, portMAX_DELAY);
+    log_len = 0;
+    talk_log[0] = 0;
+    log_who = 0;
+    log_version++;
+    xSemaphoreGive(log_lock);
+}
+
+int live_talk_copy(char *dst, int size, unsigned *version)
+{
+    if (!talk_log || size < 1) {
+        return 0;
+    }
+    xSemaphoreTake(log_lock, portMAX_DELAY);
+    const int n = log_len < size - 1 ? log_len : size - 1;
+    memcpy(dst, talk_log + log_len - n, n); // the newest part, if dst is small
+    dst[n] = 0;
+    *version = log_version;
+    xSemaphoreGive(log_lock);
+    return n;
+}
+
+unsigned live_talk_version(void)
+{
+    return log_version;
+}
+
 static esp_peer_handle_t peer;
 static volatile bool peer_running, connected, dc_wanted, dc_open, session_closed;
 static volatile uint16_t dc_stream;
@@ -231,6 +318,7 @@ static void on_event(const char *msg)
                 said[0] = 0;
             }
             words(said, sizeof(said), t, "robot");
+            log_add(LOG_BOT, t);
         }
     } else if (strcmp(type, "session.input_transcript.delta") == 0) {
         snprintf(last_heard_event, sizeof(last_heard_event), "%s", msg);
@@ -239,6 +327,7 @@ static void on_event(const char *msg)
                 heard[0] = 0;
             }
             words(heard, sizeof(heard), t, "you");
+            log_add(LOG_YOU, t);
         }
     } else if (strcmp(type, "session.started") == 0) {
         t_live = esp_timer_get_time();
@@ -536,6 +625,8 @@ static void session_end(void)
     }
     xSemaphoreGive(peer_lock);
     dc_open = dc_wanted = false;
+    said[0] = heard[0] = 0; // the screen clears with the talk (last_heard_event keeps a copy)
+    log_clear();
     audio_play_flush();
     esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
     ESP_LOGI(TAG, "talk ended after %lld s; internal RAM lowest %u KB",
@@ -638,6 +729,7 @@ static void talk_task(void *arg)
             continue;
         }
         last_error[0] = said[0] = heard[0] = state_log[0] = event_types[0] = last_type[0] = 0;
+        log_clear();
         frames_in = tx_errors = tx_last_error = 0;
         audio_pts = 0;
         close_asked = session_closed = connected = dc_open = dc_wanted = false;
@@ -688,7 +780,10 @@ esp_err_t live_init(void)
     pcm = heap_caps_malloc(PCM_MAX * 2, MALLOC_CAP_SPIRAM);
     peer_done = xSemaphoreCreateBinary();
     peer_lock = xSemaphoreCreateMutex();
-    if (!offer || !answer || !event_buf || !pcm || !peer_done || !peer_lock) {
+    log_lock = xSemaphoreCreateMutex();
+    talk_log = heap_caps_calloc(1, LOG_SIZE, MALLOC_CAP_SPIRAM);
+    if (!offer || !answer || !event_buf || !pcm || !peer_done || !peer_lock || !log_lock ||
+        !talk_log) {
         return ESP_ERR_NO_MEM;
     }
     // Opus at 16 kHz mono, 20 ms, for speech (VOIP), low complexity: the CPU
@@ -858,6 +953,20 @@ esp_err_t live_get(httpd_req_t *req)
         char l[64];
         snprintf(l, sizeof(l), "light: %d (raw), proximity %d\n", light, near);
         httpd_resp_sendstr_chunk(req, l);
+    }
+    { // the talk so far, its last 600 bytes, as "you:" and "bot:" lines
+        static char t[601];
+        unsigned v;
+        live_talk_copy(t, sizeof(t), &v);
+        httpd_resp_sendstr_chunk(req, "talk:");
+        for (char *p = t; *p; p++) {
+            if (*p == '\x01' || *p == '\x02') {
+                httpd_resp_sendstr_chunk(req, *p == '\x01' ? "\n  you: " : "\n  bot: ");
+            } else {
+                httpd_resp_send_chunk(req, p, 1);
+            }
+        }
+        httpd_resp_sendstr_chunk(req, "\n");
     }
     httpd_resp_sendstr_chunk(req, "last input transcript event: ");
     httpd_resp_sendstr_chunk(req, last_heard_event);

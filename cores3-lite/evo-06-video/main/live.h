@@ -31,6 +31,11 @@ void live_set_voice(const char *name);
 const char *live_error(void);
 const char *live_said(void);
 const char *live_heard(void);
+// The whole talk so far (cleared when it ends): turns that start with
+// '\x01' (you) or '\x02' (the bot). Copies the newest size - 1 bytes into
+// dst and returns how many; *version changes whenever the talk does.
+int live_talk_copy(char *dst, int size, unsigned *version);
+unsigned live_talk_version(void);
 // For the screen: audio packets per second sent and received, last second.
 int live_audio_tx(void);
 int live_audio_rx(void);
