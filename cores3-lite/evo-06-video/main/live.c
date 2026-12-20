@@ -40,6 +40,7 @@
 #include "sdkconfig.h"
 #include "tr_ota.h"
 #include "tr_board.h"
+#include "ui.h"
 #include "video.h"
 
 static const char *TAG = "live";
@@ -968,6 +969,13 @@ esp_err_t live_post(httpd_req_t *req)
                        "\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":"
                        "\"Describe en una frase lo que ves ahora mismo por la camara.\"}]}}");
             send_event("{\"type\":\"response.create\"}");
+        }
+        // page=-1: the talk screen; page=0..4: an info page (without reg=).
+        if (httpd_query_key_value(query, "reg", value, sizeof(value)) != ESP_OK &&
+            httpd_query_key_value(query, "page", value, sizeof(value)) == ESP_OK) {
+            ui_show(atoi(value));
+            httpd_resp_set_type(req, "text/plain");
+            return httpd_resp_sendstr(req, "ok");
         }
         // reg=d3[&val=80][&page=1]: a camera register, in hex.
         if (httpd_query_key_value(query, "reg", value, sizeof(value)) == ESP_OK) {

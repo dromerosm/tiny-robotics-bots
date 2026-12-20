@@ -2,7 +2,7 @@
 
 The CoreS3 Lite talks with GPT-Live (`gpt-live-1.2`) and shows it the camera as live video. The board does all the work: WebRTC, Opus audio both ways, H.264 video and the events channel to OpenAI. Our Worker only passes the offer and the answer, so the API key never reaches the board.
 
-We kept this evo small on purpose, to find out first whether it all fits on an ESP32-S3. It has updates over Wi-Fi, a screen with the numbers and three buttons, and `GET`/`POST /video`. No avatar, no menu and no tools yet: those come once the basics hold.
+We kept this evo small on purpose, to find out first whether it all fits on an ESP32-S3. It has updates over Wi-Fi, a screen with the numbers and four buttons, and `GET`/`POST /video`. No avatar, no menu and no tools yet: those come once the basics hold.
 
 ## How it works
 
@@ -18,7 +18,7 @@ board  <== WebRTC: Opus audio both ways, H.264 video to OpenAI, "oai-events" dat
 | Video | `video.c` | The GC0308 through Espressif's V4L2 driver (`esp_video`), 320 x 240 YUYV. Only the frames we send are taken (2 a second by default), cut to 160 x 120 and encoded to H.264 in software (`esp_h264`, openh264) |
 | Talk | `live.c` | `esp_peer` (Espressif's WebRTC): the offer, the Worker, the answer, Opus at 24 kbit/s, the video track, and the session's events on `oai-events` |
 | Crashes | `crash.c` | Keeps the reason, the task and the backtrace of the last panic across the restart; `GET /video` shows them |
-| Screen | `ui.c` | Two screens in large text. **Talk**: the state and the last words of each side. **Info**: Wi-Fi (signal, channel, IP), battery, camera, encoder, audio and RAM. Four buttons: **START/STOP**, **CAM** (send the camera or not), **FPS** (1, 2, 4, 6, 8, 10) and **INFO/TALK** |
+| Screen | `ui.c`, `gfx.c`, `font_inter.h` | Drawn on a canvas in PSRAM and sent in one go. The text is Inter 17 px with antialiasing, with the Spanish letters (made by `fonts/make_fonts.py`, which is adapted from 04-talk; Inter is under the SIL Open Font License, `fonts/OFL.txt`). Lines wrap at their width in pixels. **Talk**: the state, then the words of both sides, which follow the newest words; drag up to read the start, and back down to follow again. **Info**: five pages (network, power, camera with the light sensor, audio, system). Swipe sideways or tap the title to change page, and drag up or down when a page is longer than the screen. Four buttons: **START/STOP**, **CAM** (send the camera or not), **FPS** (1, 2, 4, 6, 8, 10) and **INFO/TALK** |
 
 The Worker's side is `POST /rtc` in [talk-key](../../workers/talk-key). The voice is `senda`, one of the new Spanish (Spain) voices of `gpt-live-1.2`.
 
@@ -83,6 +83,8 @@ Asked by voice "¿Qué ves ahora mismo por la cámara?", it answered "Veo a una 
 | `GET /video/mic` | The last 2 s of the cleaned microphone sound, as a 16 kHz WAV |
 | `POST /video?loopback=1\|0` | Test: the voice we play goes up instead of the microphone |
 | `POST /video?reg=d3[&val=80][&page=1]` | Test: read or write a camera register (hex) |
+| `POST /video?page=-1\|0..4` | Test: show the talk screen (-1) or an info page |
+| `GET /screen` | Test: what the screen shows, 320 x 240 RGB565 (high byte first). A read during a redraw can catch a half-drawn picture |
 | `GET /`, `POST /update` | Status and updates over Wi-Fi (tr_ota) |
 
 ## Build and flash
