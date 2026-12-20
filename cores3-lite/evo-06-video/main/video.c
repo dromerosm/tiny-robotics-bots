@@ -225,6 +225,33 @@ static bool stream(bool on)
     return true;
 }
 
+static esp_err_t sensor_write(int page, int reg, int val);
+
+// The GC0308's auto exposure, set again each time the camera starts (the
+// driver writes its own table at stream on). Its table stops the exposure
+// at 480 lines: in a room with little light the auto exposure sat at that
+// ceiling and the picture's mean brightness was 29 to 44 of 255. Four
+// levels up to 1920 lines (0xe4 to 0xeb, level 4 picked by 0xec) give about
+// 105; the sensor then runs at 2 to 3 frames a second in the dark, still
+// enough for 1 to 4 sent. With more light it uses the short levels and runs
+// at 20. Up to 2880 lines gave 121, but a moving hand was a blur.
+static void camera_tune(void)
+{
+    static const uint8_t regs[][2] = {
+        {0xe4, 0x00}, {0xe5, 0xf0}, // level 1: 240 lines
+        {0xe6, 0x01}, {0xe7, 0xe0}, // level 2: 480
+        {0xe8, 0x03}, {0xe9, 0xc0}, // level 3: 960
+        {0xea, 0x07}, {0xeb, 0x80}, // level 4: 1920
+        {0xec, 0x30},               // the auto exposure may go up to level 4
+    };
+    for (size_t i = 0; i < sizeof(regs) / sizeof(regs[0]); i++) {
+        if (sensor_write(0, regs[i][0], regs[i][1]) != ESP_OK) {
+            ESP_LOGW(TAG, "camera register 0x%02x not set", regs[i][0]);
+            return;
+        }
+    }
+}
+
 static void video_task(void *arg)
 {
     int64_t next = 0, window = 0;
@@ -255,6 +282,7 @@ static void video_task(void *arg)
                 want_on = false;
                 continue;
             }
+            camera_tune();
             live_mark("camera on");
             running = true;
             next = window = esp_timer_get_time();
@@ -424,4 +452,67 @@ esp_err_t video_frame_get(httpd_req_t *req)
     }
     httpd_resp_set_type(req, "application/octet-stream");
     return httpd_resp_send(req, (const char *)i420, VIDEO_W * VIDEO_H * 3 / 2);
+}
+
+// The GC0308 at 0x21 on tr_board's I2C bus, for video_reg(): its own device
+// handle, made on first use (the camera driver keeps its own).
+static i2c_master_dev_handle_t reg_dev;
+static char reg_text[64];
+
+static esp_err_t reg_open(void)
+{
+    if (!reg_dev) {
+        i2c_master_bus_handle_t bus;
+        const i2c_device_config_t dc = {
+            .dev_addr_length = I2C_ADDR_BIT_LEN_7, .device_address = 0x21, .scl_speed_hz = 100000};
+        if (tr_board_i2c(&bus) != ESP_OK ||
+            i2c_master_bus_add_device(bus, &dc, &reg_dev) != ESP_OK) {
+            return ESP_FAIL;
+        }
+    }
+    return ESP_OK;
+}
+
+static esp_err_t sensor_write(int page, int reg, int val)
+{
+    if (reg_open() != ESP_OK) {
+        return ESP_FAIL;
+    }
+    const uint8_t sel[2] = {0xfe, (uint8_t)page}, w[2] = {(uint8_t)reg, (uint8_t)val};
+    esp_err_t err = i2c_master_transmit(reg_dev, sel, 2, 100);
+    if (err == ESP_OK) {
+        err = i2c_master_transmit(reg_dev, w, 2, 100);
+    }
+    if (page != 0) {
+        const uint8_t back[2] = {0xfe, 0x00};
+        i2c_master_transmit(reg_dev, back, 2, 100);
+    }
+    return err;
+}
+
+esp_err_t video_reg(int page, int reg, int val)
+{
+    if (reg_open() != ESP_OK) {
+        return ESP_FAIL;
+    }
+    const uint8_t sel[2] = {0xfe, (uint8_t)page};
+    esp_err_t err = i2c_master_transmit(reg_dev, sel, 2, 100);
+    if (err == ESP_OK && val >= 0) {
+        const uint8_t w[2] = {(uint8_t)reg, (uint8_t)val};
+        err = i2c_master_transmit(reg_dev, w, 2, 100);
+    }
+    uint8_t r = 0, a = (uint8_t)reg;
+    if (err == ESP_OK) {
+        err = i2c_master_transmit_receive(reg_dev, &a, 1, &r, 1, 100);
+    }
+    const uint8_t back[2] = {0xfe, 0x00}; // the driver expects page 0
+    i2c_master_transmit(reg_dev, back, 2, 100);
+    snprintf(reg_text, sizeof(reg_text), "camera register P%d:0x%02x = 0x%02x (%s)", page, reg, r,
+             esp_err_to_name(err));
+    return err;
+}
+
+const char *video_reg_text(void)
+{
+    return reg_text;
 }

@@ -5,7 +5,7 @@
 //   CAM          send the camera or not, during a talk
 //   FPS          frames per second to send: 1, 2, 4, 6, 8, 10
 //   INFO/TALK    the talk screen (the state and the last words of each side)
-//                or the info screen (Wi-Fi, battery, camera, audio, RAM)
+//                or the info screen (Wi-Fi, battery, light, camera, audio, RAM)
 //
 // The text uses tr_board's 5x7 font at double size (12 x 16 pixels, 26
 // characters a line). Lines are padded to the screen's width, so a shorter
@@ -160,9 +160,11 @@ static void draw_talk(void)
 static void draw_info(int tick)
 {
     static tr_power_t power;
-    static bool have_power;
-    if (tick % 40 == 0) { // the power chip every 2 s
+    static bool have_power, have_light;
+    static int light, near;
+    if (tick % 40 == 0) { // the power chip and the light sensor every 2 s
         have_power = tr_power_read(&power) == ESP_OK;
+        have_light = tr_light_read(&light, &near) == ESP_OK;
     }
     int y = TOP;
     wifi_ap_record_t ap;
@@ -189,9 +191,14 @@ static void draw_info(int tick)
         line(y + LINE_H, DIM, "%s", have_power && power.usb ? "USB in" : "");
     }
     y += 2 * LINE_H;
-    line(y, TR_LCD_WHITE, "Camera %.1f fps, sent %.1f", video_cam_fps(), video_sent_fps());
+    if (have_light) {
+        line(y, TR_LCD_WHITE, "Light %d, camera %.1f fps", light, video_cam_fps());
+    } else {
+        line(y, TR_LCD_WHITE, "Camera %.1f fps", video_cam_fps());
+    }
     y += LINE_H;
-    line(y, TR_LCD_WHITE, "Encode %d ms, mic %.0f%%", video_encode_ms(), audio_mic_level() * 100);
+    line(y, TR_LCD_WHITE, "Sent %.1f, enc %d ms, mic %.0f%%", video_sent_fps(), video_encode_ms(),
+         audio_mic_level() * 100);
     y += LINE_H;
     line(y, TR_LCD_WHITE, "Audio up %d/s, down %d/s", live_audio_tx(), live_audio_rx());
     y += LINE_H;

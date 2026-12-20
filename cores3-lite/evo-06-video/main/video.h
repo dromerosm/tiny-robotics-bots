@@ -47,3 +47,8 @@ void video_stats(char *text, size_t size);
 // GET /video/frame: the last frame encoded, as it went to the encoder
 // (VIDEO_W x VIDEO_H, I420, no header), to see what the model sees.
 esp_err_t video_frame_get(httpd_req_t *req);
+
+// Test: write (val >= 0) and read a GC0308 register on page 0 or 1;
+// video_reg_text() tells the last result.
+esp_err_t video_reg(int page, int reg, int val);
+const char *video_reg_text(void);

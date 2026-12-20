@@ -39,6 +39,7 @@
 #include "freertos/task.h"
 #include "sdkconfig.h"
 #include "tr_ota.h"
+#include "tr_board.h"
 #include "video.h"
 
 static const char *TAG = "live";
@@ -851,6 +852,12 @@ esp_err_t live_get(httpd_req_t *req)
     httpd_resp_sendstr_chunk(req, text);
     video_stats(text, sizeof(text));
     httpd_resp_sendstr_chunk(req, text);
+    int light, near;
+    if (tr_light_read(&light, &near) == ESP_OK) {
+        char l[64];
+        snprintf(l, sizeof(l), "light: %d (raw), proximity %d\n", light, near);
+        httpd_resp_sendstr_chunk(req, l);
+    }
     httpd_resp_sendstr_chunk(req, "last input transcript event: ");
     httpd_resp_sendstr_chunk(req, last_heard_event);
     httpd_resp_sendstr_chunk(req, "\n");
@@ -961,6 +968,20 @@ esp_err_t live_post(httpd_req_t *req)
                        "\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":"
                        "\"Describe en una frase lo que ves ahora mismo por la camara.\"}]}}");
             send_event("{\"type\":\"response.create\"}");
+        }
+        // reg=d3[&val=80][&page=1]: a camera register, in hex.
+        if (httpd_query_key_value(query, "reg", value, sizeof(value)) == ESP_OK) {
+            const int reg = (int)strtol(value, NULL, 16);
+            int val = -1, page = 0;
+            if (httpd_query_key_value(query, "val", value, sizeof(value)) == ESP_OK) {
+                val = (int)strtol(value, NULL, 16);
+            }
+            if (httpd_query_key_value(query, "page", value, sizeof(value)) == ESP_OK) {
+                page = atoi(value);
+            }
+            video_reg(page, reg, val);
+            httpd_resp_set_type(req, "text/plain");
+            return httpd_resp_sendstr(req, video_reg_text());
         }
         if (httpd_query_key_value(query, "loopback", value, sizeof(value)) == ESP_OK) {
             audio_loopback(value[0] == '1');
