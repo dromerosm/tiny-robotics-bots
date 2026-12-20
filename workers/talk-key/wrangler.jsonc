@@ -1,20 +1,40 @@
-// The robot's key server for 12-talk. It keeps the OpenAI API key and gives
-// the robot a short-lived Realtime session key. See README.md.
+// The robots' bridge to GPT-Live (talk-key). It keeps the OpenAI API key and
+// opens the robots' sessions with it. See README.md.
 {
+  "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "stackchan-talk",
   "main": "src/index.js",
-  "compatibility_date": "2026-09-25",
-  // The robot reaches it at <name>.<account>.workers.dev. No preview URLs.
+  "compatibility_date": "2026-12-20",
+  // The robots reach it at <name>.<account>.workers.dev. No preview URLs.
   "workers_dev": true,
   "preview_urls": false,
+  // The custom domain (it already exists; now the config keeps it).
+  "routes": [{ "pattern": "stackchan-talk.diegoromero.es", "custom_domain": true }],
   // The owner's notes app, read-only: the RobotBrain entry of the second-brain
   // Worker. Without this binding the talk has no brain_ask. See README.md.
   "services": [{ "binding": "BRAIN", "service": "second-brain", "entrypoint": "RobotBrain" }],
-  // RtcSide: one per WebRTC talk (POST /rtc). It keeps OpenAI's sideband open
-  // and runs gpt-6-luna's brain_ask calls. It stores nothing. See README.md.
-  "durable_objects": { "bindings": [{ "name": "RTC_SIDE", "class_name": "RtcSide" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RtcSide"] }],
+  // RtcSide: one per WebRTC talk (POST /rtc). It keeps OpenAI's sideband open,
+  // runs gpt-6-luna's brain_ask calls and ends the talk after an hour. It
+  // stores nothing.
+  // Quota: one per robot, with its session starts per day (UTC), in SQLite.
+  "durable_objects": {
+    "bindings": [
+      { "name": "RTC_SIDE", "class_name": "RtcSide" },
+      { "name": "QUOTA", "class_name": "Quota" },
+    ],
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["RtcSide"] },
+    { "tag": "v2", "new_sqlite_classes": ["Quota"] },
+  ],
+  // Session starts per robot, on /live and /rtc together: 6 a minute. The
+  // count is per Cloudflare location and approximate; the daily cap (Quota)
+  // is the strict one. namespace_id must be unique in the account.
+  "ratelimits": [{ "name": "RATE", "namespace_id": "7301", "simple": { "limit": 6, "period": 60 } }],
+  // Session starts per robot per day (UTC). Over it: 429 until midnight UTC.
+  "vars": { "DAILY_SESSIONS": "150" },
   // Workers Logs and traces: the /rtc and /live failures show up here.
   "observability": { "enabled": true, "traces": { "enabled": true } },
-  // Secrets (wrangler secret put): OPENAI_API_KEY, ROBOT_TOKEN.
+  // Secrets (wrangler secret put): OPENAI_API_KEY, ROBOT_TOKEN (the shared
+  // token) and ROBOT_TOKENS (one token per robot, JSON). See README.md.
 }
