@@ -1,13 +1,15 @@
-// ui: the screen and the touch, as small as it can be. The numbers that
-// matter for this evo (camera and sent frames per second, encode time, audio
-// packets, free internal RAM) and three buttons:
+// ui: the screen and the touch, as small as it can be. Two screens, with
+// four buttons along the bottom:
 //
 //   START/STOP   a talk with video
 //   CAM          send the camera or not, during a talk
 //   FPS          frames per second to send: 1, 2, 4, 6, 8, 10
+//   INFO/TALK    the talk screen (the state and the last words of each side)
+//                or the info screen (Wi-Fi, battery, camera, audio, RAM)
 //
-// The text uses tr_board's 5x7 font. Lines are padded to the screen's width,
-// so a shorter line clears what was there.
+// The text uses tr_board's 5x7 font at double size (12 x 16 pixels, 26
+// characters a line). Lines are padded to the screen's width, so a shorter
+// line clears what was there.
 #include "ui.h"
 
 #include <stdarg.h>
@@ -15,95 +17,194 @@
 #include <string.h>
 #include "audio.h"
 #include "esp_heap_caps.h"
+#include "esp_netif.h"
+#include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "live.h"
 #include "tr_board.h"
 #include "video.h"
 
-#define BG    TR_LCD_RGB(16, 18, 28)
-#define BAR   TR_LCD_RGB(30, 60, 120)
-#define DIM   TR_LCD_RGB(150, 155, 170)
-#define RED   TR_LCD_RGB(240, 80, 70)
-#define GREEN TR_LCD_RGB(70, 200, 110)
-#define AMBER TR_LCD_RGB(240, 180, 60)
-#define BTN   TR_LCD_RGB(45, 50, 70)
-#define BTN_Y 180
-#define BTN_H 60
-#define COLS  53 // characters per line at scale 1
-#define FPS_N 6
+#define BG     TR_LCD_RGB(16, 18, 28)
+#define BAR    TR_LCD_RGB(30, 60, 120)
+#define DIM    TR_LCD_RGB(150, 155, 170)
+#define RED    TR_LCD_RGB(240, 80, 70)
+#define GREEN  TR_LCD_RGB(70, 200, 110)
+#define AMBER  TR_LCD_RGB(240, 180, 60)
+#define BTN    TR_LCD_RGB(45, 50, 70)
+#define BTN_Y  180
+#define BTN_H  60
+#define BTN_W  80
+#define TOP    26 // first line under the title bar
+#define LINE_H 18 // a line at double size, and a gap of 2 pixels
+#define COLS   26 // characters a line at double size
+#define WORDS  3  // lines for the words of each side
+#define FPS_N  6
 
 static const int fps_steps[FPS_N] = {1, 2, 4, 6, 8, 10};
+static bool info; // the info screen, not the talk screen
 
+// The text is UTF-8 (the words of the talk): count and cut characters, not
+// bytes. A character is one byte that is not 10xxxxxx, and its tail.
+static int chars(const char *s)
+{
+    int n = 0;
+    for (; *s; s++) {
+        n += (*s & 0xC0) != 0x80;
+    }
+    return n;
+}
+
+static const char *skip(const char *s, int n)
+{
+    while (*s && n-- > 0) {
+        s++;
+        while ((*s & 0xC0) == 0x80) {
+            s++;
+        }
+    }
+    return s;
+}
+
+// One line at double size, cut or padded with spaces to COLS characters.
 static void line(int y, uint16_t fg, const char *fmt, ...)
 {
-    char text[COLS + 1];
+    char text[4 * COLS + 1];
     va_list ap;
     va_start(ap, fmt);
     vsnprintf(text, sizeof(text), fmt, ap);
     va_end(ap);
-    char padded[COLS + 1];
-    snprintf(padded, sizeof(padded), "%-*s", COLS, text);
-    tr_lcd_text(2, y, 1, fg, BG, padded);
+    *(char *)skip(text, COLS) = 0;
+    const size_t n = strlen(text);
+    snprintf(text + n, sizeof(text) - n, "%*s", COLS - chars(text), "");
+    tr_lcd_text(4, y, 2, fg, BG, text);
 }
 
-// Two lines of words, the end of the text if it is longer.
+// The words of one side after its label, wrapped at spaces, on WORDS lines:
+// the last ones if they need more.
 static void words(int y, uint16_t fg, const char *who, const char *text)
 {
-    const int room = 2 * COLS - 5;
-    const size_t n = strlen(text);
-    const char *t = n > (size_t)room ? text + n - room : text;
-    char a[COLS + 1];
-    snprintf(a, sizeof(a), "%s %s", who, t);
-    line(y, fg, "%s", a);
-    const size_t first = strlen(a) - strlen(who) - 1;
-    line(y + 10, fg, "%s", strlen(t) > first ? t + first : "");
+    char all[200];
+    snprintf(all, sizeof(all), "%s %s", who, text);
+    const char *start[12];
+    int len[12], n = 0;
+    for (const char *p = all; *p && n < 12;) {
+        const char *end = skip(p, COLS);
+        if (*end) { // more follows: break at the last space, if there is one
+            const char *space = NULL;
+            for (const char *q = p; q < end; q++) {
+                if (*q == ' ') {
+                    space = q;
+                }
+            }
+            if (space && space > p) {
+                end = space;
+            }
+        }
+        start[n] = p;
+        len[n++] = (int)(end - p);
+        p = end;
+        while (*p == ' ') {
+            p++;
+        }
+    }
+    const int first = n > WORDS ? n - WORDS : 0;
+    for (int i = 0; i < WORDS; i++) {
+        const int k = first + i;
+        line(y + i * LINE_H, fg, "%.*s", k < n ? len[k] : 0, k < n ? start[k] : "");
+    }
 }
 
-static void button(int x, int w, const char *label, uint16_t fg)
+static void button(int i, const char *label, uint16_t fg)
 {
-    tr_lcd_fill_rect(x + 2, BTN_Y, w - 4, BTN_H - 4, BTN);
+    const int x = i * BTN_W;
+    tr_lcd_fill_rect(x + 2, BTN_Y, BTN_W - 4, BTN_H - 4, BTN);
     const int len = (int)strlen(label);
-    tr_lcd_text(x + (w - len * 12) / 2, BTN_Y + (BTN_H - 4 - 16) / 2, 2, fg, BTN, label);
+    tr_lcd_text(x + (BTN_W - len * 12) / 2, BTN_Y + (BTN_H - 4 - 16) / 2, 2, fg, BTN, label);
 }
 
 static void buttons(void)
 {
     const live_state_t s = live_state();
-    button(0, 128, s == LIVE_OFF ? "START" : "STOP", s == LIVE_OFF ? GREEN : RED);
-    button(128, 96, live_camera_on() ? "CAM" : "NO CAM", live_camera_on() ? TR_LCD_WHITE : DIM);
+    button(0, s == LIVE_OFF ? "START" : "STOP", s == LIVE_OFF ? GREEN : RED);
+    button(1, live_camera_on() ? "CAM" : "NO CAM", live_camera_on() ? TR_LCD_WHITE : DIM);
     char fps[12];
     snprintf(fps, sizeof(fps), "%d FPS", video_get_fps());
-    button(224, 96, fps, TR_LCD_WHITE);
+    button(2, fps, TR_LCD_WHITE);
+    button(3, info ? "TALK" : "INFO", AMBER);
 }
 
-static void draw(void)
+static void title(void)
 {
-    static const char *names[] = {"OFF", "CONNECTING", "LIVE", "CLOSING"};
+    tr_lcd_fill_rect(0, 0, TR_LCD_W, 22, BAR);
+    tr_lcd_text(4, 3, 2, TR_LCD_WHITE, BAR, info ? "06-video info" : "06-video gpt-live-1.2");
+    tr_lcd_fill_rect(0, 22, TR_LCD_W, BTN_Y - 22, BG);
+}
+
+static void draw_talk(void)
+{
+    static const char *names[] = {"off", "connecting", "live", "closing"};
     static const uint16_t colors[] = {DIM, AMBER, GREEN, AMBER};
     const live_state_t s = live_state();
-    char head[32];
-    snprintf(head, sizeof(head), "%-12s", names[s]);
-    tr_lcd_text(4, 26, 2, colors[s], BG, head);
     const char *err = live_error();
-    line(46, RED, "%s", err);
-    line(60, TR_LCD_WHITE, "camera %4.1f fps  sent %4.1f/%d  encode %d ms", video_cam_fps(),
-         video_sent_fps(), video_get_fps(), video_encode_ms());
-    line(72, TR_LCD_WHITE, "audio out %d/s in %d/s  voice %3.0f%%  mic %3.0f%%", live_audio_tx(),
-         live_audio_rx(), audio_level() * 100, audio_mic_level() * 100);
-    line(84, DIM, "RAM internal %u KB (lowest %u)  PSRAM %u KB",
+    if (err[0]) {
+        line(TOP, RED, "%s", err);
+    } else {
+        line(TOP, colors[s], "%s%s", names[s],
+             s == LIVE_TALKING && live_camera_on() ? ", camera on" : "");
+    }
+    words(TOP + LINE_H + 6, AMBER, "you:", live_heard());
+    words(TOP + (WORDS + 1) * LINE_H + 12, GREEN, "bot:", live_said());
+}
+
+static void draw_info(int tick)
+{
+    static tr_power_t power;
+    static bool have_power;
+    if (tick % 40 == 0) { // the power chip every 2 s
+        have_power = tr_power_read(&power) == ESP_OK;
+    }
+    int y = TOP;
+    wifi_ap_record_t ap;
+    if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK) {
+        line(y, TR_LCD_WHITE, "Wi-Fi %d dBm, channel %d", ap.rssi, ap.primary);
+    } else {
+        line(y, RED, "Wi-Fi: not connected");
+    }
+    y += LINE_H;
+    esp_netif_ip_info_t ip = {0};
+    esp_netif_t *sta = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+    if (sta && esp_netif_get_ip_info(sta, &ip) == ESP_OK && ip.ip.addr) {
+        line(y, DIM, "IP " IPSTR, IP2STR(&ip.ip));
+    } else {
+        line(y, DIM, "IP none");
+    }
+    y += LINE_H;
+    if (have_power && power.battery) {
+        line(y, power.percent < 20 ? RED : TR_LCD_WHITE, "Battery %d%%, %d.%02d V", power.percent,
+             power.millivolts / 1000, power.millivolts % 1000 / 10);
+        line(y + LINE_H, DIM, "%s%s", power.state, power.usb ? ", USB in" : "");
+    } else {
+        line(y, DIM, "Battery: none");
+        line(y + LINE_H, DIM, "%s", have_power && power.usb ? "USB in" : "");
+    }
+    y += 2 * LINE_H;
+    line(y, TR_LCD_WHITE, "Camera %.1f fps, sent %.1f", video_cam_fps(), video_sent_fps());
+    y += LINE_H;
+    line(y, TR_LCD_WHITE, "Encode %d ms, mic %.0f%%", video_encode_ms(), audio_mic_level() * 100);
+    y += LINE_H;
+    line(y, TR_LCD_WHITE, "Audio up %d/s, down %d/s", live_audio_tx(), live_audio_rx());
+    y += LINE_H;
+    line(y, DIM, "RAM %u KB (low %u), PS %u",
          (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024,
          (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024,
          (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024);
-    words(104, AMBER, "you:", live_heard());
-    words(130, GREEN, "bot:", live_said());
 }
 
 static void ui_task(void *arg)
 {
     tr_lcd_fill(BG);
-    tr_lcd_fill_rect(0, 0, TR_LCD_W, 22, BAR);
-    tr_lcd_text(4, 3, 2, TR_LCD_WHITE, BAR, "06-video gpt-live-1.2");
+    title();
     buttons();
     bool was_down = false;
     live_state_t last_state = LIVE_OFF;
@@ -112,16 +213,26 @@ static void ui_task(void *arg)
         int x, y;
         const bool down = tr_touch_read(&x, &y);
         if (down && !was_down && y >= BTN_Y) {
-            if (x < 128) {
-                live_state() == LIVE_OFF ? live_start() : live_stop();
-            } else if (x < 224) {
-                live_camera(!live_camera_on());
-            } else {
-                int i = 0;
-                while (i < FPS_N && fps_steps[i] != video_get_fps()) {
-                    i++;
+            switch (x / BTN_W) {
+                case 0:
+                    live_state() == LIVE_OFF ? live_start() : live_stop();
+                    break;
+                case 1:
+                    live_camera(!live_camera_on());
+                    break;
+                case 2: {
+                    int i = 0;
+                    while (i < FPS_N && fps_steps[i] != video_get_fps()) {
+                        i++;
+                    }
+                    video_set_fps(fps_steps[(i + 1) % FPS_N]);
+                    break;
                 }
-                video_set_fps(fps_steps[(i + 1) % FPS_N]);
+                default:
+                    info = !info;
+                    title();
+                    tick = -1; // draw it now, and read the battery
+                    break;
             }
             buttons();
         }
@@ -131,7 +242,7 @@ static void ui_task(void *arg)
             buttons();
         }
         if (++tick % 10 == 0) { // every 0.5 s
-            draw();
+            info ? draw_info(tick) : draw_talk();
         }
         vTaskDelay(pdMS_TO_TICKS(50));
     }

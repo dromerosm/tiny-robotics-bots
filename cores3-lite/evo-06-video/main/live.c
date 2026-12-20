@@ -20,6 +20,7 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <ctype.h>
 #include <string.h>
 #include "audio.h"
 #include "crash.h"
@@ -130,11 +131,44 @@ static bool json_str(const char *msg, const char *key, char *out, size_t size)
     if (*p++ != '"') {
         return false;
     }
+    // Undo the escapes: \" \\ \/ \n \t, and \uXXXX to UTF-8 (surrogate
+    // pairs, as emoji, become '?').
     size_t n = 0;
-    while (p[n] && !(p[n] == '"' && (n == 0 || p[n - 1] != '\\')) && n + 1 < size) {
-        n++;
+    while (*p && *p != '"' && n + 4 < size) {
+        if (*p != '\\') {
+            out[n++] = *p++;
+            continue;
+        }
+        p++;
+        const char e = *p ? *p++ : 0;
+        if (e == 'u') {
+            unsigned cp = 0;
+            int i = 0;
+            for (; i < 4 && isxdigit((unsigned char)p[i]); i++) {
+                cp = cp << 4 | (unsigned)(isdigit((unsigned char)p[i])
+                                              ? p[i] - '0'
+                                              : (tolower((unsigned char)p[i]) - 'a' + 10));
+            }
+            p += i;
+            if (cp >= 0xD800 && cp <= 0xDFFF) {
+                out[n++] = '?';
+                if (cp <= 0xDBFF && p[0] == '\\' && p[1] == 'u') {
+                    p += strnlen(p, 6); // skip the low half too
+                }
+            } else if (cp < 0x80) {
+                out[n++] = (char)cp;
+            } else if (cp < 0x800) {
+                out[n++] = (char)(0xC0 | cp >> 6);
+                out[n++] = (char)(0x80 | (cp & 0x3F));
+            } else {
+                out[n++] = (char)(0xE0 | cp >> 12);
+                out[n++] = (char)(0x80 | (cp >> 6 & 0x3F));
+                out[n++] = (char)(0x80 | (cp & 0x3F));
+            }
+        } else {
+            out[n++] = e == 'n' || e == 't' ? ' ' : e ? e : ' ';
+        }
     }
-    memcpy(out, p, n);
     out[n] = 0;
     return true;
 }
@@ -145,7 +179,11 @@ static void words(char *line, size_t size, const char *piece, const char *who)
 {
     size_t n = strlen(line);
     if (n + strlen(piece) + 1 > size) {
-        memmove(line, line + n / 2, n - n / 2 + 1); // drop the older half
+        size_t half = n / 2;
+        while ((line[half] & 0xC0) == 0x80) {
+            half++; // not inside a UTF-8 character
+        }
+        memmove(line, line + half, n - half + 1); // drop the older half
     }
     strncat(line, piece, size - strlen(line) - 1);
     n = strlen(line);
@@ -157,9 +195,8 @@ static void words(char *line, size_t size, const char *piece, const char *who)
 // The types of the events received, in order, a repeat written once: to
 // see what the API sends (GET /video).
 static char event_types[600];
-static char last_event[700];
-static char last_heard_event[300]; // the last input transcript event, cut // the last event that is
-                                   // not a transcript delta, cut
+static char last_event[700];       // the last event that is not a transcript delta, cut
+static char last_heard_event[300]; // the last input transcript event, cut
 static char last_type[56];
 
 static void note_type(const char *type)

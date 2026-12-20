@@ -18,7 +18,7 @@ board  <== WebRTC: Opus audio both ways, H.264 video to OpenAI, "oai-events" dat
 | Video | `video.c` | The GC0308 through Espressif's V4L2 driver (`esp_video`), 320 x 240 YUYV. Only the frames we send are taken (2 a second by default), cut to 160 x 120 and encoded to H.264 in software (`esp_h264`, openh264) |
 | Talk | `live.c` | `esp_peer` (Espressif's WebRTC): the offer, the Worker, the answer, Opus at 24 kbit/s, the video track, and the session's events on `oai-events` |
 | Crashes | `crash.c` | Keeps the reason, the task and the backtrace of the last panic across the restart; `GET /video` shows them |
-| Screen | `ui.c` | State, numbers and the last words of each side, with three buttons: **START/STOP**, **CAM** (send the camera or not) and **FPS** (1, 2, 4, 6, 8, 10) |
+| Screen | `ui.c` | Two screens in large text. **Talk**: the state and the last words of each side. **Info**: Wi-Fi (signal, channel, IP), battery, camera, encoder, audio and RAM. Four buttons: **START/STOP**, **CAM** (send the camera or not), **FPS** (1, 2, 4, 6, 8, 10) and **INFO/TALK** |
 
 The Worker's side is `POST /rtc` in [talk-key](../../workers/talk-key). The voice is `senda`, one of the new Spanish (Spain) voices of `gpt-live-1.2`.
 
