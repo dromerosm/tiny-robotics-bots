@@ -55,6 +55,10 @@ static uint8_t *i420; // the frame to encode: VIDEO_W x VIDEO_H, I420
 // many there have been. The lock keeps the screen from reading half a frame.
 static uint8_t *preview;
 static volatile unsigned preview_n;
+// ready: video_init() got everything (the camera, its buffers and the
+// encoder's). have_frame: i420 holds a frame, not uninitialized memory.
+static bool ready;
+static volatile bool have_frame;
 static SemaphoreHandle_t preview_lock;
 static TaskHandle_t task;
 static video_sink_fn volatile sink;
@@ -159,12 +163,11 @@ esp_err_t video_init(void)
     i420 = heap_caps_aligned_alloc(16, VIDEO_W * VIDEO_H * 3 / 2, MALLOC_CAP_SPIRAM);
     preview = heap_caps_malloc(VIDEO_W * VIDEO_H * 3 / 2, MALLOC_CAP_SPIRAM);
     preview_lock = preview_lock ? preview_lock : xSemaphoreCreateMutex();
-    if (!preview || !preview_lock) {
+    if (!out || !i420 || !preview || !preview_lock) {
+        snprintf(error, sizeof(error), "no memory for the video buffers");
         return ESP_ERR_NO_MEM;
     }
-    if (!out || !i420) {
-        return ESP_ERR_NO_MEM;
-    }
+    ready = true;
     ESP_LOGI(TAG, "camera ready: %.4s %dx%d", (char *)&pixfmt, CAM_W, CAM_H);
     return ESP_OK;
 }
@@ -330,6 +333,7 @@ static void video_task(void *arg)
             esp_h264_enc_out_frame_t o = {.raw_data = {.buffer = out, .len = OUT_MAX}};
             const int64_t t0 = esp_timer_get_time();
             to_i420(bufs[b.index]);
+            have_frame = true;
             if (preview && xSemaphoreTake(preview_lock, 0) == pdTRUE) { // busy: skip this one
                 memcpy(preview, i420, VIDEO_W * VIDEO_H * 3 / 2);
                 preview_n++;
@@ -376,7 +380,7 @@ static void video_task(void *arg)
 
 void video_on(video_sink_fn to)
 {
-    if (fd < 0) {
+    if (!ready) { // video_init() failed part way: fd may be open, buffers missing
         return;
     }
     if (!task) {
@@ -463,8 +467,8 @@ void video_stats(char *text, size_t size)
 
 esp_err_t video_frame_get(httpd_req_t *req)
 {
-    if (!i420) {
-        return httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "no camera");
+    if (!ready || !have_frame) { // before the first frame i420 holds nothing yet
+        return httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "no frame yet");
     }
     httpd_resp_set_type(req, "application/octet-stream");
     return httpd_resp_send(req, (const char *)i420, VIDEO_W * VIDEO_H * 3 / 2);
