@@ -4,7 +4,7 @@ StackChan board parts that several examples share. For now:
 
 - The internal I2C bus (SDA G12, SCL G11). `tr_board_i2c()` makes it on the first call and returns the same bus later. Use it for every chip on that bus, so the firmware makes the bus only once.
 - The battery monitor in the body: an INA226 at `0x41`, with a 10 mΩ shunt.
-- The CoreS3 screen (320 x 240), with text in a 5x7 font. [06-status](../../stackchan/evo-06-status) uses it.
+- The CoreS3 screen (320 x 240), with text in a 5x7 font. [06-status](../../stackchan/evo-06-status) uses it. The text is UTF-8: á é í ó ú ü ñ ¿ ¡ are drawn, capitals lose their accent, "…", dashes and curly quotes become their ASCII look-alikes, and anything else is one `?` (`tr_font.c`, tested in `tests/host/test_font.c`).
 - The two head servos (FEETECH SCS0009 on UART1) and their power switch on the PY32. [07-head](../../stackchan/evo-07-head-web) uses them.
 - The other sensors (`tr_sensors_*`): head touch, screen touch, motion, clock, power chip, light, and the ESP32-S3's own temperature.
 - The microphones (ES7210, `tr_mic_*`), the camera (GC0308, `tr_cam_*`) and the 12 side LEDs (`tr_led_*`).
