@@ -50,6 +50,7 @@ The Worker posts `{session, transport: {type: "webrtc", sdp}}` to `https://api.o
 | Voice | `?voice=` from `RTC_VOICES`: the voices of `/live` plus the ten new ones of 1.2 (`senda` and `lino` are Spanish, Spain). Otherwise `vesper` |
 | Audio | No `audio.format`: over WebRTC the codec comes from the SDP (Opus) |
 | Instructions | Those of `/live`, plus a line saying it sees the robot's camera live |
+| Standby | `wake_policy: {type: "speech"}` and `idle_timeout_s: 20`: after 20 s with no words, the session waits on standby at $0.02 a minute (against $0.05, or $0.07 with video) until someone speaks. `RTC_IDLE_S` in `src/index.js` |
 | Delegation | `gpt-6-luna` with web search, and `brain_ask` when the Worker has the `BRAIN` binding (see [Second Brain](#second-brain)). No `look`: `gpt-live-1.2` sees the video itself |
 
 Errors: 403 without the right token, 405 if not POST, 413 without a length or over 16 KB, 400 if the body is not SDP, 502 if OpenAI refuses (the reason goes to the Worker's logs). Logs and traces are on (`observability` in `wrangler.jsonc`).

@@ -218,8 +218,8 @@ static void draw_talk(void)
     const live_state_t s = live_state();
     const char *err = live_error();
     // The camera window, when the camera goes out in a live talk.
-    const bool show_pip =
-        s == LIVE_TALKING && live_camera_on() && pip && video_preview(pip, PIP_W, PIP_H);
+    const bool show_pip = s == LIVE_TALKING && live_camera_on() && video_running() && pip &&
+                          video_preview(pip, PIP_W, PIP_H);
     text_w = show_pip ? PIP_X - LEFT - 8 : TEXT_W;
     // The whole talk, turn by turn: each starts with '\x01' (you) or '\x02'.
     n_rows = 0;
@@ -245,8 +245,9 @@ static void draw_talk(void)
     if (err[0]) {
         add(RED, GFX_BOLD, "%s", err);
     } else {
-        add(colors[s], GFX_BOLD, "%s%s", names[s],
-            s == LIVE_TALKING && live_camera_on() ? ", camera on" : "");
+        add(colors[s], GFX_BOLD, "%s%s%s", names[s],
+            s == LIVE_TALKING && live_camera_on() ? ", camera on" : "",
+            live_standby() ? ", standby" : "");
     }
     gfx_text(LEFT, AREA_Y, LEFT + text_w, rows[0].font, rows[0].color, rows[0].text);
     if (show_pip) { // over the words, with a thin frame
