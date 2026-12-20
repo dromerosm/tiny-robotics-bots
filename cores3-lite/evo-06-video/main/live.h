@@ -39,3 +39,4 @@ int live_audio_rx(void);
 // test=cam|encode|off (the camera alone, or camera and encoder, no network).
 esp_err_t live_get(httpd_req_t *req);
 esp_err_t live_post(httpd_req_t *req);
+esp_err_t live_mic_get(httpd_req_t *req);

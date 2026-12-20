@@ -67,6 +67,9 @@ static SemaphoreHandle_t peer_done;
 // main loop (peer task) take this lock first. Without it the board crashed
 // in srtp_protect_rtcp() as soon as the video started.
 static SemaphoreHandle_t peer_lock;
+// Opus frames made, and the sends that failed (with the last error code).
+static volatile int frames_in, tx_errors, tx_last_error;
+static uint32_t audio_pts; // ms of microphone sound sent in this talk
 // A call on a talk that has ended (peer is NULL) does nothing and fails.
 #define PEER_CALL(call)                                                                            \
     ({                                                                                             \
@@ -154,6 +157,9 @@ static void words(char *line, size_t size, const char *piece, const char *who)
 // The types of the events received, in order, a repeat written once: to
 // see what the API sends (GET /video).
 static char event_types[600];
+static char last_event[700];
+static char last_heard_event[300]; // the last input transcript event, cut // the last event that is
+                                   // not a transcript delta, cut
 static char last_type[56];
 
 static void note_type(const char *type)
@@ -176,6 +182,9 @@ static void on_event(const char *msg)
     }
     dc_msgs++;
     note_type(type);
+    if (!strstr(type, "transcript.delta")) {
+        snprintf(last_event, sizeof(last_event), "%s", msg);
+    }
     char t[160];
     if (strcmp(type, "session.output_transcript.delta") == 0) {
         if (json_str(msg, "delta", t, sizeof(t))) {
@@ -185,6 +194,7 @@ static void on_event(const char *msg)
             words(said, sizeof(said), t, "robot");
         }
     } else if (strcmp(type, "session.input_transcript.delta") == 0) {
+        snprintf(last_heard_event, sizeof(last_heard_event), "%s", msg);
         if (json_str(msg, "delta", t, sizeof(t))) {
             if (heard[0] && strchr(".?!", heard[strlen(heard) - 1])) {
                 heard[0] = 0;
@@ -359,14 +369,23 @@ static void opus_task(void *arg)
                 continue;
             }
             enc_us = (int)(esp_timer_get_time() - t0);
+            // The time of the sound, not of the send: frames go out in bursts,
+            // and with the send time several got almost the same RTP
+            // timestamp, so OpenAI heard only bits ("¿me repites eso?").
             esp_peer_audio_frame_t f = {
-                .pts = (uint32_t)(esp_timer_get_time() / 1000),
+                .pts = audio_pts,
                 .data = out,
                 .size = (int)o.encoded_bytes,
             };
-            if (PEER_CALL(esp_peer_send_audio(peer, &f)) == ESP_PEER_ERR_NONE) {
+            audio_pts += OPUS_MS;
+            const int sent = PEER_CALL(esp_peer_send_audio(peer, &f));
+            if (sent == ESP_PEER_ERR_NONE) {
                 tx_count++;
+            } else {
+                tx_errors++;
+                tx_last_error = sent;
             }
+            frames_in++;
             if (esp_timer_get_time() - window >= 1000000) {
                 break; // update the numbers below even if we fall behind
             }
@@ -502,7 +521,10 @@ static bool session_open(void)
     };
     esp_peer_cfg_t cfg = {
         .role = ESP_PEER_ROLE_CONTROLLING,
-        .audio_info = {.codec = ESP_PEER_AUDIO_CODEC_OPUS, .sample_rate = AUDIO_RATE, .channel = 1},
+        // 48000: the RTP clock of Opus in WebRTC, whatever rate we encode at.
+        // esp_peer makes the RTP timestamps from it: with 16000 they ran at a
+        // third of the speed, and OpenAI never heard the microphone.
+        .audio_info = {.codec = ESP_PEER_AUDIO_CODEC_OPUS, .sample_rate = 48000, .channel = 1},
         .video_info = {.codec = ESP_PEER_VIDEO_CODEC_H264,
                        .width = VIDEO_W,
                        .height = VIDEO_H,
@@ -577,6 +599,8 @@ static void talk_task(void *arg)
             continue;
         }
         last_error[0] = said[0] = heard[0] = state_log[0] = event_types[0] = last_type[0] = 0;
+        frames_in = tx_errors = tx_last_error = 0;
+        audio_pts = 0;
         close_asked = session_closed = connected = dc_open = dc_wanted = false;
         t_offer = t_answer = t_connected = t_live = 0;
         delegations = dc_msgs = 0;
@@ -619,8 +643,8 @@ static void talk_task(void *arg)
 
 esp_err_t live_init(void)
 {
-    offer = heap_caps_malloc(MAX_SDP, MALLOC_CAP_SPIRAM);
-    answer = heap_caps_malloc(MAX_SDP, MALLOC_CAP_SPIRAM);
+    offer = heap_caps_calloc(1, MAX_SDP, MALLOC_CAP_SPIRAM);
+    answer = heap_caps_calloc(1, MAX_SDP, MALLOC_CAP_SPIRAM);
     event_buf = heap_caps_malloc(MAX_EVENT, MALLOC_CAP_SPIRAM);
     pcm = heap_caps_malloc(PCM_MAX * 2, MALLOC_CAP_SPIRAM);
     peer_done = xSemaphoreCreateBinary();
@@ -743,6 +767,31 @@ static int ms_since(int64_t t)
     return t && t_tap ? (int)((t - t_tap) / 1000) : -1;
 }
 
+// The media lines of an SDP (m=, rtpmap, fmtp, direction), to check what
+// both sides agreed on.
+static void sdp_media(const char *name, const char *sdp, httpd_req_t *req)
+{
+    if (!sdp || !sdp[0]) {
+        return;
+    }
+    char line[160];
+    snprintf(line, sizeof(line), "%s SDP:\n", name);
+    httpd_resp_sendstr_chunk(req, line);
+    for (const char *p = sdp; *p;) {
+        const char *end = strpbrk(p, "\r\n");
+        const size_t n = end ? (size_t)(end - p) : strlen(p);
+        if (!strncmp(p, "m=", 2) || !strncmp(p, "a=rtpmap", 8) || !strncmp(p, "a=fmtp", 6) ||
+            !strncmp(p, "a=send", 6) || !strncmp(p, "a=recv", 6) || !strncmp(p, "a=inactive", 10)) {
+            snprintf(line, sizeof(line), "  %.*s\n", (int)(n < 150 ? n : 150), p);
+            httpd_resp_sendstr_chunk(req, line);
+        }
+        if (!end) {
+            break;
+        }
+        p = end + strspn(end, "\r\n");
+    }
+}
+
 esp_err_t live_get(httpd_req_t *req)
 {
     static const char *names[] = {"off", "connecting", "live", "closing"};
@@ -750,20 +799,29 @@ esp_err_t live_get(httpd_req_t *req)
     snprintf(text, sizeof(text),
              "talk: %s%s%s, voice %s, camera %s\n"
              "steps (ms after the tap): offer %d, answer %d, connected %d, live %d; peer state %d\n"
-             "audio packets per second: sent %d, received %d; Opus encode %d us, decode %d us\n"
+             "audio packets per second: sent %d, received %d; Opus encode %d us, decode %d us; "
+             "in this talk: %d frames, %d sends failed (last error %d)\n"
              "data channel: %s, %d messages, %d handed to gpt-6-luna; peer states: %s\n"
              "event types: %s\nyou: %s\nrobot: %s\n",
              names[state], last_error[0] ? ", last error: " : "", last_error, voice,
              cam_on ? "on" : "off", ms_since(t_offer), ms_since(t_answer), ms_since(t_connected),
-             ms_since(t_live), peer_state, audio_tx, audio_rx, enc_us, dec_us,
-             dc_open ? "open" : "closed", dc_msgs, delegations, state_log, event_types, heard,
-             said);
+             ms_since(t_live), peer_state, audio_tx, audio_rx, enc_us, dec_us, frames_in, tx_errors,
+             tx_last_error, dc_open ? "open" : "closed", dc_msgs, delegations, state_log,
+             event_types, heard, said);
     httpd_resp_set_type(req, "text/plain; charset=utf-8");
     httpd_resp_sendstr_chunk(req, text);
     audio_stats(text, sizeof(text));
     httpd_resp_sendstr_chunk(req, text);
     video_stats(text, sizeof(text));
     httpd_resp_sendstr_chunk(req, text);
+    httpd_resp_sendstr_chunk(req, "last input transcript event: ");
+    httpd_resp_sendstr_chunk(req, last_heard_event);
+    httpd_resp_sendstr_chunk(req, "\n");
+    httpd_resp_sendstr_chunk(req, "last event: ");
+    httpd_resp_sendstr_chunk(req, last_event);
+    httpd_resp_sendstr_chunk(req, "\n");
+    sdp_media("offer", offer, req);
+    sdp_media("answer", answer, req);
     snprintf(text, sizeof(text),
              "internal RAM: free %u KB, lowest %u KB, biggest block %u KB; PSRAM free %u KB\n",
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024,
@@ -790,6 +848,38 @@ esp_err_t live_get(httpd_req_t *req)
     httpd_resp_sendstr_chunk(req, "CPU per task since boot:\n");
     httpd_resp_sendstr_chunk(req, stats);
     return httpd_resp_sendstr_chunk(req, NULL);
+}
+
+// GET /video/mic: the last 2 s of the cleaned microphone sound (what goes to
+// Opus), as a 16 kHz mono WAV file.
+esp_err_t live_mic_get(httpd_req_t *req)
+{
+    const int n = 2 * AUDIO_RATE;
+    uint8_t *wav = heap_caps_malloc(44 + n * 2, MALLOC_CAP_SPIRAM);
+    if (!wav) {
+        return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "no memory");
+    }
+    const int got = audio_clean_last((int16_t *)(wav + 44), n);
+    const uint32_t data = got * 2, rate = AUDIO_RATE, byte_rate = AUDIO_RATE * 2;
+    memcpy(wav, "RIFF", 4);
+    const uint32_t riff = 36 + data;
+    memcpy(wav + 4, &riff, 4);
+    memcpy(wav + 8, "WAVEfmt ", 8);
+    const uint32_t fmt_len = 16;
+    const uint16_t pcm = 1, mono = 1, align = 2, bits = 16;
+    memcpy(wav + 16, &fmt_len, 4);
+    memcpy(wav + 20, &pcm, 2);
+    memcpy(wav + 22, &mono, 2);
+    memcpy(wav + 24, &rate, 4);
+    memcpy(wav + 28, &byte_rate, 4);
+    memcpy(wav + 32, &align, 2);
+    memcpy(wav + 34, &bits, 2);
+    memcpy(wav + 36, "data", 4);
+    memcpy(wav + 40, &data, 4);
+    httpd_resp_set_type(req, "audio/wav");
+    const esp_err_t err = httpd_resp_send(req, (const char *)wav, 44 + data);
+    free(wav);
+    return err;
 }
 
 esp_err_t live_post(httpd_req_t *req)
@@ -834,6 +924,9 @@ esp_err_t live_post(httpd_req_t *req)
                        "\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":"
                        "\"Describe en una frase lo que ves ahora mismo por la camara.\"}]}}");
             send_event("{\"type\":\"response.create\"}");
+        }
+        if (httpd_query_key_value(query, "loopback", value, sizeof(value)) == ESP_OK) {
+            audio_loopback(value[0] == '1');
         }
         if (httpd_query_key_value(query, "start", value, sizeof(value)) == ESP_OK) {
             live_start();

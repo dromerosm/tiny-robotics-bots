@@ -16,6 +16,14 @@ esp_err_t audio_start(void);
 
 // True once audio_start() has worked; a talk needs it.
 bool audio_ready(void);
+
+// Test: what audio_play() gets goes to the cleaned microphone sound instead
+// of the microphone, to check the way up without anyone speaking.
+void audio_loopback(bool on);
+
+// The last n samples of the cleaned microphone sound (at most 2 s), sent or
+// not: for GET /video/mic.
+int audio_clean_last(int16_t *dst, int n);
 // The cleaned microphone sound, ready to send: how many samples are waiting,
 // and take up to n of them (returns how many it took).
 int audio_clean_available(void);

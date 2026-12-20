@@ -51,7 +51,8 @@ typedef struct {
     volatile uint32_t in, out;
 } ring_t;
 static ring_t voice = {.size = RING}, clean = {.size = MIC_RING};
-static bool ready; // audio_start() finished: the rings and tasks exist
+static bool ready;             // audio_start() finished: the rings and tasks exist
+static volatile bool loopback; // test: the voice we play goes up as the microphone
 
 static void ring_push(ring_t *r, const int16_t *s, int n)
 {
@@ -76,6 +77,8 @@ static int frame; // samples per AEC frame
 static QueueHandle_t to_aec;
 static int16_t *slots[SLOTS]; // the microphones, then the reference: each `frame` samples
 static volatile float level, mic_level;
+// Loudest 1 s of the microphone before and after the echo canceller (RMS).
+static volatile int raw_peak_rms, clean_peak_rms;
 static volatile int volume = 60; // 04-talk: 40 was too quiet
 static volatile int frames10, aec_us, io_us, overruns, gaps, skips;
 
@@ -149,13 +152,28 @@ static void aec_task(void *arg)
             n = 0;
             t_sum = 0;
         }
+        int64_t sq_raw = 0;
+        for (int i = 0; i < frame; i++) {
+            sq_raw += s[i] * s[i];
+        }
         int64_t sq = 0;
         for (int i = 0; i < frame; i++) {
             mono[i] = MICS == 2 ? (out[i] + out[frame + i]) / 2 : out[i];
             sq += mono[i] * mono[i];
         }
-        ring_push(&clean, mono, frame);
+        if (!loopback) {
+            ring_push(&clean, mono, frame);
+        }
         mic_level = fminf(1.0f, sqrtf((float)sq / frame) / 3000.0f);
+        static int frames, raw_max, clean_max;
+        const int rr = (int)sqrtf((float)sq_raw / frame), cr = (int)sqrtf((float)sq / frame);
+        raw_max = rr > raw_max ? rr : raw_max;
+        clean_max = cr > clean_max ? cr : clean_max;
+        if (++frames * frame >= AUDIO_RATE) { // every second
+            raw_peak_rms = raw_max;
+            clean_peak_rms = clean_max;
+            frames = raw_max = clean_max = 0;
+        }
     }
 }
 
@@ -227,6 +245,9 @@ void audio_play(const int16_t *samples, int n)
         skips++;
     }
     ring_push(&voice, samples, n);
+    if (loopback) {
+        ring_push(&clean, samples, n);
+    }
 }
 
 void audio_play_flush(void)
@@ -259,13 +280,36 @@ void audio_stats(char *text, size_t size)
 {
     snprintf(text, size,
              "audio: %d frames per 10 s (real time: %d), AEC %d us, play+record %d us per %d us "
-             "frame; AEC overruns %d, voice gaps %d, skips %d, buffered %d ms, volume %d\n",
+             "frame; AEC overruns %d, voice gaps %d, skips %d, buffered %d ms, volume %d\n"
+             "microphone RMS (loudest frame of the last second): %d before the echo canceller, %d "
+             "after\n",
              frames10, frame ? 10 * AUDIO_RATE / frame : 0, aec_us, io_us,
              frame ? frame * 1000000 / AUDIO_RATE : 0, overruns, gaps, skips,
-             (int)((voice.in - voice.out) * 1000 / AUDIO_RATE), volume);
+             (int)((voice.in - voice.out) * 1000 / AUDIO_RATE), volume, raw_peak_rms,
+             clean_peak_rms);
 }
 
 bool audio_ready(void)
 {
     return ready;
+}
+
+void audio_loopback(bool on)
+{
+    loopback = on;
+}
+
+int audio_clean_last(int16_t *dst, int n)
+{
+    if (!ready) {
+        return 0;
+    }
+    if (n > (int)clean.size) {
+        n = (int)clean.size;
+    }
+    const uint32_t end = clean.in;
+    for (int i = 0; i < n; i++) {
+        dst[i] = clean.s[(end - n + i) % clean.size];
+    }
+    return n;
 }

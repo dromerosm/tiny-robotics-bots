@@ -31,6 +31,7 @@ The Worker's side is `POST /rtc` in [talk-key](../../workers/talk-key). The voic
   - The video starts once the session has started, not when WebRTC connects.
   - Opus runs at complexity 0, on core 1.
 - **One lock around `esp_peer`.** It is not safe to call from two tasks. With audio and video sent from different tasks, the board crashed in `srtp_protect_rtcp()`. Every call now takes one mutex.
+- **RTP timestamps for the microphone.** OpenAI heard only bits of what we said ("¿me repites eso?") until two fixes. The audio track is declared at 48000 Hz (Opus's RTP clock), not 16000: `esp_peer` makes the timestamps from it. And each frame's `pts` is the time of the sound (20 ms per frame), not the time it is sent: frames go out in bursts.
 - **A larger playback buffer.** With the camera on, the voice comes in bursts. Playback now waits for 160 ms of voice (it was 60) after the buffer runs empty. Gaps went from 20 to 50 per talk to none.
 - **One microphone in the echo canceller.** With two (04-talk) it took 136 KB of internal RAM. We had noted about 90 KB, so we measured on the board. With one it takes 92 KB and 4.5 ms of each 32 ms frame. The echo cancelling may be worse than in 04-talk; we have not compared them yet. `MICS` in `audio.c` sets it back to two.
 - **Internal RAM.** Four changes:
@@ -64,7 +65,7 @@ In a talk with the camera on (2 frames a second at 160 x 120):
 | CPU | `peer` 71 % and `opus` 72 % of a core; core 1 has 18 % left |
 | Internal RAM | 26 KB free, 23 KB at the lowest |
 
-Asked by text (`ask=1`) what it sees, the model answered "it is all very dark, I can barely see a blurry shape". `GET /video/frame` showed a face in a dark image (mean brightness 29 of 255), so the video arrives as it is. The picture is just too dark.
+Asked by voice "¿Qué ves ahora mismo por la cámara?", it answered "Veo a una persona con gafas, en una habitación con poca luz" ("I see a person with glasses in a dimly lit room"). Asked by text (`ask=1`) earlier, the model answered "it is all very dark, I can barely see a blurry shape". `GET /video/frame` showed a face in a dark image (mean brightness 29 of 255), so the video arrives as it is. The picture is just too dark.
 
 `GET /video` shows the free internal RAM after each boot step. In KB: start 297, Wi-Fi and updates 218, camera 217, I2S 206, echo canceller 113, the rest of the audio 103, talk 102, screen 76, encoder open 57, camera streaming 38.
 
@@ -78,6 +79,8 @@ Asked by text (`ask=1`) what it sees, the model answered "it is all very dark, I
 | `POST /video?test=cam\|encode\|off` | With no talk: the camera alone, or the camera and the encoder, with nothing sent |
 | `POST /video?ask=1` | In a talk: asks the model by text what the camera shows |
 | `GET /video/frame` | The last frame encoded: 160 x 120 I420, no header |
+| `GET /video/mic` | The last 2 s of the cleaned microphone sound, as a 16 kHz WAV |
+| `POST /video?loopback=1\|0` | Test: the voice we play goes up instead of the microphone |
 | `GET /`, `POST /update` | Status and updates over Wi-Fi (tr_ota) |
 
 ## Build and flash
