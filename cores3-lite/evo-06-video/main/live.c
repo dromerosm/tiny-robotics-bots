@@ -16,6 +16,7 @@
 // candidate is enough and the NAT's address shows up in the checks, as in
 // esp-webrtc-solution's openai_demo.
 #include "live.h"
+#include "json_text.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -184,6 +185,11 @@ static int16_t *pcm;
 // 8-15 ms a packet, and inside the peer lock it held up our own sends (34 of
 // 50 packets a second went out).
 static RingbufHandle_t rx_ring;
+// Our Opus packets, from the Opus task to the peer task, which sends them
+// with the peer lock it holds anyway: the Opus task waited for that lock,
+// and its core sat idle (19 %) while only 38 of 50 packets a second went
+// out. Each item: the packet's time (uint32_t, ms), then the packet.
+static RingbufHandle_t tx_ring;
 static TaskHandle_t dec_task_h;
 static volatile int rx_dropped;
 
@@ -214,65 +220,6 @@ static void set_error(const char *fmt, ...)
 
 // ---------------------------------------------------------------------------
 // The session's events, on the data channel
-
-// A JSON string value after "key":, copied into out (escapes stay as they
-// are). Enough for our events, as in 04-talk.
-static bool json_str(const char *msg, const char *key, char *out, size_t size)
-{
-    char pat[32];
-    snprintf(pat, sizeof(pat), "\"%s\":", key);
-    const char *p = strstr(msg, pat);
-    if (!p) {
-        return false;
-    }
-    p += strlen(pat);
-    while (*p == ' ') {
-        p++;
-    }
-    if (*p++ != '"') {
-        return false;
-    }
-    // Undo the escapes: \" \\ \/ \n \t, and \uXXXX to UTF-8 (surrogate
-    // pairs, as emoji, become '?').
-    size_t n = 0;
-    while (*p && *p != '"' && n + 4 < size) {
-        if (*p != '\\') {
-            out[n++] = *p++;
-            continue;
-        }
-        p++;
-        const char e = *p ? *p++ : 0;
-        if (e == 'u') {
-            unsigned cp = 0;
-            int i = 0;
-            for (; i < 4 && isxdigit((unsigned char)p[i]); i++) {
-                cp = cp << 4 | (unsigned)(isdigit((unsigned char)p[i])
-                                              ? p[i] - '0'
-                                              : (tolower((unsigned char)p[i]) - 'a' + 10));
-            }
-            p += i;
-            if (cp >= 0xD800 && cp <= 0xDFFF) {
-                out[n++] = '?';
-                if (cp <= 0xDBFF && p[0] == '\\' && p[1] == 'u') {
-                    p += strnlen(p, 6); // skip the low half too
-                }
-            } else if (cp < 0x80) {
-                out[n++] = (char)cp;
-            } else if (cp < 0x800) {
-                out[n++] = (char)(0xC0 | cp >> 6);
-                out[n++] = (char)(0x80 | (cp & 0x3F));
-            } else {
-                out[n++] = (char)(0xE0 | cp >> 12);
-                out[n++] = (char)(0x80 | (cp >> 6 & 0x3F));
-                out[n++] = (char)(0x80 | (cp & 0x3F));
-            }
-        } else {
-            out[n++] = e == 'n' || e == 't' ? ' ' : e ? e : ' ';
-        }
-    }
-    out[n] = 0;
-    return true;
-}
 
 // The types of the events received, in order, a repeat written once: to
 // see what the API sends (GET /video).
@@ -431,12 +378,12 @@ static int on_audio_data(esp_peer_audio_frame_t *f, void *ctx)
     return 0;
 }
 
-static void rx_drain(void)
+static void ring_drain(RingbufHandle_t ring)
 {
     size_t n;
     void *item;
-    while ((item = xRingbufferReceive(rx_ring, &n, 0))) {
-        vRingbufferReturnItem(rx_ring, item);
+    while ((item = xRingbufferReceive(ring, &n, 0))) {
+        vRingbufferReturnItem(ring, item);
     }
 }
 
@@ -496,11 +443,37 @@ static int on_video_data(esp_peer_video_frame_t *f, void *ctx)
     return 0; // GPT-Live sends no video
 }
 
+// In the peer task: send the Opus packets waiting in tx_ring.
+static void send_audio(void)
+{
+    size_t n;
+    uint8_t *item;
+    while ((item = xRingbufferReceive(tx_ring, &n, 0))) {
+        uint32_t pts;
+        memcpy(&pts, item, sizeof(pts));
+        esp_peer_audio_frame_t f = {
+            .pts = pts, .data = item + sizeof(pts), .size = (int)(n - sizeof(pts))};
+        const int sent = connected ? PEER_CALL(esp_peer_send_audio(peer, &f)) : ESP_PEER_ERR_NONE;
+        vRingbufferReturnItem(tx_ring, item);
+        if (sent == ESP_PEER_ERR_NONE) {
+            tx_count++;
+        } else {
+            tx_errors++;
+            tx_last_error = sent;
+        }
+    }
+}
+
+// esp_peer's loop: every 10 ms. Every 5 ms cost more of core 0, which is
+// full in a talk with the camera; the voice packets are 20 ms apart.
+#define PEER_LOOP_MS 10
+
 static void peer_task(void *arg)
 {
     while (peer_running) {
         PEER_CALL(esp_peer_main_loop(peer));
-        vTaskDelay(pdMS_TO_TICKS(5));
+        send_audio();
+        vTaskDelay(pdMS_TO_TICKS(PEER_LOOP_MS));
     }
     xSemaphoreGive(peer_done);
     vTaskSuspend(NULL); // session_end() deletes it (its stack is in PSRAM)
@@ -539,19 +512,19 @@ static void opus_task(void *arg)
             // The time of the sound, not of the send: frames go out in bursts,
             // and with the send time several got almost the same RTP
             // timestamp, so OpenAI heard only bits ("¿me repites eso?").
-            esp_peer_audio_frame_t f = {
-                .pts = audio_pts,
-                .data = out,
-                .size = (int)o.encoded_bytes,
-            };
-            audio_pts += OPUS_MS;
-            const int sent = PEER_CALL(esp_peer_send_audio(peer, &f));
-            if (sent == ESP_PEER_ERR_NONE) {
-                tx_count++;
+            // The packet waits in tx_ring for the peer task (send_audio).
+            uint8_t *slot;
+            const size_t need = sizeof(uint32_t) + o.encoded_bytes;
+            if (xRingbufferSendAcquire(tx_ring, (void **)&slot, need, 0) == pdTRUE) {
+                const uint32_t pts = audio_pts;
+                memcpy(slot, &pts, sizeof(pts));
+                memcpy(slot + sizeof(pts), out, o.encoded_bytes);
+                xRingbufferSendComplete(tx_ring, slot);
             } else {
                 tx_errors++;
-                tx_last_error = sent;
+                tx_last_error = -1; // the queue is full: the peer task is stuck
             }
+            audio_pts += OPUS_MS;
             frames_in++;
             if (esp_timer_get_time() - window >= 1000000) {
                 break; // update the numbers below even if we fall behind
@@ -681,7 +654,8 @@ static void session_end(void)
     last_event[0] = last_heard_event[0] = 0;
 #endif
     log_clear();
-    rx_drain();
+    ring_drain(rx_ring);
+    ring_drain(tx_ring);
     audio_play_flush();
     esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
     ESP_LOGI(TAG, "talk ended after %lld s; internal RAM lowest %u KB",
@@ -793,7 +767,8 @@ static void talk_task(void *arg)
         close_asked = session_closed = connected = dc_open = dc_wanted = false;
         t_offer = t_answer = t_connected = t_live = 0;
         delegations = dc_msgs = 0;
-        rx_drain();
+        ring_drain(rx_ring);
+        ring_drain(tx_ring);
         rx_dropped = 0;
         esp_opus_dec_reset(opus_dec);
         esp_wifi_set_ps(WIFI_PS_NONE); // no modem sleep in a talk: less delay
@@ -898,9 +873,15 @@ esp_err_t live_init(void)
     // with the camera, core 0 had 1 % idle (peer 46 %, Opus 33 %, Wi-Fi 20 %)
     // and core 1 had 38 %. If core 1 runs short, the video loses frames.
     // Their voice: a 16 KB ring of packets (about 2 s at 48 kbit/s) and its
-    // decode task, on core 0 with the peer task, at the same priority.
+    // decode task, on core 0 with the peer task, one priority above it: core
+    // 0 is full in a talk with the camera, and the voice we play must not
+    // wait (the ring holds the network meanwhile).
     rx_ring = xRingbufferCreateWithCaps(16 * 1024, RINGBUF_TYPE_NOSPLIT, MALLOC_CAP_SPIRAM);
-    if (!rx_ring || xTaskCreatePinnedToCoreWithCaps(dec_task, "decode", 32 * 1024, NULL, 5,
+    tx_ring = xRingbufferCreateWithCaps(8 * 1024, RINGBUF_TYPE_NOSPLIT, MALLOC_CAP_SPIRAM);
+    if (!tx_ring) {
+        return ESP_ERR_NO_MEM;
+    }
+    if (!rx_ring || xTaskCreatePinnedToCoreWithCaps(dec_task, "decode", 32 * 1024, NULL, 6,
                                                     &dec_task_h, 0, MALLOC_CAP_SPIRAM) != pdPASS) {
         dec_task_h = NULL;
         ESP_LOGE(TAG, "no memory for the decode task");
@@ -972,8 +953,7 @@ bool live_standby(void)
 // The name goes into the Worker's URL: lowercase letters only.
 void live_set_voice(const char *name)
 {
-    const size_t n = strlen(name);
-    if (n == 0 || n >= sizeof(voice) || strspn(name, "abcdefghijklmnopqrstuvwxyz") != n) {
+    if (!voice_name_ok(name, sizeof(voice))) {
         return;
     }
     snprintf(voice, sizeof(voice), "%s", name);
@@ -1169,6 +1149,9 @@ esp_err_t live_get(httpd_req_t *req)
 // Opus), as a 16 kHz mono WAV file.
 esp_err_t live_mic_get(httpd_req_t *req)
 {
+    if (!tr_ota_token_ok(req)) {
+        return ESP_OK;
+    }
     const int n = 2 * AUDIO_RATE;
     uint8_t *wav = heap_caps_malloc(44 + n * 2, MALLOC_CAP_SPIRAM);
     if (!wav) {

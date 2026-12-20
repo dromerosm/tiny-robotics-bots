@@ -27,6 +27,7 @@
 // Everything is drawn on gfx's canvas in PSRAM, in Inter with antialiasing,
 // and sent to the screen in one go. Lines wrap at their width in pixels.
 #include "ui.h"
+#include "tr_ota.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -601,6 +602,9 @@ esp_err_t ui_start(void)
 #if CONFIG_EVO06_DEBUG
 esp_err_t ui_screen_get(httpd_req_t *req)
 {
+    if (!tr_ota_token_ok(req)) {
+        return ESP_OK;
+    }
     const uint16_t *c = gfx_canvas();
     if (!c) {
         return httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "no screen");

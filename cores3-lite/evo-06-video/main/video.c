@@ -12,6 +12,7 @@
 // ESP32-S3 with the whole core, so we encode only a few frames a second, on
 // core 1 next to the echo canceller.
 #include "video.h"
+#include "tr_ota.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -538,6 +539,9 @@ void video_stats(char *text, size_t size)
 #if CONFIG_EVO06_DEBUG
 esp_err_t video_frame_get(httpd_req_t *req)
 {
+    if (!tr_ota_token_ok(req)) {
+        return ESP_OK;
+    }
     if (!ready || !have_frame) { // before the first frame i420 holds nothing yet
         return httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "no frame yet");
     }

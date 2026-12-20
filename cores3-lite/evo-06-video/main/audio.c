@@ -57,12 +57,17 @@ static ring_t voice = {.size = RING}, clean = {.size = MIC_RING};
 static bool ready;             // audio_start() finished: the rings and tasks exist
 static volatile bool loopback; // test: the voice we play goes up as the microphone
 
-static void ring_push(ring_t *r, const int16_t *s, int n)
+static volatile int mic_lost; // cleaned samples dropped: the sender fell behind
+
+// Returns how many samples did not fit.
+static int ring_push(ring_t *r, const int16_t *s, int n)
 {
-    for (int i = 0; i < n && r->in - r->out < r->size; i++) {
+    int i = 0;
+    for (; i < n && r->in - r->out < r->size; i++) {
         r->s[r->in % r->size] = s[i];
         r->in++;
     }
+    return n - i;
 }
 
 static int ring_pop(ring_t *r, int16_t *s, int n)
@@ -180,7 +185,7 @@ static void aec_task(void *arg)
             sq += mono[i] * mono[i];
         }
         if (!loopback) {
-            ring_push(&clean, mono, frame);
+            mic_lost += ring_push(&clean, mono, frame);
         }
         mic_level = fminf(1.0f, sqrtf((float)sq / frame) / 3000.0f);
         static int frames, raw_max, clean_max;
@@ -270,6 +275,7 @@ int audio_clean_read(int16_t *samples, int n)
 void audio_clean_flush(void)
 {
     clean.out = clean.in;
+    mic_lost = 0; // counted again from the start of the next talk
 }
 
 void audio_play(const int16_t *samples, int n)
@@ -287,6 +293,7 @@ void audio_play(const int16_t *samples, int n)
 void audio_play_flush(void)
 {
     voice.out = voice.in;
+    gaps = skips = 0; // counted per talk (this runs when a talk ends)
 }
 
 float audio_mic_level(void)
@@ -304,13 +311,14 @@ void audio_stats(char *text, size_t size)
 {
     snprintf(text, size,
              "audio: %d frames per 10 s (real time: %d), AEC %d us, play+record %d us per %d us "
-             "frame; AEC overruns %d, voice gaps %d, skips %d, buffered %d ms, volume %d\n"
+             "frame; AEC overruns %d, voice gaps %d, skips %d, buffered %d ms, volume %d; "
+             "microphone lost in this talk (the sender fell behind) %d ms\n"
              "microphone RMS (loudest frame of the last second): %d before the echo canceller, %d "
              "after\n",
              frames10, frame ? 10 * AUDIO_RATE / frame : 0, aec_us, io_us,
              frame ? frame * 1000000 / AUDIO_RATE : 0, overruns, gaps, skips,
-             (int)((voice.in - voice.out) * 1000 / AUDIO_RATE), volume, raw_peak_rms,
-             clean_peak_rms);
+             (int)((voice.in - voice.out) * 1000 / AUDIO_RATE), volume,
+             mic_lost * 1000 / AUDIO_RATE, raw_peak_rms, clean_peak_rms);
 }
 
 bool audio_ready(void)
