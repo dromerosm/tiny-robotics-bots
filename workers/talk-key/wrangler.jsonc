@@ -10,6 +10,10 @@
   // The owner's notes app, read-only: the RobotBrain entry of the second-brain
   // Worker. Without this binding the talk has no brain_ask. See README.md.
   "services": [{ "binding": "BRAIN", "service": "second-brain", "entrypoint": "RobotBrain" }],
+  // RtcSide: one per WebRTC talk (POST /rtc). It keeps OpenAI's sideband open
+  // and runs gpt-6-luna's brain_ask calls. It stores nothing. See README.md.
+  "durable_objects": { "bindings": [{ "name": "RTC_SIDE", "class_name": "RtcSide" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RtcSide"] }],
   // Workers Logs and traces: the /rtc and /live failures show up here.
   "observability": { "enabled": true, "traces": { "enabled": true } },
   // Secrets (wrangler secret put): OPENAI_API_KEY, ROBOT_TOKEN.

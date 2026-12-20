@@ -50,7 +50,7 @@ The Worker posts `{session, transport: {type: "webrtc", sdp}}` to `https://api.o
 | Voice | `?voice=` from `RTC_VOICES`: the voices of `/live` plus the ten new ones of 1.2 (`senda` and `lino` are Spanish, Spain). Otherwise `vesper` |
 | Audio | No `audio.format`: over WebRTC the codec comes from the SDP (Opus) |
 | Instructions | Those of `/live`, plus a line saying it sees the robot's camera live |
-| Delegation | `gpt-6-luna` with web search only. `brain_ask` and `look` need the sideband WebSocket, which is not done yet |
+| Delegation | `gpt-6-luna` with web search, and `brain_ask` when the Worker has the `BRAIN` binding (see [Second Brain](#second-brain)). No `look`: `gpt-live-1.2` sees the video itself |
 
 Errors: 403 without the right token, 405 if not POST, 413 without a length or over 16 KB, 400 if the body is not SDP, 502 if OpenAI refuses (the reason goes to the Worker's logs). Logs and traces are on (`observability` in `wrangler.jsonc`).
 
@@ -69,6 +69,23 @@ gpt-live-1.1 -> gpt-6-luna -- brain_ask(question) --> this Worker -- service bin
 - The `second-brain` Worker decides what can be read (for example with a list of allowed databases in its config). Leave private pages out.
 
 Deploy `second-brain` first, so the entrypoint exists, and then this Worker.
+
+### In a talk with video (`/rtc`)
+
+Over WebRTC, the board talks to OpenAI directly, so the Worker is not in the middle to see `gpt-6-luna`'s calls. It opens OpenAI's sideband for each talk instead:
+
+```
+board -- POST /rtc --> this Worker -- creates the session --> OpenAI
+                       this Worker -- RtcSide (Durable Object) == wss .../v1/live/sessions/{id}/attach ==> OpenAI
+                                      RtcSide -- brain_ask --> second-brain (RobotBrain.ask)
+```
+
+- After it gives the board its SDP answer, the Worker asks the `RtcSide` Durable Object named by the session id to attach (`ctx.waitUntil`). The board does not wait for it. OpenAI replays the sideband's last 3 seconds, and the first call comes only after the person has spoken, so nothing is lost.
+- `RtcSide` reads only the finished items (`response.output_item.done`) and answers each `brain_ask` call once. The replay can repeat a call, so it keeps the call ids it answered. The board's data channel gets the same calls and ignores them.
+- It closes the sideband on `session.closed`, or after an hour. The open WebSocket keeps the object in memory for up to 15 minutes, and an alarm every minute keeps it there for longer talks. It stores nothing.
+- `brain_ask` is added to the `/rtc` session only when the Worker has both the `BRAIN` and `RTC_SIDE` bindings.
+
+Checked on 2026-12-20 on the CoreS3 Lite (evo-06), by voice: "ask my Second Brain notes what tasks I have pending". `gpt-6-luna` called `brain_ask`, and the robot answered with the number of pending tasks and named three of them. Workers Logs showed the sideband open with the session, one RPC call to the Second Brain, and the sideband closed when the talk ended.
 
 Checked on the robot on 2026-11-11, in real talks: the answers were right. They were a bit slow, but fine to use. The delay is not measured yet. The event shapes come from OpenAI's [delegation guide](https://developers.openai.com/api/docs/guides/live-delegation).
 
