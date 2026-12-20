@@ -64,6 +64,31 @@ jobs:
           rustup toolchain install "$RUST_VERSION" --profile minimal --target wasm32-unknown-unknown
           scripts/build-parts.sh
 
+  # The talk-key Worker: its Node tests, and a Wrangler build that uploads
+  # nothing (--dry-run needs no Cloudflare credentials). Wrangler comes from
+  # the Worker's own package-lock.json.
+  talk-key:
+    name: talk-key Worker
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: workers/talk-key
+    env:
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Install
+        run: npm ci
+      - name: Tests
+        run: npm test
+      - name: Wrangler dry run
+        run: npx wrangler deploy --dry-run
+
   build:
     name: Build ${{ matrix.example }}
     needs: checks
