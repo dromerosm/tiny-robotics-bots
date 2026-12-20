@@ -141,9 +141,11 @@ static void add(uint16_t color, gfx_font_t font, const char *fmt, ...)
 // then puts the title and the buttons over them, the caller what is above y.
 static int list_max; // the largest scroll of the last list drawn
 
-static void draw_list(int first, int y, int *off, bool pinned)
+// bottom: where the list ends (AREA_Y + AREA_H, or less to leave room for a
+// button under it).
+static void draw_list_to(int first, int y, int bottom, int *off, bool pinned)
 {
-    const int lh = gfx_line_h(), h = AREA_Y + AREA_H - y;
+    const int lh = gfx_line_h(), h = bottom - y;
     int max = (n_rows - first) * lh - h;
     max = max > 0 ? (max + lh - 1) / lh * lh : 0; // whole lines: the top line is never cut
     list_max = max;
@@ -151,7 +153,7 @@ static void draw_list(int first, int y, int *off, bool pinned)
         *off = max > 0 ? max : 0;
     }
     for (int i = first, ry = y - *off; i < n_rows; i++, ry += lh) {
-        if (ry > BAR_H - lh && ry < BTN_Y) {
+        if (ry > BAR_H - lh && ry < bottom) {
             gfx_text(LEFT, ry, LEFT + text_w, rows[i].font, rows[i].color, rows[i].text);
         }
     }
@@ -159,6 +161,11 @@ static void draw_list(int first, int y, int *off, bool pinned)
         const int bar_h = h * h / (h + max);
         gfx_rect(LEFT + text_w + 3, y + (h - bar_h) * *off / max, 2, bar_h, DIM);
     }
+}
+
+static void draw_list(int first, int y, int *off, bool pinned)
+{
+    draw_list_to(first, y, AREA_Y + AREA_H, off, pinned);
 }
 
 static void button(int i, const char *label, uint16_t fg)
@@ -341,24 +348,26 @@ static void info_page(void)
             add(WHITE, GFX_TEXT, "Audio down: %d packets/s", live_audio_rx());
             add(DIM, GFX_TEXT, "Opus, 20 ms frames, echo canceller on");
             break;
-        default:
+        default: {
+            // What a glance needs first: the firmware, the sleep and the time up.
+            add(WHITE, GFX_TEXT, "Firmware %s", esp_app_get_description()->version);
+            char sl[64];
+            tr_sleep_status(sl, sizeof(sl));
+            sl[strcspn(sl, "\n")] = 0;
+            sl[0] = 'S'; // "sleep: awake, sleeps in 42 s" -> "Sleep: ..."
+            add(DIM, GFX_TEXT, "%s", sl);
+            add(DIM, GFX_TEXT, "Up %lld min", (long long)(now / 60000000));
             add(WHITE, GFX_TEXT, "Internal RAM: %u KB free",
                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024);
             add(DIM, GFX_TEXT, "Lowest so far: %u KB",
                 (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024);
             add(WHITE, GFX_TEXT, "PSRAM: %u KB free",
                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024);
-            add(DIM, GFX_TEXT, "Up %lld min", (long long)(now / 60000000));
-            add(DIM, GFX_TEXT, "Firmware %s", esp_app_get_description()->version);
-            char sl[64];
-            tr_sleep_status(sl, sizeof(sl));
-            sl[strcspn(sl, "\n")] = 0;
-            sl[0] = 'S'; // "sleep: awake, sleeps in 42 s" -> "Sleep: ..."
-            add(DIM, GFX_TEXT, "%s", sl);
             break;
+        }
     }
-    if (page == PAGES - 1) { // the System page: the Off button under its lines
-        draw_list(0, AREA_Y, &scroll, false);
+    if (page == PAGES - 1) { // the System page: its lines end above the Off button
+        draw_list_to(0, AREA_Y, OFF_Y - 2, &scroll, false);
         gfx_rect(OFF_X, OFF_Y, OFF_W, OFF_H, RED);
         gfx_text(OFF_X + (OFF_W - gfx_text_width(GFX_BOLD, "Turn off")) / 2,
                  OFF_Y + (OFF_H - gfx_line_h()) / 2, OFF_X + OFF_W, GFX_BOLD, WHITE, "Turn off");
