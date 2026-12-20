@@ -387,8 +387,12 @@ void video_on(video_sink_fn to)
         // Core 1, under the echo canceller (6): the AEC must never wait for
         // a frame. openh264 uses the stack a lot: 16 KB, in PSRAM (internal
         // RAM is what runs out).
-        xTaskCreatePinnedToCoreWithCaps(video_task, "video", 16384, NULL, 3, &task, 1,
-                                        MALLOC_CAP_SPIRAM);
+        if (xTaskCreatePinnedToCoreWithCaps(video_task, "video", 16384, NULL, 3, &task, 1,
+                                            MALLOC_CAP_SPIRAM) != pdPASS) {
+            task = NULL;
+            snprintf(error, sizeof(error), "no memory for the video task");
+            return; // no video; the talk goes on with sound only
+        }
     }
     sink = to;
     want_on = true;
