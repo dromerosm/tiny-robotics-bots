@@ -811,15 +811,23 @@ esp_err_t live_init(void)
     // The DTLS certificate takes a few seconds the first time: make it now.
     esp_peer_pre_generate_cert();
     live_mark("cert");
-    xTaskCreatePinnedToCoreWithCaps(talk_task, "talk", 6144, NULL, 4, &talk_task_h, 0,
-                                    MALLOC_CAP_SPIRAM);
+    // Without either task a talk cannot work: live_start() then refuses (an
+    // error here would stop the boot, and with it the updates over Wi-Fi).
+    if (xTaskCreatePinnedToCoreWithCaps(talk_task, "talk", 6144, NULL, 4, &talk_task_h, 0,
+                                        MALLOC_CAP_SPIRAM) != pdPASS) {
+        talk_task_h = NULL;
+        ESP_LOGE(TAG, "no memory for the talk task");
+    }
     // The Opus encoder uses about 19 KB of stack (openai_demo gives it 40 KB).
     // In PSRAM: in internal RAM it was not faster (measured).
     // Core 1, between the echo canceller (6) and the video (3): in a talk
     // with the camera, core 0 had 1 % idle (peer 46 %, Opus 33 %, Wi-Fi 20 %)
     // and core 1 had 38 %. If core 1 runs short, the video loses frames.
-    xTaskCreatePinnedToCoreWithCaps(opus_task, "opus", 40 * 1024, NULL, 4, &opus_task_h, 1,
-                                    MALLOC_CAP_SPIRAM);
+    if (xTaskCreatePinnedToCoreWithCaps(opus_task, "opus", 40 * 1024, NULL, 4, &opus_task_h, 1,
+                                        MALLOC_CAP_SPIRAM) != pdPASS) {
+        opus_task_h = NULL;
+        ESP_LOGE(TAG, "no memory for the Opus task");
+    }
     return ESP_OK;
 }
 
@@ -830,6 +838,10 @@ void live_start(void)
     }
     if (!audio_ready()) {
         set_error("no audio: see the log of the boot");
+        return;
+    }
+    if (!talk_task_h || !opus_task_h) {
+        set_error("no %s task: no memory at boot", !talk_task_h ? "talk" : "Opus");
         return;
     }
     // TLS for the Worker and DTLS need some internal RAM (their big buffers
