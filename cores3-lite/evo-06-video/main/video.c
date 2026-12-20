@@ -28,6 +28,7 @@
 #include "esp_video_device.h"
 #include "esp_video_init.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "linux/videodev2.h"
 #include "live.h"
@@ -50,6 +51,11 @@ static esp_h264_enc_handle_t enc;
 static esp_h264_enc_param_sw_handle_t param;
 static uint8_t *out;
 static uint8_t *i420; // the frame to encode: VIDEO_W x VIDEO_H, I420
+// A copy of the last frame sent, for the screen (video_preview), and how
+// many there have been. The lock keeps the screen from reading half a frame.
+static uint8_t *preview;
+static volatile unsigned preview_n;
+static SemaphoreHandle_t preview_lock;
 static TaskHandle_t task;
 static video_sink_fn volatile sink;
 static volatile bool want_on, running, want_key;
@@ -151,6 +157,11 @@ esp_err_t video_init(void)
     }
     out = heap_caps_malloc(OUT_MAX, MALLOC_CAP_SPIRAM);
     i420 = heap_caps_aligned_alloc(16, VIDEO_W * VIDEO_H * 3 / 2, MALLOC_CAP_SPIRAM);
+    preview = heap_caps_malloc(VIDEO_W * VIDEO_H * 3 / 2, MALLOC_CAP_SPIRAM);
+    preview_lock = preview_lock ? preview_lock : xSemaphoreCreateMutex();
+    if (!preview || !preview_lock) {
+        return ESP_ERR_NO_MEM;
+    }
     if (!out || !i420) {
         return ESP_ERR_NO_MEM;
     }
@@ -319,6 +330,11 @@ static void video_task(void *arg)
             esp_h264_enc_out_frame_t o = {.raw_data = {.buffer = out, .len = OUT_MAX}};
             const int64_t t0 = esp_timer_get_time();
             to_i420(bufs[b.index]);
+            if (preview && xSemaphoreTake(preview_lock, 0) == pdTRUE) { // busy: skip this one
+                memcpy(preview, i420, VIDEO_W * VIDEO_H * 3 / 2);
+                preview_n++;
+                xSemaphoreGive(preview_lock);
+            }
             const esp_h264_err_t e = enc ? esp_h264_enc_process(enc, &in, &o) : ESP_H264_ERR_FAIL;
             const int ms = (int)((esp_timer_get_time() - t0) / 1000);
             t_enc += ms;
@@ -515,4 +531,36 @@ esp_err_t video_reg(int page, int reg, int val)
 const char *video_reg_text(void)
 {
     return reg_text;
+}
+
+unsigned video_preview_count(void)
+{
+    return preview_n;
+}
+
+// I420 to RGB565 in the screen's byte order (BT.601, limited range), with
+// the nearest pixel for the size asked.
+bool video_preview(uint16_t *dst, int w, int h)
+{
+    if (!preview || !preview_n || xSemaphoreTake(preview_lock, pdMS_TO_TICKS(50)) != pdTRUE) {
+        return false;
+    }
+    const uint8_t *py = preview, *pu = py + VIDEO_W * VIDEO_H, *pv = pu + VIDEO_W * VIDEO_H / 4;
+    for (int j = 0; j < h; j++) {
+        const int sy = j * VIDEO_H / h;
+        for (int i = 0; i < w; i++) {
+            const int sx = i * VIDEO_W / w;
+            const int c = (py[sy * VIDEO_W + sx] - 16) * 298;
+            const int k = (sy / 2) * (VIDEO_W / 2) + sx / 2, d = pu[k] - 128, e = pv[k] - 128;
+            int r = (c + 409 * e + 128) >> 8, g = (c - 100 * d - 208 * e + 128) >> 8,
+                b = (c + 516 * d + 128) >> 8;
+            r = r < 0 ? 0 : r > 255 ? 255 : r;
+            g = g < 0 ? 0 : g > 255 ? 255 : g;
+            b = b < 0 ? 0 : b > 255 ? 255 : b;
+            const uint16_t v = (uint16_t)((r & 0xF8) << 8 | (g & 0xFC) << 3 | b >> 3);
+            dst[j * w + i] = (uint16_t)(v >> 8 | v << 8);
+        }
+    }
+    xSemaphoreGive(preview_lock);
+    return true;
 }

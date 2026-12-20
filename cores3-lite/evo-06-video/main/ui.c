@@ -15,6 +15,10 @@
 // tap anywhere else or 5 s with no answer keeps it on. The power button
 // turns the board on again.
 //
+// With CAM on during a talk, the talk screen shows the last frame sent in a
+// window at the top right (picture in picture), and the words wrap to its
+// left.
+//
 // Everything is drawn on gfx's canvas in PSRAM, in Inter with antialiasing,
 // and sent to the screen in one go. Lines wrap at their width in pixels.
 #include "ui.h"
@@ -56,6 +60,9 @@
 #define SWIPE    40    // pixels sideways to change page
 #define MAX_ROW  1000  // wrapped lines: the whole talk (in PSRAM)
 #define TALK_MAX 32768 // bytes of the talk, as live.c keeps
+#define PIP_W    112   // the camera window: 160 x 120 at 0.7
+#define PIP_H    84
+#define PIP_X    (GFX_W - PIP_W - 4)
 
 static const int fps_steps[FPS_N] = {1, 2, 4, 6, 8, 10};
 static const char *const page_names[PAGES] = {"Network", "Power", "Camera", "Audio", "System"};
@@ -79,8 +86,10 @@ typedef struct {
     gfx_font_t font;
 } row_t;
 
-static row_t *rows;       // MAX_ROW of them, in PSRAM
-static char *talk, *turn; // the talk, and one turn with its label, in PSRAM
+static row_t *rows;         // MAX_ROW of them, in PSRAM
+static uint16_t *pip;       // the camera window's pixels, in PSRAM
+static int text_w = TEXT_W; // the width lines wrap at: less beside the camera
+static char *talk, *turn;   // the talk, and one turn with its label, in PSRAM
 static int n_rows;
 
 // Adds a line, wrapped at the text width.
@@ -93,7 +102,7 @@ static void wrap(uint16_t color, gfx_font_t font, const char *p)
             memmove(rows, rows + MAX_ROW / 4, (MAX_ROW - MAX_ROW / 4) * sizeof(row_t));
             n_rows -= MAX_ROW / 4;
         }
-        int n = gfx_fit(font, p, TEXT_W);
+        int n = gfx_fit(font, p, text_w);
         if (n >= (int)sizeof(rows[0].text)) {
             n = sizeof(rows[0].text) - 1;
         }
@@ -137,12 +146,12 @@ static void draw_list(int first, int y, int *off, bool pinned)
     }
     for (int i = first, ry = y - *off; i < n_rows; i++, ry += lh) {
         if (ry > BAR_H - lh && ry < BTN_Y) {
-            gfx_text(LEFT, ry, GFX_W - LEFT, rows[i].font, rows[i].color, rows[i].text);
+            gfx_text(LEFT, ry, LEFT + text_w, rows[i].font, rows[i].color, rows[i].text);
         }
     }
     if (max > 0) { // a scroll bar on the right
         const int bar_h = h * h / (h + max);
-        gfx_rect(GFX_W - 3, y + (h - bar_h) * *off / max, 2, bar_h, DIM);
+        gfx_rect(LEFT + text_w + 3, y + (h - bar_h) * *off / max, 2, bar_h, DIM);
     }
 }
 
@@ -203,6 +212,10 @@ static void draw_talk(void)
     static const uint16_t colors[] = {DIM, AMBER, GREEN, AMBER};
     const live_state_t s = live_state();
     const char *err = live_error();
+    // The camera window, when the camera goes out in a live talk.
+    const bool show_pip =
+        s == LIVE_TALKING && live_camera_on() && pip && video_preview(pip, PIP_W, PIP_H);
+    text_w = show_pip ? PIP_X - LEFT - 8 : TEXT_W;
     // The whole talk, turn by turn: each starts with '\x01' (you) or '\x02'.
     n_rows = 0;
     unsigned version;
@@ -230,7 +243,12 @@ static void draw_talk(void)
         add(colors[s], GFX_BOLD, "%s%s", names[s],
             s == LIVE_TALKING && live_camera_on() ? ", camera on" : "");
     }
-    gfx_text(LEFT, AREA_Y, GFX_W - LEFT, rows[0].font, rows[0].color, rows[0].text);
+    gfx_text(LEFT, AREA_Y, LEFT + text_w, rows[0].font, rows[0].color, rows[0].text);
+    if (show_pip) { // over the words, with a thin frame
+        gfx_rect(PIP_X - 1, AREA_Y - 1, PIP_W + 2, PIP_H + 2, DIM);
+        gfx_image(PIP_X, AREA_Y, PIP_W, PIP_H, pip);
+    }
+    text_w = TEXT_W;
 }
 
 static const char *signal_word(int rssi)
@@ -488,6 +506,11 @@ static void ui_task(void *arg)
         }
         was_down = down;
         const int64_t now = esp_timer_get_time();
+        static unsigned shown; // the camera frame on the screen
+        if (!info && !asking && live_camera_on() && video_preview_count() != shown) {
+            shown = video_preview_count();
+            redraw = true;
+        }
         if (asking && now - asking > 5000000) { // no answer: keep it on
             asking = 0;
             redraw = true;
@@ -513,7 +536,8 @@ esp_err_t ui_start(void)
     rows = heap_caps_calloc(MAX_ROW, sizeof(row_t), MALLOC_CAP_SPIRAM);
     talk = heap_caps_malloc(TALK_MAX, MALLOC_CAP_SPIRAM);
     turn = heap_caps_malloc(TALK_MAX + 8, MALLOC_CAP_SPIRAM);
-    if (!rows || !talk || !turn) {
+    pip = heap_caps_malloc(PIP_W * PIP_H * 2, MALLOC_CAP_SPIRAM);
+    if (!rows || !talk || !turn || !pip) {
         return ESP_ERR_NO_MEM;
     }
     tr_lcd_brightness(60);

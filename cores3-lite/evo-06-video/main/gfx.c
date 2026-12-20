@@ -44,6 +44,20 @@ void gfx_rect(int x, int y, int w, int h, uint16_t c)
     }
 }
 
+void gfx_image(int x, int y, int w, int h, const uint16_t *pixels)
+{
+    for (int j = 0; j < h; j++) {
+        if ((unsigned)(y + j) >= GFX_H) {
+            continue;
+        }
+        for (int i = 0; i < w; i++) {
+            if ((unsigned)(x + i) < GFX_W) {
+                canvas[(y + j) * GFX_W + x + i] = pixels[j * w + i];
+            }
+        }
+    }
+}
+
 static const font_t *font_of(gfx_font_t f)
 {
     return f == GFX_BOLD ? &inter_bold : &inter_text;

@@ -48,6 +48,12 @@ void video_stats(char *text, size_t size);
 // (VIDEO_W x VIDEO_H, I420, no header), to see what the model sees.
 esp_err_t video_frame_get(httpd_req_t *req);
 
+// For the screen: the last frame sent, w x h RGB565 in the screen's byte
+// order, into dst. False when there is none yet. video_preview_count()
+// changes with each new frame.
+bool video_preview(uint16_t *dst, int w, int h);
+unsigned video_preview_count(void);
+
 // Test: write (val >= 0) and read a GC0308 register on page 0 or 1;
 // video_reg_text() tells the last result.
 esp_err_t video_reg(int page, int reg, int val);

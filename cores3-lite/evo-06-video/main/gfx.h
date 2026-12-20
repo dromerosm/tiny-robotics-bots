@@ -23,6 +23,9 @@ typedef enum {
 esp_err_t gfx_init(void);
 void gfx_rect(int x, int y, int w, int h, uint16_t c);
 
+// Copies a w x h block of pixels (in the screen's byte order) to x, y.
+void gfx_image(int x, int y, int w, int h, const uint16_t *pixels);
+
 // The height of a line of text, and the top of the next line.
 int gfx_line_h(void);
 // Text with its line's top at y; draws nothing right of x_max. Returns the
