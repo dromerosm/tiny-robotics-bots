@@ -85,7 +85,7 @@ Each robot has two limits on session starts, for `/live` and `/rtc` together:
 
 | Limit | Value | Where |
 | --- | --- | --- |
-| Per minute | 6 | The `RATE` binding (Workers Rate Limiting), keyed by robot name. Its count is per Cloudflare location and approximate |
+| Per minute | 6 | The `Quota` Durable Object, strict. The `RATE` binding (Workers Rate Limiting) checks the same number first, but its count is approximate and per Cloudflare location: a burst of 20 starts went through it in a test. With both, a burst of 10 lets exactly 6 through |
 | Per day | 150 (UTC days) | The `Quota` Durable Object, one per robot, in SQLite. Set `DAILY_SESSIONS` in `wrangler.jsonc` to change it. It keeps 30 days of counts |
 
 Over a limit, the Worker answers 429 with `Retry-After` (60 s, or the seconds until midnight UTC). If the quota can't be read, it answers 503: no talk rather than an unlimited one. A request that fails before the limits (bad token, bad offer) does not count.

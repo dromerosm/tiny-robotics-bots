@@ -189,16 +189,29 @@ export class RtcSide extends DurableObject {
 // (UTC) in SQLite. take(cap) counts one start, or refuses it when the day
 // already has cap. It keeps 30 days, for the owner to look at.
 const QUOTA_KEEP_DAYS = 30;
+// Session starts per robot a minute, strict (Quota). RATE in wrangler.jsonc
+// has the same number, as a cheap first filter.
+const PER_MINUTE = 6;
 
 export class Quota extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS starts (day TEXT PRIMARY KEY, n INTEGER NOT NULL)");
+    ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS recent (t INTEGER NOT NULL)");
   }
 
-  take(cap) {
+  // One session start, if the robot is under both caps. The minute cap is
+  // here because the RATE binding is approximate and per location (a burst
+  // of 20 passed it in a test); one object per robot makes this one strict.
+  take(cap, perMinute = PER_MINUTE) {
     const now = new Date();
     const day = dayKey(now);
+    const since = now.getTime() - 60_000;
+    this.ctx.storage.sql.exec("DELETE FROM recent WHERE t <= ?", since);
+    const last = this.ctx.storage.sql.exec("SELECT COUNT(*) AS n FROM recent").one().n;
+    if (last >= perMinute) {
+      return { ok: false, minute: true, used: last, cap: perMinute, day };
+    }
     const row = this.ctx.storage.sql.exec("SELECT n FROM starts WHERE day = ?", day).toArray()[0];
     const used = row ? row.n : 0;
     if (used >= cap) {
@@ -208,6 +221,7 @@ export class Quota extends DurableObject {
       "INSERT INTO starts (day, n) VALUES (?, 1) ON CONFLICT(day) DO UPDATE SET n = n + 1",
       day,
     );
+    this.ctx.storage.sql.exec("INSERT INTO recent (t) VALUES (?)", now.getTime());
     const oldest = dayKey(new Date(now.getTime() - QUOTA_KEEP_DAYS * 86400 * 1000));
     this.ctx.storage.sql.exec("DELETE FROM starts WHERE day < ?", oldest);
     return { ok: true, used: used + 1, cap, day };
@@ -237,6 +251,10 @@ async function limits(env, robot, route) {
     } catch (err) {
       console.log(route, robot, "quota failed:", String(err));
       return new Response("try again later\n", { status: 503, headers: { "Retry-After": "60" } });
+    }
+    if (!q.ok && q.minute) {
+      console.log(route, robot, "rate limited (strict)");
+      return new Response("too many talks: wait a minute\n", { status: 429, headers: { "Retry-After": "60" } });
     }
     if (!q.ok) {
       console.log(route, robot, "daily cap", q.cap, "reached on", q.day);
