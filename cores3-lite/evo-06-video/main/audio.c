@@ -82,11 +82,13 @@ static volatile int raw_peak_rms, clean_peak_rms;
 static volatile int volume = 60; // 04-talk: 40 was too quiet
 static volatile int frames10, aec_us, io_us, overruns, gaps, skips;
 
+// The tasks' buffers, made (and checked) by audio_start() before the tasks.
+static int16_t *io_play, *io_in, *io_delay; // audio_task
+static int16_t *aec_out, *aec_mono;         // aec_task
+
 static void audio_task(void *arg)
 {
-    int16_t *play = heap_caps_malloc(frame * 2, MALLOC_CAP_SPIRAM);
-    int16_t *in = heap_caps_malloc(frame * TR_AUDIO_INPUTS * 2, MALLOC_CAP_SPIRAM);
-    int16_t *delay = heap_caps_calloc(MAX_DELAY, 2, MALLOC_CAP_SPIRAM);
+    int16_t *play = io_play, *in = io_in, *delay = io_delay;
     uint32_t delay_pos = 0;
     int slot = 0, count = 0;
     bool waiting = true;
@@ -137,8 +139,7 @@ static void audio_task(void *arg)
 
 static void aec_task(void *arg)
 {
-    int16_t *out = heap_caps_aligned_alloc(16, frame * MICS * 2, MALLOC_CAP_INTERNAL);
-    int16_t *mono = heap_caps_malloc(frame * 2, MALLOC_CAP_INTERNAL);
+    int16_t *out = aec_out, *mono = aec_mono;
     int slot, n = 0;
     int64_t t_sum = 0;
     for (;;) {
@@ -215,9 +216,25 @@ esp_err_t audio_start(void)
             return ESP_ERR_NO_MEM;
         }
     }
+    io_play = heap_caps_malloc(frame * 2, MALLOC_CAP_SPIRAM);
+    io_in = heap_caps_malloc(frame * TR_AUDIO_INPUTS * 2, MALLOC_CAP_SPIRAM);
+    io_delay = heap_caps_calloc(MAX_DELAY, 2, MALLOC_CAP_SPIRAM);
+    aec_out = heap_caps_aligned_alloc(16, frame * MICS * 2, MALLOC_CAP_INTERNAL);
+    aec_mono = heap_caps_malloc(frame * 2, MALLOC_CAP_INTERNAL);
+    if (!io_play || !io_in || !io_delay || !aec_out || !aec_mono) {
+        return ESP_ERR_NO_MEM;
+    }
     // The AEC on core 1, away from Wi-Fi and the WebRTC connection (core 0).
-    xTaskCreatePinnedToCore(aec_task, "aec", 4096, NULL, 6, NULL, 1);
-    xTaskCreatePinnedToCore(audio_task, "audio", 4096, NULL, 7, NULL, 0);
+    // Both tasks or none: without either there is no microphone, and the
+    // audio stays not ready (live_start() refuses).
+    TaskHandle_t aec_h = NULL;
+    if (xTaskCreatePinnedToCore(aec_task, "aec", 4096, NULL, 6, &aec_h, 1) != pdPASS) {
+        return ESP_ERR_NO_MEM;
+    }
+    if (xTaskCreatePinnedToCore(audio_task, "audio", 4096, NULL, 7, NULL, 0) != pdPASS) {
+        vTaskDelete(aec_h);
+        return ESP_ERR_NO_MEM;
+    }
     ESP_LOGI(TAG, "AEC %s, frame %d", aec_get_config_string(aec), frame);
     ready = true;
     return ESP_OK;

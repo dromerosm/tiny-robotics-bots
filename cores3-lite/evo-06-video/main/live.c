@@ -478,10 +478,13 @@ static void peer_task(void *arg)
 // ---------------------------------------------------------------------------
 // Sending: the microphones (opus task) and the camera (video task)
 
+static int16_t *opus_in; // opus_task's buffers, made (and checked) by live_init()
+static uint8_t *opus_out;
+
 static void opus_task(void *arg)
 {
-    int16_t *in = heap_caps_malloc(OPUS_SAMPLES * 2, MALLOC_CAP_SPIRAM);
-    uint8_t *out = heap_caps_malloc(512, MALLOC_CAP_SPIRAM);
+    int16_t *in = opus_in;
+    uint8_t *out = opus_out;
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(10));
         if (!connected || !peer) {
@@ -782,8 +785,10 @@ esp_err_t live_init(void)
     peer_lock = xSemaphoreCreateMutex();
     log_lock = xSemaphoreCreateMutex();
     talk_log = heap_caps_calloc(1, LOG_SIZE, MALLOC_CAP_SPIRAM);
+    opus_in = heap_caps_malloc(OPUS_SAMPLES * 2, MALLOC_CAP_SPIRAM);
+    opus_out = heap_caps_malloc(512, MALLOC_CAP_SPIRAM);
     if (!offer || !answer || !event_buf || !pcm || !peer_done || !peer_lock || !log_lock ||
-        !talk_log) {
+        !talk_log || !opus_in || !opus_out) {
         return ESP_ERR_NO_MEM;
     }
     // Opus at 16 kHz mono, 20 ms, for speech (VOIP), low complexity: the CPU
