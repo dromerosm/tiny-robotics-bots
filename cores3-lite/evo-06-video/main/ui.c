@@ -33,6 +33,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "audio.h"
+#include "esp_app_desc.h"
 #include "esp_heap_caps.h"
 #include "esp_netif.h"
 #include "esp_timer.h"
@@ -348,6 +349,7 @@ static void info_page(void)
             add(WHITE, GFX_TEXT, "PSRAM: %u KB free",
                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024);
             add(DIM, GFX_TEXT, "Up %lld min", (long long)(now / 60000000));
+            add(DIM, GFX_TEXT, "Firmware %s", esp_app_get_description()->version);
             char sl[64];
             tr_sleep_status(sl, sizeof(sl));
             sl[strcspn(sl, "\n")] = 0;
