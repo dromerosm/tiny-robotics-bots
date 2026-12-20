@@ -17,6 +17,7 @@ board  <== WebRTC: Opus audio both ways, H.264 video to OpenAI, "oai-events" dat
 | Audio | `audio.c` | The speaker, one microphone and esp-sr's echo canceller (from 04-talk), always on, 16 kHz |
 | Video | `video.c` | The GC0308 through Espressif's V4L2 driver (`esp_video`), 320 x 240 YUYV. Only the frames we send are taken (2 a second by default), cut to 160 x 120 and encoded to H.264 in software (`esp_h264`, openh264) |
 | Talk | `live.c` | `esp_peer` (Espressif's WebRTC): the offer, the Worker, the answer, Opus at 24 kbit/s, the video track, and the session's events on `oai-events` |
+| Low power | `main.c` (tr_sleep) | After 1 minute with no touch and no talk, it turns off what nobody uses. See [Low power](#low-power) |
 | Crashes | `crash.c` | Keeps the reason, the task and the backtrace of the last panic across the restart; `GET /video` shows them |
 | Screen | `ui.c`, `gfx.c`, `font_inter.h` | Drawn on a canvas in PSRAM and sent in one go. The text is Inter 17 px with antialiasing, with the Spanish letters (made by `fonts/make_fonts.py`, which is adapted from 04-talk; Inter is under the SIL Open Font License, `fonts/OFL.txt`). Lines wrap at their width in pixels. **Talk**: the state, then the whole talk turn by turn (kept in PSRAM, up to 32 KB, and cleared when the talk ends). It follows the newest words; drag up to read the start, and back down to follow again. With **CAM** on in a live talk, the last frame sent shows at the top right in a 112 x 84 window (picture in picture), and the words wrap to its left. `video.c` copies each frame it sends for the screen, under a lock, so the screen never reads half a frame; it costs 29 KB of PSRAM and no internal RAM. **Info**: five pages (network, power, camera with the light sensor, audio, system). Swipe sideways or tap the title to change page, and drag up or down when a page is longer than the screen. The System page has a **Turn off** button: it asks first, and **Off** ends the talk, turns the backlight off and has the AXP2101 cut the power, as in 03-apps and 04-talk. **Cancel**, a tap anywhere else or 5 s with no answer keeps it on. The power button turns it on again. Four buttons: **START/STOP**, **CAM** (send the camera or not), **FPS** (1, 2, 4, 6, 8, 10) and **INFO/TALK** |
 
@@ -70,6 +71,28 @@ Asked by voice "¿Qué ves ahora mismo por la cámara?", it answered "Veo a una 
 
 `GET /video` shows the free internal RAM after each boot step. In KB: start 297, Wi-Fi and updates 218, camera 217, I2S 206, echo canceller 113, the rest of the audio 103, talk 102, screen 76, encoder open 57, camera streaming 38.
 
+## Low power
+
+After 1 minute with no touch on the screen and no talk, on any screen, the CoreS3 goes into low power. A touch on the screen wakes it, and only wakes it: the touch does not press a button, and the screen comes back as it was. It uses tr_board's sleep (`tr_sleep`, as StackChan's 20-sleep), with these choices:
+
+- **Also on USB power.** On StackChan, USB keeps the robot awake. This board lives on its cable, so `tr_sleep_on_usb(true)` (new in tr_board, off by default) lets it sleep there too.
+- **Off while it sleeps:** the panel and its backlight, the speaker and the microphones (the audio task stops I2S with `tr_audio_pause`), the camera's power and the light sensor that shares it, and the motion sensor. The CPU drops to 80 MHz and goes into light sleep between ticks (`CONFIG_PM_ENABLE`, tickless idle). Awake, tr_sleep holds the CPU at 240 MHz with light sleep off, so a talk runs as before.
+- **On while it sleeps:** Wi-Fi, in modem sleep, so updates, `GET /video` and `POST /video` keep working. `POST /video?start=1` wakes it and starts the talk.
+- **Kept awake by:** a touch, a talk (from connecting to its end), and the camera test (`test=cam|encode`).
+- **The camera after sleep.** Cutting its power wipes the GC0308's registers, and `esp_video` writes them only at start or on a format change. So the next time the video starts, `video.c` frees the capture buffer, sets the same sensor format again (`VIDIOC_S_SENSOR_FMT`, which `esp_video` refuses while buffers exist), and asks for the buffer again. Without this, the stream started but no frame came.
+
+Measured on 2026-12-20, on USB power, in a dark room:
+
+| Check | Result |
+| --- | --- |
+| Going to sleep / waking | 24 ms to sleep; `GET /video` still answers while asleep |
+| Power locks while asleep | Only Wi-Fi's, while the radio is up. tr_sleep's two locks and the two I2S locks are released |
+| Camera after two sleep and wake rounds | Frames at 2.6 a second, exposure register `0xEC` set again |
+| Talk started while asleep | It woke, the talk went live, the audio ran in real time (312 of 312 frames), and it stayed awake for the 70 s of the talk |
+| Internal RAM | The sleep task and the power locks cost 3 KB. Lowest in a camera talk: 15 KB |
+
+Not measured: the current. The AXP2101 on this board reads the battery voltage but not its current, and on USB the battery gives none. 20-sleep went from 111 mA to about 15 mA with the same steps and the two Wi-Fi sleep options. Those two cost about 12 KB of internal RAM, which a camera talk needs, so they stay off here.
+
 ## Endpoints
 
 | Request | What it does |
@@ -84,6 +107,7 @@ Asked by voice "¿Qué ves ahora mismo por la cámara?", it answered "Veo a una 
 | `POST /video?loopback=1\|0` | Test: the voice we play goes up instead of the microphone |
 | `POST /video?reg=d3[&val=80][&page=1]` | Test: read or write a camera register (hex) |
 | `POST /video?page=-1\|0..4` | Test: show the talk screen (-1) or an info page |
+| `POST /video?sleep=1` / `wake=1` | Low power now (not in a talk), or wake now (header `X-Token`). `GET /video` shows the state on its `sleep:` line, and so does the System page |
 | `GET /screen` | Test: what the screen shows, 320 x 240 RGB565 (high byte first). A read during a redraw can catch a half-drawn picture |
 | `GET /`, `POST /update` | Status and updates over Wi-Fi (tr_ota) |
 
@@ -102,4 +126,5 @@ It needs `TALK_URL` and `TALK_TOKEN` in the `WIFI_ENV` file, as 04-talk. The boa
 - Compare the echo cancelling with one and two microphones in a real talk.
 - Encoding a bright frame takes longer (up to 0.9 s at 160 x 120), so in a talk fewer frames go out.
 - More frames a second: core 1 has little time left in a talk.
+- Measure the current asleep and awake on battery, with a meter on the battery.
 - Restart the encoder only on a real PLI. The software encoder cannot force a key frame, so it opens again.

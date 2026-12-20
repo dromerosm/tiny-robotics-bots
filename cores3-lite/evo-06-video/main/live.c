@@ -841,6 +841,7 @@ void live_start(void)
     if (state != LIVE_OFF) {
         return;
     }
+    tr_sleep_wake(); // a talk started over Wi-Fi while the robot slept
     if (!audio_ready()) {
         set_error("no audio: see the log of the boot");
         return;
@@ -965,6 +966,11 @@ esp_err_t live_get(httpd_req_t *req)
     httpd_resp_sendstr_chunk(req, text);
     video_stats(text, sizeof(text));
     httpd_resp_sendstr_chunk(req, text);
+    {
+        char sl[80];
+        tr_sleep_status(sl, sizeof(sl));
+        httpd_resp_sendstr_chunk(req, sl);
+    }
     int light, near;
     if (tr_light_read(&light, &near) == ESP_OK) {
         char l[64];
@@ -1095,6 +1101,19 @@ esp_err_t live_post(httpd_req_t *req)
                        "\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":"
                        "\"Describe en una frase lo que ves ahora mismo por la camara.\"}]}}");
             send_event("{\"type\":\"response.create\"}");
+        }
+        // sleep=1: sleep now (not in a talk); wake=1: wake now.
+        if (httpd_query_key_value(query, "sleep", value, sizeof(value)) == ESP_OK) {
+            httpd_resp_set_type(req, "text/plain");
+            if (state != LIVE_OFF) {
+                return httpd_resp_sendstr(req, "not in a talk\n");
+            }
+            tr_sleep_now(TR_SLEEP_ALL);
+            return httpd_resp_sendstr(req, "going to sleep\n");
+        }
+        if (httpd_query_key_value(query, "wake", value, sizeof(value)) == ESP_OK) {
+            httpd_resp_set_type(req, "text/plain");
+            return httpd_resp_sendstr(req, tr_sleep_wake() == ESP_OK ? "awake\n" : "no answer\n");
         }
         // page=-1: the talk screen; page=0..4: an info page (without reg=).
         if (httpd_query_key_value(query, "reg", value, sizeof(value)) != ESP_OK &&

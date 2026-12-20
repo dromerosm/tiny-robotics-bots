@@ -36,6 +36,7 @@ static volatile uint32_t steps_asked = TR_SLEEP_ALL;
 static uint32_t steps_done;
 static bool screen_given_light = true;
 static volatile bool head_only;
+static volatile bool on_usb; // tr_sleep_on_usb(): sleep with USB power too
 static bool touch_asleep;
 static float avg_ma; // above 0 while the battery discharges
 static volatile int minutes_left = -1;
@@ -86,6 +87,12 @@ esp_err_t tr_sleep_now(uint32_t steps)
 void tr_sleep_set_after(int seconds)
 {
     after_s = seconds < 0 ? 0 : seconds;
+    tr_sleep_activity();
+}
+
+void tr_sleep_on_usb(bool on)
+{
+    on_usb = on;
     tr_sleep_activity();
 }
 
@@ -250,7 +257,7 @@ static void sleep_task(void *arg)
         }
         if (asleep) {
             sleep_asked = false; // already asleep
-            if (wake_asked || usb) {
+            if (wake_asked || (usb && !on_usb)) {
                 wake_asked = false;
                 wake_up();
             }
@@ -259,7 +266,8 @@ static void sleep_task(void *arg)
             if (sleep_asked) {
                 sleep_asked = false;
                 go_to_sleep(steps_asked);
-            } else if (!usb && after_s > 0 && now - last_activity >= after_s * 1000000LL) {
+            } else if ((!usb || on_usb) && after_s > 0 &&
+                       now - last_activity >= after_s * 1000000LL) {
                 go_to_sleep(TR_SLEEP_ALL);
             }
         }
@@ -310,7 +318,8 @@ esp_err_t tr_sleep_start(void)
 #endif
     ESP_RETURN_ON_FALSE(xTaskCreate(sleep_task, "sleep", 3072, NULL, 4, &task) == pdPASS,
                         ESP_ERR_NO_MEM, TAG, "task");
-    ESP_LOGI(TAG, "sleeps after %d s with no touch, on battery", after_s);
+    ESP_LOGI(TAG, "sleeps after %d s with no touch, %s", after_s,
+             on_usb ? "also on USB power" : "on battery");
     return ESP_OK;
 }
 
@@ -322,7 +331,7 @@ void tr_sleep_status(char *text, size_t size)
     } else if (asleep) {
         const int64_t s = (now - asleep_since) / 1000000;
         snprintf(text, size, "sleep: asleep for %lld min %02lld s\n", s / 60, s % 60);
-    } else if (usb) {
+    } else if (usb && !on_usb) {
         snprintf(text, size, "sleep: awake, never on USB power\n");
     } else if (after_s == 0) {
         snprintf(text, size, "sleep: awake, sleep is off\n");
