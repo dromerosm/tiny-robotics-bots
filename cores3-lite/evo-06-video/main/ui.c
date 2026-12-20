@@ -459,6 +459,22 @@ void ui_show(int p)
     show = p < 0 ? -1 : p % PAGES;
 }
 
+// What the talk screen shows, as one number: the screen is drawn again
+// only when it changes (the info pages, with their live values, every 0.5 s).
+static uint32_t talk_key(void)
+{
+    uint32_t h = 2166136261u; // FNV-1a
+    const uint32_t v[] = {live_talk_version(), live_state(), live_standby(), live_camera_on(),
+                          video_running()};
+    for (size_t i = 0; i < sizeof(v) / sizeof(v[0]); i++) {
+        h = (h ^ v[i]) * 16777619u;
+    }
+    for (const char *e = live_error(); *e; e++) {
+        h = (h ^ (uint8_t)*e) * 16777619u;
+    }
+    return h;
+}
+
 static void ui_task(void *arg)
 {
     bool was_down = false, dragged = false;
@@ -546,7 +562,10 @@ static void ui_task(void *arg)
             asking = 0;
             redraw = true;
         }
-        if (redraw || now - drawn > 500000) { // the values every 0.5 s
+        static uint32_t key;
+        const uint32_t k = info || asking ? 0 : talk_key();
+        if (redraw || k != key || now - drawn > (info ? 500000 : 5000000)) {
+            key = k;
             drawn = now;
             draw();
         }

@@ -26,11 +26,14 @@
 
 static const char *TAG = "audio";
 
-#define RING      AUDIO_RATE       // 1 s of voice to play
-#define MIC_RING  (AUDIO_RATE * 2) // 2 s of cleaned sound to send
-#define MAX_DELAY 2048             // reference delay line, in samples
-#define SLOTS     4                // frames on their way to the AEC
-#define FILTER    4                // AEC filter, in frames
+// Powers of two: the indexes are free-running uint32_t, and `% size` must
+// stay continuous when they wrap (after about 74 h).
+#define RING     16384 // about 1 s of voice to play
+#define MIC_RING 32768 // about 2 s of cleaned sound to send
+_Static_assert((RING & (RING - 1)) == 0 && (MIC_RING & (MIC_RING - 1)) == 0, "powers of two");
+#define MAX_DELAY 2048 // reference delay line, in samples
+#define SLOTS     4    // frames on their way to the AEC
+#define FILTER    4    // AEC filter, in frames
 // Microphones through the echo canceller. Two (04-talk) take 136 KB of
 // internal RAM, measured here; one takes about half, and leaves room for
 // the video and WebRTC.
@@ -76,7 +79,7 @@ static aec_handle_t *aec;
 static int frame; // samples per AEC frame
 static QueueHandle_t to_aec;
 static int16_t *slots[SLOTS]; // the microphones, then the reference: each `frame` samples
-static volatile float level, mic_level;
+static volatile float mic_level;
 // Loudest 1 s of the microphone before and after the echo canceller (RMS).
 static volatile int raw_peak_rms, clean_peak_rms;
 static volatile int volume = 60; // 04-talk: 40 was too quiet
@@ -126,7 +129,6 @@ static void audio_task(void *arg)
         t_io += esp_timer_get_time() - t0;
 
         int16_t *s = slots[slot];
-        int64_t sq_play = 0;
         for (int i = 0; i < frame; i++) {
             delay[delay_pos % MAX_DELAY] = play[i];
             s[i] = in[i * TR_AUDIO_INPUTS + MIC_A];
@@ -135,14 +137,12 @@ static void audio_task(void *arg)
             }
             s[MICS * frame + i] = delay[(delay_pos + MAX_DELAY - ref_delay) % MAX_DELAY];
             delay_pos++;
-            sq_play += play[i] * play[i];
         }
         if (xQueueSend(to_aec, &slot, 0) == pdTRUE) {
             slot = (slot + 1) % SLOTS;
         } else {
             overruns++; // the AEC fell behind: this frame is lost
         }
-        level = fminf(1.0f, sqrtf((float)sq_play / frame) / 6000.0f);
         if (++count == 5 * AUDIO_RATE / frame) { // every 5 s
             const int64_t now = esp_timer_get_time();
             frames10 = count * 10 * 1000000LL / (now - window);
@@ -289,11 +289,6 @@ void audio_play_flush(void)
     voice.out = voice.in;
 }
 
-float audio_level(void)
-{
-    return level;
-}
-
 float audio_mic_level(void)
 {
     return mic_level;
@@ -303,11 +298,6 @@ void audio_volume(int percent)
 {
     volume = percent < 0 ? 0 : percent > 100 ? 100 : percent;
     tr_audio_volume(volume);
-}
-
-int audio_get_volume(void)
-{
-    return volume;
 }
 
 void audio_stats(char *text, size_t size)
