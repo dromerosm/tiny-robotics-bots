@@ -13,7 +13,7 @@ GET wss://stackchan-talk.<account>.workers.dev/live[?voice=<name>]
 X-Robot-Token: <the robot's token>
 ```
 
-The Worker also answers at `stackchan-talk.diegoromero.es` (a custom domain, in `wrangler.jsonc`). The robots in the field use the `workers.dev` address, so it stays on.
+The Worker also answers at `stackchan-talk.diegoromero.es` (a custom domain, in `wrangler.jsonc`). Robots already flashed use the `workers.dev` address, so it stays on.
 
 Without the right token: 403. Over a limit: 429 (see [Limits](#limits)). Any other path, or no WebSocket: 404. If OpenAI does not answer in 15 s: 504.
 
@@ -64,7 +64,7 @@ Errors: 403 without the right token, 405 if not POST, 413 without a length or ov
 Each robot can have its own token. The secret `ROBOT_TOKENS` is a JSON object, robot name to token:
 
 ```json
-{"evo-12": "<48 hex>", "evo-06-video": "<48 hex>"}
+{"cores3-lite-evo06": "<48 hex>", "stackchan-evo12": "<48 hex>"}
 ```
 
 The old shared token, `ROBOT_TOKEN`, still works. It counts as the robot `shared`. The Worker compares the token in `X-Robot-Token` with every entry, always all of them, in constant time. The robot's name goes into the logs and keys the limits. Names are letters, digits, `.`, `_` and `-`, up to 64 characters. A bad entry is skipped.
@@ -159,14 +159,14 @@ npx wrangler deploy
 
 `npm run dry-run` builds without uploading. CI runs the tests and the dry run on every pull request.
 
-The first deploy after this change creates the `Quota` class (migration `v2`) and takes over the custom domain. The domain already exists, so check in the dashboard that it still points to `stackchan-talk` afterwards.
+The first deploy with `Quota` (2026-12-20) created its class (migration `v2`), and the custom domain still points to `stackchan-talk`.
 
 The code lives in `src/index.js` (the routes and the Durable Objects) and `src/lib.js` (the sessions, tokens and limits, with no runtime imports). The tests in `test/` run in Node.
 
 ## Risks
 
 - A robot's token is in its firmware. Someone with the robot (or its flash) can open talks, and each talk costs money. The limits cap the damage at 150 talks a day per token, each of an hour at most. To stop it, revoke that robot's token (or change `ROBOT_TOKEN` while robots still share it).
-- The last line of defence is in OpenAI, not here: put this API key in an OpenAI project with a monthly hard budget. The owner sets it in the OpenAI dashboard.
+- The final limit is in OpenAI, not here: put this API key in an OpenAI project with a monthly hard budget. The owner sets it in the OpenAI dashboard.
 - Cloudflare's bot check blocks some clients (Python's `urllib` got error 1010). The ESP32's clients and curl get through.
 - The Worker stays in the middle for the whole talk, which adds a little delay.
 - `look` takes a picture only when `gpt-6-luna` calls it, and its instructions say to call it only when the person asks. A web page found in a search could still try to make it call `look`. The picture goes only to OpenAI, and the board shows "Looking..." while the camera works. To turn it off, build the firmware without `camera=1`.
