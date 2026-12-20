@@ -19,7 +19,7 @@ board  <== WebRTC: Opus audio both ways, H.264 video to OpenAI, "oai-events" dat
 | Talk | `live.c` | `esp_peer` (Espressif's WebRTC): the offer, the Worker, the answer, Opus at 24 kbit/s, the video track, and the session's events on `oai-events` |
 | Low power | `main.c` (tr_sleep) | After 1 minute with no touch and no talk, it turns off what nobody uses. See [Low power](#low-power) |
 | Crashes | `crash.c` | Keeps the reason, the task and the backtrace of the last panic across the restart; `GET /video` shows them |
-| Screen | `ui.c`, `gfx.c`, `font_inter.h` | Drawn on a canvas in PSRAM and sent in one go. The text is Inter 17 px with antialiasing, with the Spanish letters (made by `fonts/make_fonts.py`, which is adapted from 04-talk; Inter is under the SIL Open Font License, `fonts/OFL.txt`). Lines wrap at their width in pixels. **Talk**: the state, then the whole talk turn by turn (kept in PSRAM, up to 32 KB, and cleared when the talk ends). It follows the newest words; drag up to read the start, and back down to follow again. With **CAM** on in a live talk, the last frame sent shows at the top right in a 112 x 84 window (picture in picture), and the words wrap to its left. `video.c` copies each frame it sends for the screen, under a lock, so the screen never reads half a frame; it costs 29 KB of PSRAM and no internal RAM. **Info**: five pages (network, power, camera with the light sensor, audio, system). Swipe sideways or tap the title to change page, and drag up or down when a page is longer than the screen. The System page has a **Turn off** button: it asks first, and **Off** ends the talk, turns the backlight off and has the AXP2101 cut the power, as in 03-apps and 04-talk. **Cancel**, a tap anywhere else or 5 s with no answer keeps it on. The power button turns it on again. Four buttons: **START/STOP**, **CAM** (send the camera or not), **FPS** (1, 2, 4, 6, 8, 10) and **INFO/TALK** |
+| Screen | `ui.c`, `gfx.c`, `font_inter.h` | Drawn on a canvas in PSRAM and sent in one go. The text is Inter 17 px with antialiasing, with the Spanish letters (made by `fonts/make_fonts.py`, which is adapted from 04-talk; Inter is under the SIL Open Font License, `fonts/OFL.txt`). Lines wrap at their width in pixels. **Talk**: the state, then the whole talk turn by turn (kept in PSRAM, up to 32 KB, and cleared when the talk ends). It follows the newest words; drag up to read the start, and back down to follow again. With **CAM** on in a live talk, the last frame sent shows at the top right in a 112 x 84 window (picture in picture), and the words wrap to its left. `video.c` copies each frame it sends for the screen, under a lock, so the screen never reads half a frame; it costs 29 KB of PSRAM and no internal RAM. **Info**: five pages (network, power, camera with the light sensor, audio, system). Swipe sideways or tap the title to change page, and drag up or down when a page is longer than the screen. The System page has a **Turn off** button: it asks first, and **Off** ends the talk, turns the backlight off and has the AXP2101 cut the power, as in 03-apps and 04-talk. **Cancel**, a tap anywhere else or 5 s with no answer keeps it on. The power button turns it on again. Four buttons: **START/STOP**, **CAM** (the camera on or off, also in a talk; off at start, see [What a talk costs](#what-a-talk-costs)), **FPS** (1, 2, 4, 6, 8, 10) and **INFO/TALK** |
 
 The Worker's side is `POST /rtc` in [talk-key](../../workers/talk-key). There, `gpt-6-luna` searches the web and can ask the owner's Second Brain (`brain_ask`, through the Worker's sideband). The firmware does not change for it. The voice is `senda`, one of the new Spanish (Spain) voices of `gpt-live-1.2`.
 
@@ -71,6 +71,23 @@ Asked by voice "¿Qué ves ahora mismo por la cámara?", it answered "Veo a una 
 
 `GET /video` shows the free internal RAM after each boot step. In KB: start 297, Wi-Fi and updates 218, camera 217, I2S 206, echo canceller 113, the rest of the audio 103, talk 102, screen 76, encoder open 57, camera streaming 38.
 
+## What a talk costs
+
+OpenAI bills GPT-Live by time, not by frames ([pricing](https://developers.openai.com/api/docs/pricing), read on 2026-12-20). For `gpt-live-1.2`: $0.05 a minute with audio, $0.07 a minute while video is shared, and $0.02 a minute on standby. `gpt-6-luna`'s work is billed apart, by tokens, and each web search adds about $0.01. More frames a second or a bigger picture costs nothing more, so the board does not save by sending less. It saves by sharing video for less time and by being on standby when nobody talks:
+
+- **CAM is off at start.** Turn it on when the model should see. In a talk, **CAM** off stops the camera and the encoder, not just the sending. On again, the video starts with a key frame (IDR), so the model sees a whole picture at once.
+- **Standby.** The Worker asks for it (`wake_policy` speech, `idle_timeout_s` 20). After 20 s with no words either way, the session goes on standby (`session.paused`), and the board stops the video until it wakes. The next words wake it (`session.resumed`), and the video comes back if CAM is on. The screen and `GET /video` say "standby".
+- **A forgotten talk ends** after 2 minutes on standby. Every talk still ends after 5 minutes.
+
+For example, a 5-minute talk with 2 minutes of speech used to cost about $0.35 (camera on the whole time). Now it costs about $0.16 without the camera: 2 minutes at $0.05 and 3 at $0.02.
+
+Checked on 2026-12-20 in a live talk:
+- CAM was off at start, and there was no video.
+- CAM on started the video. 20 s after the last answer, `session.paused` came, and the video stopped although CAM was still on (0 frames a second).
+- Speaking woke the session. The video started again, and the model answered.
+
+The cost of standby: the first words after it can be lost. In that test, "Oye, ¿sigues ahí? Dime qué hora es" reached the model as "Dime qué hora es". Not checked: whether stopping the frames, without removing the track (the board cannot renegotiate), ends the $0.02 for video. OpenAI's docs say only "while the caller shares video".
+
 ## Low power
 
 After 1 minute with no touch on the screen and no talk, on any screen, the CoreS3 goes into low power. A touch on the screen wakes it, and only wakes it: the touch does not press a button, and the screen comes back as it was. It uses tr_board's sleep (`tr_sleep`, as StackChan's 20-sleep), with these choices:
@@ -99,7 +116,7 @@ Not measured: the current. The AXP2101 on this board reads the battery voltage b
 | --- | --- |
 | `GET /video` | State, the steps of the last talk (ms after the tap), audio and video numbers, RAM, the boot steps and CPU per task |
 | `POST /video?start=1` / `stop=1` | Start or end a talk (header `X-Token`) |
-| `POST /video?cam=0\|1&fps=N&kbps=N&volume=N&voice=NAME` | Settings (header `X-Token`) |
+| `POST /video?cam=0\|1&fps=N&kbps=N&volume=N&voice=NAME` | Settings (header `X-Token`). `cam` works in a talk too: off stops the camera |
 | `POST /video?test=cam\|encode\|off` | With no talk: the camera alone, or the camera and the encoder, with nothing sent |
 | `POST /video?ask=1` | In a talk: asks the model by text what the camera shows |
 | `GET /video/frame` | The last frame encoded: 160 x 120 I420, no header |

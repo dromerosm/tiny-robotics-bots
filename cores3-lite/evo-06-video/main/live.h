@@ -21,10 +21,14 @@ esp_err_t live_init(void);
 void live_start(void);
 void live_stop(void);
 live_state_t live_state(void);
-// Send the camera during the talk (on by default). Off sends no frames; the
-// video track stays in the session.
+// Send the camera during the talk (off at start: OpenAI bills video time).
+// Off, the camera and the encoder stop; the video track stays in the
+// session. On again, the video starts with a key frame.
 void live_camera(bool on);
 bool live_camera_on(void);
+// True while the session is on standby (no speech for a while): cheaper,
+// no video sent, and the next words wake it.
+bool live_standby(void);
 // The voice for the next talk (a name the Worker knows; it checks).
 void live_set_voice(const char *name);
 // For the screen: the last error, and the last words of each side.

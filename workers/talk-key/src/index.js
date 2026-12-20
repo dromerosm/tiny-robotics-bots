@@ -200,6 +200,11 @@ const RTC_VOICES = new Set([
   ...VOICES,
   "tanyang", "bailin", "senda", "lino", "yaz", "orkun", "sandeul", "aabha", "yomna", "nader",
 ]);
+// Standby (OpenAI's live-conversations guide): after this many seconds with
+// no words either way, inference pauses and the session bills the standby
+// rate ($0.02 a minute against $0.05, or $0.07 with video). The next words
+// wake it (wake_policy speech); the connection and the talk stay. 5 to 60.
+const RTC_IDLE_S = 20;
 // An SDP offer from esp_peer is about 2 KB.
 const MAX_OFFER = 16 * 1024;
 
@@ -209,6 +214,8 @@ function rtcSessionFor(voice, date, brain = false) {
   return {
     ...SESSION,
     model: RTC_MODEL,
+    wake_policy: { type: "speech" },
+    idle_timeout_s: RTC_IDLE_S,
     instructions:
       SESSION.instructions +
       now(date) +

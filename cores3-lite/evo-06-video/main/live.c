@@ -50,13 +50,19 @@ static const char *TAG = "live";
 #define OPUS_KBPS    24
 #define MAX_TALK_US  (5 * 60 * 1000000LL) // a talk ends after 5 minutes
 #define CONNECT_US   (20 * 1000000LL)     // tap to session.started, at most
-#define MAX_SDP      (16 * 1024)
-#define MAX_EVENT    (64 * 1024)               // the biggest data channel message we read
-#define PCM_MAX      (AUDIO_RATE * 120 / 1000) // one Opus packet, 120 ms at most
-#define DC_LABEL     "oai-events"
+// On standby for this long (the Worker sets OpenAI's idle timeout): the talk
+// was forgotten, so end it.
+#define STANDBY_END_US (2 * 60 * 1000000LL)
+#define MAX_SDP        (16 * 1024)
+#define MAX_EVENT      (64 * 1024)               // the biggest data channel message we read
+#define PCM_MAX        (AUDIO_RATE * 120 / 1000) // one Opus packet, 120 ms at most
+#define DC_LABEL       "oai-events"
 
 static volatile live_state_t state = LIVE_OFF;
-static volatile bool close_asked, cam_on = true;
+static volatile bool close_asked, cam_on;
+// The session is on standby (session.paused) since t_standby.
+static volatile bool standby;
+static volatile int64_t t_standby;
 static char voice[24] = "senda"; // gpt-live-1.2's Spanish (Spain) voice
 static char last_error[120];
 static char said[160], heard[160];
@@ -333,6 +339,12 @@ static void on_event(const char *msg)
         t_live = esp_timer_get_time();
         state = LIVE_TALKING;
         ESP_LOGI(TAG, "live %lld ms after the tap", (t_live - t_tap) / 1000);
+    } else if (strcmp(type, "session.paused") == 0) {
+        t_standby = esp_timer_get_time();
+        standby = true;
+        ESP_LOGI(TAG, "standby");
+    } else if (strcmp(type, "session.resumed") == 0) {
+        standby = false;
     } else if (strcmp(type, "session.delegation.created") == 0) {
         delegations++;
     } else if (strcmp(type, "session.closed") == 0) {
@@ -754,7 +766,7 @@ static void talk_task(void *arg)
             session_end();
             continue;
         }
-        bool video_started = false;
+        bool video_sending = false;
         while (!close_asked && esp_timer_get_time() - t_tap < MAX_TALK_US) {
             if (dc_wanted && !dc_open) {
                 dc_wanted = false;
@@ -762,11 +774,23 @@ static void talk_task(void *arg)
                     .type = ESP_PEER_DATA_CHANNEL_RELIABLE, .ordered = true, .label = DC_LABEL};
                 PEER_CALL(esp_peer_create_data_channel(peer, &ch));
             }
-            if (state == LIVE_TALKING && !video_started && cam_on) {
-                // Only once the session has started: with the video running
-                // from the DTLS handshake on, the data channel never opened.
-                video_on(video_out); // the encoder starts with an IDR frame
-                video_started = true;
+            // The video runs only while it is wanted: CAM on, the session
+            // started (with the video running from the DTLS handshake on,
+            // the data channel never opened) and not on standby. OpenAI
+            // bills video by the minute, not by the frame, so off means off:
+            // the camera and the encoder stop. On again starts with a key frame.
+            const bool want_video = state == LIVE_TALKING && cam_on && !standby;
+            if (want_video != video_sending) {
+                if (want_video) {
+                    video_on(video_out); // the encoder starts with an IDR frame
+                } else {
+                    video_off();
+                }
+                video_sending = want_video;
+            }
+            if (standby && esp_timer_get_time() - t_standby > STANDBY_END_US) {
+                ESP_LOGI(TAG, "standby for 2 min: the talk ends");
+                break;
             }
             if (state == LIVE_CONNECTING && esp_timer_get_time() - t_tap > CONNECT_US) {
                 set_error(connected ? "no session.started" : "no connection in 20 s");
@@ -863,6 +887,7 @@ void live_start(void)
         return;
     }
     t_tap = esp_timer_get_time();
+    standby = false;
     state = LIVE_CONNECTING;
     xTaskNotifyGive(talk_task_h);
 }
@@ -887,6 +912,11 @@ void live_camera(bool on)
 bool live_camera_on(void)
 {
     return cam_on;
+}
+
+bool live_standby(void)
+{
+    return standby && state == LIVE_TALKING;
 }
 
 void live_set_voice(const char *name)
@@ -954,17 +984,18 @@ esp_err_t live_get(httpd_req_t *req)
     static const char *names[] = {"off", "connecting", "live", "closing"};
     static char text[1700];
     snprintf(text, sizeof(text),
-             "talk: %s%s%s, voice %s, camera %s\n"
+             "talk: %s%s%s%s, voice %s, camera %s\n"
              "steps (ms after the tap): offer %d, answer %d, connected %d, live %d; peer state %d\n"
              "audio packets per second: sent %d, received %d; Opus encode %d us, decode %d us; "
              "in this talk: %d frames, %d sends failed (last error %d)\n"
              "data channel: %s, %d messages, %d handed to gpt-6-luna; peer states: %s\n"
              "event types: %s\nyou: %s\nrobot: %s\n",
-             names[state], last_error[0] ? ", last error: " : "", last_error, voice,
-             cam_on ? "on" : "off", ms_since(t_offer), ms_since(t_answer), ms_since(t_connected),
-             ms_since(t_live), peer_state, audio_tx, audio_rx, enc_us, dec_us, frames_in, tx_errors,
-             tx_last_error, dc_open ? "open" : "closed", dc_msgs, delegations, state_log,
-             event_types, heard, said);
+             names[state], live_standby() ? " (standby)" : "",
+             last_error[0] ? ", last error: " : "", last_error, voice, cam_on ? "on" : "off",
+             ms_since(t_offer), ms_since(t_answer), ms_since(t_connected), ms_since(t_live),
+             peer_state, audio_tx, audio_rx, enc_us, dec_us, frames_in, tx_errors, tx_last_error,
+             dc_open ? "open" : "closed", dc_msgs, delegations, state_log, event_types, heard,
+             said);
     httpd_resp_set_type(req, "text/plain; charset=utf-8");
     httpd_resp_sendstr_chunk(req, text);
     audio_stats(text, sizeof(text));
