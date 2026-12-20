@@ -487,6 +487,11 @@ static void opus_task(void *arg)
     uint8_t *out = opus_out;
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(10));
+        // A talk (from connecting to its end) or the camera test keeps the
+        // board awake. Here and not in the screen task, which may be missing.
+        if (state != LIVE_OFF || video_running()) {
+            tr_sleep_activity();
+        }
         if (!connected || !peer) {
             audio_clean_flush();
             continue;

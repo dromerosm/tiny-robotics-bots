@@ -78,7 +78,7 @@ After 1 minute with no touch on the screen and no talk, on any screen, the CoreS
 - **Also on USB power.** On StackChan, USB keeps the robot awake. This board lives on its cable, so `tr_sleep_on_usb(true)` (new in tr_board, off by default) lets it sleep there too.
 - **Off while it sleeps:** the panel and its backlight, the speaker and the microphones (the audio task stops I2S with `tr_audio_pause`), the camera's power and the light sensor that shares it, and the motion sensor. The CPU drops to 80 MHz and goes into light sleep between ticks (`CONFIG_PM_ENABLE`, tickless idle). Awake, tr_sleep holds the CPU at 240 MHz with light sleep off, so a talk runs as before.
 - **On while it sleeps:** Wi-Fi, in modem sleep, so updates, `GET /video` and `POST /video` keep working. `POST /video?start=1` wakes it and starts the talk.
-- **Kept awake by:** a touch, a talk (from connecting to its end), and the camera test (`test=cam|encode`).
+- **Kept awake by:** a touch, a talk (from connecting to its end), and the camera test (`test=cam|encode`). The Opus task checks the last two every 10 ms, so this works even with no screen.
 - **The camera after sleep.** Cutting its power wipes the GC0308's registers, and `esp_video` writes them only at start or on a format change. So the next time the video starts, `video.c` frees the capture buffer, sets the same sensor format again (`VIDIOC_S_SENSOR_FMT`, which `esp_video` refuses while buffers exist), and asks for the buffer again. Without this, the stream started but no frame came.
 
 Measured on 2026-12-20, on USB power, in a dark room:

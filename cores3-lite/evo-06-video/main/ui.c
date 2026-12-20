@@ -462,10 +462,6 @@ static void ui_task(void *arg)
             drawn = 0;
             continue;
         }
-        // A talk, or the camera running (tests), keeps the robot awake.
-        if (live_state() != LIVE_OFF || video_running()) {
-            tr_sleep_activity();
-        }
         int x, y;
         const bool down = tr_touch_read(&x, &y);
         bool redraw = false;
