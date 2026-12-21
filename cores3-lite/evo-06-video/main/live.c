@@ -171,12 +171,21 @@ void live_mark(const char *step)
              (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024));
 }
 
+static volatile uint32_t
+    error_seq; // one more for each error: the screen dismisses one by its number
+
+uint32_t live_error_seq(void)
+{
+    return error_seq;
+}
+
 static void set_error(const char *fmt, ...)
 {
     va_list ap;
     va_start(ap, fmt);
     vsnprintf(last_error, sizeof(last_error), fmt, ap);
     va_end(ap);
+    error_seq++;
     ESP_LOGW(TAG, "%s", last_error);
 }
 

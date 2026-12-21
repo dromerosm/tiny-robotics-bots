@@ -7,6 +7,8 @@
 // then the board talks to OpenAI directly.
 #pragma once
 
+#include <stdint.h>
+
 #include <stdbool.h>
 #include "esp_err.h"
 #include "esp_http_server.h"
@@ -46,6 +48,8 @@ bool live_last_turn(char *dst, int size, bool *bot);
 void live_set_voice(const char *name);
 // For the screen: the last error, and the last words of each side.
 const char *live_error(void);
+// Counts the errors set: the screen hides the one it dismissed, not the ones after it.
+uint32_t live_error_seq(void);
 // The whole talk so far (cleared when it ends): turns that start with
 // '\x01' (you) or '\x02' (the bot). Copies the newest size - 1 bytes into
 // dst and returns how many; *version changes whenever the talk does.

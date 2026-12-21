@@ -98,12 +98,13 @@ typedef enum {
 } screen_t;
 
 static screen_t shown = S_NONE;
-static bool info;       // Info asked (over Home or a talk)
-static bool settings;   // Settings asked (from Home)
-static bool checking;   // Check open (from Settings): the camera and the audio run
-static int page;        // the info page
-static int64_t asking;  // when "Turn off?" opened; 0 when it is not open
-static bool error_seen; // the last error was dismissed
+static bool info;      // Info asked (over Home or a talk)
+static bool settings;  // Settings asked (from Home)
+static bool checking;  // Check open (from Settings): the camera and the audio run
+static int page;       // the info page
+static int64_t asking; // when "Turn off?" opened; 0 when it is not open
+// live_error_seq() of the error dismissed last (none yet: an error from the boot shows).
+static uint32_t error_dismissed = UINT32_MAX;
 static EXT_RAM_BSS_ATTR char last_err[120]; // the error the Error screen shows
 static uint16_t *pip;                       // the camera window's pixels, PSRAM
 static int vol_step = 2;                    // 0..3, the Volume button
@@ -1411,7 +1412,7 @@ static screen_t which(void)
     }
     // LIVE_CLOSING (after Cancel or End) is already Home: the talk winds down behind it.
     const char *e = live_error();
-    if (e[0] && !error_seen) {
+    if (e[0] && live_error_seq() != error_dismissed) {
         snprintf(last_err, sizeof(last_err), "%s", e);
         return S_ERROR;
     }
@@ -1528,10 +1529,10 @@ static void on_button(btn_id_t id)
             asking = esp_timer_get_time();
             break;
         case B_HOME:
-            error_seen = true;
+            error_dismissed = live_error_seq();
             break;
         case B_RETRY:
-            error_seen = true;
+            error_dismissed = live_error_seq();
             live_start();
             break;
         case B_ASK_NO:
@@ -1606,7 +1607,7 @@ static void ui_task(void *arg)
             asking = 0;
             info = false;
             settings_close();
-            error_seen = true;
+            error_dismissed = live_error_seq();
             shown = S_NONE;
             continue;
         }
@@ -1644,7 +1645,6 @@ static void ui_task(void *arg)
         const live_state_t st = live_state();
         if (st != state_was) {
             if (st == LIVE_CONNECTING) {
-                error_seen = false;
                 info = false;
                 settings_close();
             }
