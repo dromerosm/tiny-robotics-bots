@@ -166,6 +166,7 @@ Only in the debug build:
 | `GET /video` | Also the raw events, the SDP media lines and the CPU per task since the talk went live |
 | `POST /video?test=cam\|encode\|off` | With no talk: the camera alone, or the camera and the encoder, with nothing sent |
 | `POST /video?ask=1` | In a talk: asks the model by text what the camera shows |
+| `POST /video?vsink=cam\|encode\|send` | In a talk with the camera on: frames only taken from the camera, also encoded but not sent, or sent (the normal way) |
 | `GET /video/frame` | The last frame encoded: 160 x 120 I420, no header. Dropped when the video stops |
 | `GET /video/mic` | The last 2 s of the cleaned microphone sound, as a 16 kHz WAV |
 | `POST /video?loopback=1\|0` | The voice we play goes up instead of the microphone |
@@ -193,8 +194,37 @@ It needs `TALK_URL` and `TALK_TOKEN` in the `WIFI_ENV` file, as 04-talk. The boa
 - Compare the echo cancelling with one and two microphones in a real talk.
 - Encoding a bright frame takes longer (up to 0.9 s at 160 x 120), so in a talk fewer frames go out.
 - More frames a second: core 1 has little time left in a talk.
-- Fewer voice gaps with the camera on: core 0 is full (decode, peer, Wi-Fi). The next step is cheaper Opus: 8 kHz for our voice (as OpenAI's own ESP32 example), which frees core 1, and then moving work off core 0. PCMU or PCMA would cost almost nothing, but OpenAI documents them for SIP and WebSocket only, not WebRTC, and `esp_peer` takes one codec for both ways.
+- Fewer voice gaps with the camera on. See "Voice gaps and the camera" below: the software H.264 encoder is the cause, and the next step is a lighter encoder.
 - With the camera off, the model once described a scene it could not see ("una pared clara y un póster azul", in a dark room). The instructions could tell it to say when it has no picture.
 - Signed updates (`CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT`), anti-rollback, and flash and NVS encryption. Encryption, secure boot and anti-rollback burn eFuses, which cannot be undone.
 - Measure the current asleep and awake on battery, with a meter on the battery.
 - Restart the encoder only on a real PLI. The software encoder cannot force a key frame, so it opens again.
+
+## Voice gaps and the camera (work in progress, 2026-12-21)
+
+`GET /video` now gives how long each voice gap stayed silent. A reply that ends also empties the buffer, so the old count included the end of every reply. The gaps under 1 s are the cuts heard in the middle of a sentence. Each one lasts about 150 ms: the time playback waits for 160 ms of voice again.
+
+Talks with two spoken questions, measured with the debug build:
+
+| Setup | Cuts per talk (under 1 s) | Silent in them |
+| --- | --- | --- |
+| Camera off | 0 to 2 | 0 to 0.3 s |
+| Camera on (16 kHz Opus, 6 talks) | 12 to 17 (mean 14.2) | 2.06 s on average |
+| Camera on, Opus at 8 kHz both ways (6 talks) | 6 to 14 (mean 10.8) | 1.58 s on average |
+| Camera taken, nothing encoded (`vsink=cam`, 3 talks) | 3, 5, 13 | 0.2 to 1.9 s |
+| Camera taken and encoded, nothing sent (`vsink=encode`, 3 talks) | 18, 9, 18 | 1.1 to 2.7 s |
+| No encoding while the robot speaks (4 talks) | 20, 5, 1, 15 | 0.2 to 2.9 s |
+| The same, and the video task above the Opus task | the board hung after the first OTA, with no crash in the log | |
+| The same, with 320 ms of voice before playing (3 talks) | 4, 3, 6 | 0.6 to 1.8 s, as each cut is longer |
+
+What this shows:
+
+- The H.264 encoder causes the gaps, not sending the video. A 160 x 120 frame costs about 140 ms of CPU. At priority 3 on core 1 (Opus at 53 %, AEC at 28 %) one frame takes 1.4 to 3.6 s, so only 0.4 to 0.8 frames a second go out of the 4 asked for.
+- While it encodes, core 0 slows down too: its idle time falls from 5 to 15 % to about 1.5 %, and fewer of OpenAI's packets arrive each second (40 to 48 instead of 50). Both cores share the PSRAM cache, and the stacks of the decode, peer and Opus tasks are in PSRAM.
+- Opus at 8 kHz takes the Opus task from 53 % to 43 % of core 1. Decoding at 8 kHz saves nothing: OpenAI sends full-band Opus, which costs the same to decode at any output rate, and the voice then sounds like a phone. If kept, only our voice should be 8 kHz (`CONFIG_EVO06_OPUS_8K` does both ways now).
+- No change of priority or buffer removes the gaps. They only move.
+
+What is in the code for this: the gap timings, `vsink=` (debug build), `CONFIG_EVO06_OPUS_8K` (off; `sdkconfig.opus8k` is the debug build with it on), and no encoding while the robot's voice plays (`audio_voice_active()`, by the level of the voice, as OpenAI also sends silence). The playback buffer is back to 160 ms.
+
+Next: a much lighter encoder, or a JPEG still sent through the data channel (`input_image`) while the user speaks, with only the latest one kept in the conversation. With the camera off, the model again described scenes it could not see (a table, a cup, a person).
+

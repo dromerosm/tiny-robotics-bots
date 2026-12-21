@@ -12,6 +12,7 @@
 // ESP32-S3 with the whole core, so we encode only a few frames a second, on
 // core 1 next to the echo canceller.
 #include "video.h"
+#include "audio.h"
 #include "tr_ota.h"
 
 #include <errno.h>
@@ -77,7 +78,8 @@ static char error[80];
 
 // Numbers for the screen and GET /video.
 static volatile float cam_fps, sent_fps;
-static volatile int enc_ms, enc_max_ms, frame_bytes, idr, frames_sent, cam_frames, dq_errors;
+static volatile int enc_ms, enc_max_ms, frame_bytes, idr, frames_sent, cam_frames, dq_errors,
+    frames_held;
 static volatile int64_t bytes_sent;
 
 static void fail(const char *what)
@@ -366,7 +368,14 @@ static void video_task(void *arg)
         cam_frames++;
         const int64_t now = esp_timer_get_time();
         video_sink_fn to = sink;
-        if (to && now >= next - LEAD_US) {
+        // No encoding while the robot speaks: the encoder slows the other
+        // core too (both share the PSRAM cache), and the voice it plays then
+        // has gaps. The model hears itself then; a new picture can wait.
+        const bool speaking = to && audio_voice_active();
+        if (speaking && now >= next - LEAD_US) {
+            frames_held++;
+        }
+        if (to && !speaking && now >= next - LEAD_US) {
             next += 1000000 / fps;
             if (next < now) {
                 next = now; // we fell behind: do not try to catch up
@@ -528,10 +537,11 @@ void video_stats(char *text, size_t size)
              "video: %s, %.4s %dx%d sent as %dx%d, camera %.1f fps, sent %.1f fps (target %d), "
              "encode %d ms "
              "(max %d), last frame %d bytes, %d IDR, %d frames and %lld KB sent, %d camera "
-             "frames, %d dequeue errors, %d kbit/s target, stack left %u bytes%s%s\n",
+             "frames (%d not encoded while the robot spoke), %d dequeue errors, %d kbit/s target, "
+             "stack left %u bytes%s%s\n",
              running ? "on" : "off", fd >= 0 ? (char *)&pixfmt : "none", CAM_W, CAM_H, VIDEO_W,
              VIDEO_H, cam_fps, sent_fps, fps, enc_ms, enc_max_ms, frame_bytes, idr, frames_sent,
-             bytes_sent / 1024, cam_frames, dq_errors, kbps,
+             bytes_sent / 1024, cam_frames, frames_held, dq_errors, kbps,
              task ? (unsigned)uxTaskGetStackHighWaterMark(task) : 0u, error[0] ? ", error: " : "",
              error);
 }

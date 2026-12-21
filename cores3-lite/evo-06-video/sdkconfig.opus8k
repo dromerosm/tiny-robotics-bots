@@ -1,0 +1,9 @@
+# The debug build: scripts/build.sh with VARIANT=debug adds this file to
+# sdkconfig.defaults. It goes to build-debug/ and out/<name>-debug.bin.
+# The bench tools (see main/Kconfig.projbuild), and the CPU per task since
+# the talk went live in GET /video.
+CONFIG_EVO06_DEBUG=y
+CONFIG_FREERTOS_USE_TRACE_FACILITY=y
+CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
+CONFIG_FREERTOS_VTASKLIST_INCLUDE_COREID=y
+CONFIG_EVO06_OPUS_8K=y

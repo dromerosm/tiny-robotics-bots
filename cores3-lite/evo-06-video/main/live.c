@@ -47,11 +47,20 @@
 
 static const char *TAG = "live";
 
-#define OPUS_MS      20
-#define OPUS_SAMPLES (AUDIO_RATE * OPUS_MS / 1000)
-#define OPUS_KBPS    24
-#define MAX_TALK_US  (5 * 60 * 1000000LL) // a talk ends after 5 minutes
-#define CONNECT_US   (20 * 1000000LL)     // tap to session.started, at most
+#define OPUS_MS 20
+#if CONFIG_EVO06_OPUS_8K
+#define OPUS_RATE 8000 // resampled from and to AUDIO_RATE (see down2, up2)
+#define OPUS_KBPS 16
+#define OPUS_KHZ  "8 kHz"
+#else
+#define OPUS_RATE AUDIO_RATE
+#define OPUS_KBPS 24
+#define OPUS_KHZ  "16 kHz"
+#endif
+#define OPUS_SAMPLES (OPUS_RATE * OPUS_MS / 1000)  // one frame for the encoder
+#define MIC_SAMPLES  (AUDIO_RATE * OPUS_MS / 1000) // the same 20 ms of microphone
+#define MAX_TALK_US  (5 * 60 * 1000000LL)          // a talk ends after 5 minutes
+#define CONNECT_US   (20 * 1000000LL)              // tap to session.started, at most
 // On standby for this long (the Worker sets OpenAI's idle timeout): the talk
 // was forgotten, so end it.
 #define STANDBY_END_US (2 * 60 * 1000000LL)
@@ -387,6 +396,39 @@ static void ring_drain(RingbufHandle_t ring)
     }
 }
 
+#if CONFIG_EVO06_OPUS_8K
+// 8 to 16 kHz in place, by linear interpolation: n samples become 2n. pcm
+// holds PCM_MAX samples at 16 kHz, so twice any 8 kHz packet fits.
+static int up2(int16_t *x, int n)
+{
+    static int16_t prev;
+    const int16_t last = n > 0 ? x[n - 1] : prev;
+    for (int i = n - 1; i >= 0; i--) {
+        const int16_t before = i > 0 ? x[i - 1] : prev;
+        x[2 * i + 1] = x[i];
+        x[2 * i] = (int16_t)(((int32_t)before + x[i]) / 2);
+    }
+    prev = last;
+    return 2 * n;
+}
+
+// 16 to 8 kHz in place: a half-band low-pass (-1 0 9 16 9 0 -1)/32, then
+// every second sample. n must be even.
+static void down2(int16_t *x, int n)
+{
+    static int16_t hist[6];
+    int16_t e[6 + MIC_SAMPLES];
+    memcpy(e, hist, sizeof(hist));
+    memcpy(e + 6, x, n * 2);
+    for (int j = 0; j < n / 2; j++) {
+        const int16_t *c = e + 2 * j;
+        int32_t y = (-c[0] + 9 * c[2] + 16 * c[3] + 9 * c[4] - c[6]) / 32;
+        x[j] = (int16_t)(y > 32767 ? 32767 : y < -32768 ? -32768 : y);
+    }
+    memcpy(hist, e + n, sizeof(hist));
+}
+#endif
+
 static void dec_task(void *arg)
 {
     for (;;) {
@@ -402,7 +444,11 @@ static void dec_task(void *arg)
         const bool ok = esp_opus_dec_decode(opus_dec, &raw, &out, &info) == ESP_AUDIO_ERR_OK;
         vRingbufferReturnItem(rx_ring, item);
         if (ok) {
+#if CONFIG_EVO06_OPUS_8K
+            audio_play(pcm, up2(pcm, out.decoded_size / 2));
+#else
             audio_play(pcm, out.decoded_size / 2);
+#endif
         }
         dec_us = (int)(esp_timer_get_time() - t0);
     }
@@ -500,8 +546,11 @@ static void opus_task(void *arg)
             audio_clean_flush();
             continue;
         }
-        while (audio_clean_available() >= OPUS_SAMPLES) {
-            audio_clean_read(in, OPUS_SAMPLES);
+        while (audio_clean_available() >= MIC_SAMPLES) {
+            audio_clean_read(in, MIC_SAMPLES);
+#if CONFIG_EVO06_OPUS_8K
+            down2(in, MIC_SAMPLES);
+#endif
             esp_audio_enc_in_frame_t i = {.buffer = (uint8_t *)in, .len = OPUS_SAMPLES * 2};
             esp_audio_enc_out_frame_t o = {.buffer = out, .len = 512};
             const int64_t t0 = esp_timer_get_time();
@@ -829,7 +878,7 @@ esp_err_t live_init(void)
     peer_lock = xSemaphoreCreateMutex();
     log_lock = xSemaphoreCreateMutex();
     talk_log = heap_caps_calloc(1, LOG_SIZE, MALLOC_CAP_SPIRAM);
-    opus_in = heap_caps_malloc(OPUS_SAMPLES * 2, MALLOC_CAP_SPIRAM);
+    opus_in = heap_caps_malloc(MIC_SAMPLES * 2, MALLOC_CAP_SPIRAM);
     opus_out = heap_caps_malloc(512, MALLOC_CAP_SPIRAM);
     if (!offer || !answer || !event_buf || !pcm || !peer_done || !peer_lock || !log_lock ||
         !talk_log || !opus_in || !opus_out) {
@@ -838,7 +887,7 @@ esp_err_t live_init(void)
     // Opus at 16 kHz mono, 20 ms, for speech (VOIP), low complexity: the CPU
     // is for the echo canceller and the video.
     esp_opus_enc_config_t ec = ESP_OPUS_ENC_CONFIG_DEFAULT();
-    ec.sample_rate = AUDIO_RATE;
+    ec.sample_rate = OPUS_RATE;
     ec.channel = 1;
     ec.bits_per_sample = 16;
     ec.bitrate = OPUS_KBPS * 1000;
@@ -851,7 +900,7 @@ esp_err_t live_init(void)
     }
     // Their voice decoded straight to our 16 kHz mono, whatever they send.
     esp_opus_dec_cfg_t dc = ESP_OPUS_DEC_CONFIG_DEFAULT();
-    dc.sample_rate = AUDIO_RATE;
+    dc.sample_rate = OPUS_RATE;
     dc.channel = 1;
     if (esp_opus_dec_open(&dc, sizeof(dc), &opus_dec) != ESP_AUDIO_ERR_OK) {
         return ESP_FAIL;
@@ -1068,7 +1117,8 @@ esp_err_t live_get(httpd_req_t *req)
     snprintf(text, sizeof(text),
              "talk: %s%s%s%s, voice %s, camera %s\n"
              "steps (ms after the tap): offer %d, answer %d, connected %d, live %d; peer state %d\n"
-             "audio packets per second: sent %d, received %d; Opus encode %d us, decode %d us; "
+             "audio packets per second: sent %d, received %d; Opus " OPUS_KHZ
+             " encode %d us, decode %d us; "
              "in this talk: %d frames, %d sends failed (last error %d), %d received dropped\n"
              "data channel: %s, %d messages, %d handed to gpt-6-luna; peer states: %s\n"
              "event types: %s\n",
@@ -1216,6 +1266,14 @@ esp_err_t live_post(httpd_req_t *req)
             } else {
                 video_off();
             }
+        }
+        // vsink= in a talk with the camera on: where its frames go. cam: only
+        // taken from the camera; encode: encoded, not sent; send: sent.
+        if (httpd_query_key_value(query, "vsink", value, sizeof(value)) == ESP_OK &&
+            state == LIVE_TALKING && cam_on) {
+            video_on(strcmp(value, "cam") == 0      ? NULL
+                     : strcmp(value, "encode") == 0 ? video_discard
+                                                    : video_out);
         }
         // ask=1: in a talk, asks the model by text what the camera shows, to
         // check the video without speaking to the robot.

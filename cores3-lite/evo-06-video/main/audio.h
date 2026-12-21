@@ -33,6 +33,8 @@ void audio_clean_flush(void);
 // The voice to play (16 kHz mono), and drop what is still waiting.
 void audio_play(const int16_t *samples, int n);
 void audio_play_flush(void);
+// The robot is speaking: its voice is playing, or played less than 700 ms ago.
+bool audio_voice_active(void);
 // Loudness now, 0 to 1, of the cleaned microphones.
 float audio_mic_level(void);
 // Speaker volume, 0 to 100.

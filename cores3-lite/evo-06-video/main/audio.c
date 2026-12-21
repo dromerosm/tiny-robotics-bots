@@ -89,6 +89,10 @@ static volatile float mic_level;
 static volatile int raw_peak_rms, clean_peak_rms;
 static volatile int volume = 60; // 04-talk: 40 was too quiet
 static volatile int frames10, aec_us, io_us, overruns, gaps, skips;
+// How long each gap stayed silent, once the voice came back. A reply that
+// ends also empties the buffer, so `gaps` counts the ends of replies too: the
+// short ones are the cuts that can be heard in the middle of a sentence.
+static volatile int gaps_short, gaps_mid, gaps_long, gap_ms;
 
 // The tasks' buffers, made (and checked) by audio_start() before the tasks.
 static int16_t *io_play, *io_in, *io_delay; // audio_task
@@ -100,6 +104,7 @@ static void audio_task(void *arg)
     uint32_t delay_pos = 0;
     int slot = 0, count = 0;
     bool waiting = true;
+    int64_t gap_start = 0;
     int64_t t_io = 0, window = esp_timer_get_time();
     for (;;) {
         // Asleep (tr_sleep: never in a talk): stop the speaker, the
@@ -121,11 +126,25 @@ static void audio_task(void *arg)
         }
         if (waiting && voice.in - voice.out >= PREFILL) {
             waiting = false;
+            if (gap_start) {
+                const int ms = (int)((esp_timer_get_time() - gap_start) / 1000);
+                if (ms < 250) {
+                    gaps_short++;
+                    gap_ms += ms;
+                } else if (ms < 1000) {
+                    gaps_mid++;
+                    gap_ms += ms;
+                } else {
+                    gaps_long++;
+                }
+                gap_start = 0;
+            }
         }
         const int got = waiting ? 0 : ring_pop(&voice, play, frame);
         if (!waiting && got < frame) {
             waiting = true;
             gaps++;
+            gap_start = esp_timer_get_time();
         }
         memset(play + got, 0, (frame - got) * 2);
         const int64_t t0 = esp_timer_get_time();
@@ -278,8 +297,27 @@ void audio_clean_flush(void)
     mic_lost = 0; // counted again from the start of the next talk
 }
 
+static volatile int64_t last_play_us;
+
+// OpenAI sends audio all the time, silence too: the voice is what is loud
+// enough to hear.
+#define VOICE_LEVEL 300
+
+bool audio_voice_active(void)
+{
+    return esp_timer_get_time() - last_play_us < 700000;
+}
+
 void audio_play(const int16_t *samples, int n)
 {
+    for (int i = 0; i < n; i++) {
+        if (samples[i] > VOICE_LEVEL || samples[i] < -VOICE_LEVEL) {
+            // Played after what is already buffered: count until then.
+            last_play_us =
+                esp_timer_get_time() + (int64_t)(voice.in - voice.out) * 1000000 / AUDIO_RATE;
+            break;
+        }
+    }
     if (voice.in - voice.out > MAX_BUFFERED) {
         voice.out = voice.in - PREFILL; // too far behind: drop the oldest part
         skips++;
@@ -293,7 +331,8 @@ void audio_play(const int16_t *samples, int n)
 void audio_play_flush(void)
 {
     voice.out = voice.in;
-    gaps = skips = 0; // counted per talk (this runs when a talk ends)
+    gaps = skips = gaps_short = gaps_mid = gaps_long = gap_ms =
+        0; // counted per talk (this runs when a talk ends)
 }
 
 float audio_mic_level(void)
@@ -311,13 +350,14 @@ void audio_stats(char *text, size_t size)
 {
     snprintf(text, size,
              "audio: %d frames per 10 s (real time: %d), AEC %d us, play+record %d us per %d us "
-             "frame; AEC overruns %d, voice gaps %d, skips %d, buffered %d ms, volume %d; "
+             "frame; AEC overruns %d, voice gaps %d (silent under 250 ms %d, 250 ms to 1 s %d, "
+             "over 1 s %d; %d ms silent in those under 1 s), skips %d, buffered %d ms, volume %d; "
              "microphone lost in this talk (the sender fell behind) %d ms\n"
              "microphone RMS (loudest frame of the last second): %d before the echo canceller, %d "
              "after\n",
              frames10, frame ? 10 * AUDIO_RATE / frame : 0, aec_us, io_us,
-             frame ? frame * 1000000 / AUDIO_RATE : 0, overruns, gaps, skips,
-             (int)((voice.in - voice.out) * 1000 / AUDIO_RATE), volume,
+             frame ? frame * 1000000 / AUDIO_RATE : 0, overruns, gaps, gaps_short, gaps_mid,
+             gaps_long, gap_ms, skips, (int)((voice.in - voice.out) * 1000 / AUDIO_RATE), volume,
              mic_lost * 1000 / AUDIO_RATE, raw_peak_rms, clean_peak_rms);
 }
 

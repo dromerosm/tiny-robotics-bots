@@ -6,6 +6,12 @@ menu "06-video bench tools"
     config EVO06_DEBUG
         bool "Bench and debug tools"
         default n
+
+    # An experiment: Opus at 8 kHz (narrowband) both ways, resampled from and
+    # to the 16 kHz of the microphones and the speaker. Less CPU, phone sound.
+    config EVO06_OPUS_8K
+        bool "Opus at 8 kHz"
+        default n
 endmenu
 
 menu "06-video Worker"
