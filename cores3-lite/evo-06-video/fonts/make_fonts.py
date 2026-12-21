@@ -5,8 +5,8 @@ for gfx_text, with the characters Spanish text needs.
     uv run --with pillow --with fonttools fonts/make_fonts.py /path/to/Inter-4.001/extras/ttf
 
 Inter (https://github.com/rsms/inter) is under the SIL Open Font License,
-see fonts/OFL.txt. We used Inter 4.001 (Inter-Regular.ttf and
-Inter-SemiBold.ttf). The digits use Inter's tabular figures (the tnum
+see fonts/OFL.txt. We used Inter 4.001 (Inter-Regular.ttf,
+Inter-SemiBold.ttf and Inter-Bold.ttf). The digits use Inter's tabular figures (the tnum
 feature), so numbers do not move when they change. Adapted from
 04-talk's script: glyphs are found by Unicode code point, not by byte.
 """
@@ -18,7 +18,12 @@ from fontTools.ttLib import TTFont
 from PIL import ImageFont
 
 # name -> (weight, size in px)
-FONTS = {"text": ("Regular", 17), "bold": ("SemiBold", 17)}
+FONTS = {
+    "text": ("Regular", 15),  # the talk's words, the info values
+    "bold": ("SemiBold", 15),  # buttons, row labels
+    "mid": ("Bold", 18),  # pills, messages
+    "big": ("Bold", 24),  # titles, the talk's timer
+}
 CHARS = (
     "".join(chr(c) for c in range(32, 127))
     + "áéíóúüñÁÉÍÓÚÜÑ¿¡«»…–—‘’“”°€·×"

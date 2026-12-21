@@ -20,7 +20,7 @@
 static const char *TAG = "tr_sleep";
 
 #define TICK_MS     100
-#define TICK_ASLEEP 300    // asleep: as often as the touch poll, so the CPU sleeps longer
+#define TICK_ASLEEP 100    // asleep: the touch poll. A tap lasts about 100-200 ms, so a slower poll missed most
 #define POLL_US     300000 // poll the touch ourselves if no example did for this long
 #define BATTERY_MAH 550    // StackChan's battery (M5Stack's docs)
 #define MAX_HOOKS   4
@@ -163,6 +163,19 @@ static void battery_tick(void)
     }
 }
 
+// The power key (the AXP2101's PWRON): a press wakes the robot, and awake it counts as a touch. The chip
+// keeps a press in its IRQ status (REG 0x49: bit 3 short, bit 2 long) until a 1 is written there; nothing else
+// is written to it.
+static bool power_key(void)
+{
+    uint8_t v = 0;
+    if (tr_board_reg_read(0x34, 0x49, &v) != ESP_OK || !(v & 0x0C)) {
+        return false;
+    }
+    tr_board_reg_write(0x34, 0x49, v & 0x0C);
+    return true;
+}
+
 static void run_hooks(bool going_to_sleep)
 {
     for (int i = 0; i < MAX_HOOKS && hooks[i]; i++) {
@@ -239,6 +252,12 @@ static void sleep_task(void *arg)
         if (now >= next_second) {
             battery_tick();
             next_second = now + 1000000;
+            if (!asleep && power_key()) {
+                tr_sleep_activity();
+            }
+        }
+        if (asleep && power_key()) {
+            wake_asked = true;
         }
         // A screen nobody set up gets no light (05-ota, 07-head). The screen
         // examples set theirs up in their first second.
@@ -249,7 +268,7 @@ static void sleep_task(void *arg)
         // Check the touch ourselves when no example does: always while
         // asleep (the examples wait), and in examples without a screen.
         int x, y;
-        if (now - last_poll[0] >= POLL_US && !touch_asleep) {
+        if ((asleep || now - last_poll[0] >= POLL_US) && !touch_asleep) {
             tr_touch_read(&x, &y);
         }
         if (now - last_poll[1] >= POLL_US) {

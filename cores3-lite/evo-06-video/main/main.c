@@ -5,12 +5,18 @@
 // updates over Wi-Fi (tr_ota), a screen with the numbers and three buttons
 // (ui.c), and GET/POST /video. The pieces:
 //
-//   audio.c  the speaker, both microphones and the echo canceller (04-talk)
-//   video.c  the camera through esp_video, H.264 in software (esp_h264)
-//   live.c    WebRTC with esp_peer, Opus both ways, the oai-events channel,
-//            and the offer and answer through our Worker (workers/talk-key)
+//   audio.c  the speaker and both microphones in a talk (codec.c: ES7210 and
+//            AW88298 on one I2S port), our echo canceller and PCMU (voice.c)
+//   video.c  the camera at 256 x 192 (cam.c), H.264 in software (h264cam.c,
+//            on minih264), about 12 frames a second
+//   live.c   our own WebRTC (webrtc.c, srtp.c, sctp.c): PCMU both ways, H.264
+//            video, the oai-events channel, and the offer and answer through
+//            our Worker (workers/talk-key, POST /rtc)
 #include "audio.h"
 #include "esp_log.h"
+#include "esp_netif_sntp.h"
+#include <stdlib.h>
+#include <time.h>
 #include "live.h"
 #include "tr_board.h"
 #include "tr_ota.h"
@@ -23,17 +29,26 @@ void app_main(void)
 {
     ESP_ERROR_CHECK(tr_ota_add_status(tr_board_status));
     live_mark("start");
-    ESP_ERROR_CHECK(tr_ota_start()); // home Wi-Fi, POST /update, rollback
-    live_mark("ota");
-    // The touch chip and the power chip (charging). Without it the screen's
-    // buttons read no touch.
-    tr_sensors_init();
-    // The camera before the audio, as xiaozhi-esp32 does on this board.
+    // The camera and the encoder first: the encoder takes its memory in
+    // internal RAM while there is most of it (before Wi-Fi). If this new
+    // app crashes here, it was never marked valid: the bootloader goes back
+    // to the old one.
     esp_err_t err = video_init();
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "no camera: %s (%s)", esp_err_to_name(err), video_error());
     }
     live_mark("camera");
+    ESP_ERROR_CHECK(tr_ota_start()); // home Wi-Fi, POST /update, rollback
+    // The clock on the screen: Cloudflare's time server (the robot talks only to the Mac and Cloudflare),
+    // Madrid's time zone.
+    setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3", 1);
+    tzset();
+    esp_sntp_config_t sntp = ESP_NETIF_SNTP_DEFAULT_CONFIG("time.cloudflare.com");
+    esp_netif_sntp_init(&sntp);
+    live_mark("ota");
+    // The touch chip and the power chip (charging). Without it the screen's
+    // buttons read no touch.
+    tr_sensors_init();
     err = audio_start();
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "no audio: %s", esp_err_to_name(err));
@@ -46,7 +61,6 @@ void app_main(void)
         {.uri = "/video", .method = HTTP_POST, .handler = live_post},
 #if CONFIG_EVO06_DEBUG
         {.uri = "/video/frame", .method = HTTP_GET, .handler = video_frame_get},
-        {.uri = "/video/mic", .method = HTTP_GET, .handler = live_mic_get},
         {.uri = "/screen", .method = HTTP_GET, .handler = ui_screen_get},
 #endif
     };

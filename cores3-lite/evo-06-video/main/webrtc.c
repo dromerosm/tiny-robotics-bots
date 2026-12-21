@@ -1,0 +1,816 @@
+#include "webrtc.h"
+#include "srtp.h"
+#include "sctp.h"
+#include "esp_heap_caps.h"
+#include "esp_attr.h"
+#include "esp_netif.h"
+#include "esp_random.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "lwip/netdb.h"
+#include "lwip/sockets.h"
+#include "mbedtls/ssl.h"
+#include "mbedtls/debug.h"
+#include "mbedtls/x509_crt.h"
+#include "psa/crypto.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <ctype.h>
+#include "esp_http_client.h"
+#include "esp_crt_bundle.h"
+
+#define MTU 1200                    // RTP payload per packet: fits any path with room for SRTP and IPv6
+#define PT_PCMU 0
+#define PT_OPUS 111                                 // their voice only: we send PCMU, they may send Opus
+#define PT_H264 102
+#define COOKIE 0x2112A442u
+#define MAX_CAND 8
+
+// DTLS identity, made once.
+static EXT_RAM_BSS_ATTR mbedtls_x509_crt crt;   // PSRAM: read only in the handshake
+static EXT_RAM_BSS_ATTR mbedtls_pk_context pk;
+static EXT_RAM_BSS_ATTR char fp_hex[32 * 3];
+
+// Session.
+static int sock = -1;
+static struct sockaddr_in peer, cand[MAX_CAND];
+static int ncand;
+static EXT_RAM_BSS_ATTR char lufrag[9], lpwd[25], rufrag[64], rpwd[128];
+static uint8_t rfp[32];
+static psa_key_id_t k_lpwd, k_rpwd;            // HMAC-SHA1 keys for STUN message integrity
+static uint8_t tiebreak[8];
+static EXT_RAM_BSS_ATTR mbedtls_ssl_context ssl;
+static EXT_RAM_BSS_ATTR mbedtls_ssl_config conf;
+static srtp_t tx, rx;
+static TaskHandle_t rx_task;
+static volatile int rx_run, want_key;
+static volatile int cancel;                        // webrtc_cancel(): give up the connect going on
+static volatile int connecting;                    // in webrtc_connect(): only there does cancel count
+static volatile int64_t last_ok;
+static uint32_t rtcp_idx;                          // highest SRTCP index seen from the peer
+static int rtcp_have;                 // last STUN success from the peer (consent)
+static EXT_RAM_BSS_ATTR struct stream {       // one per media; buf: the packet being sent (PSRAM, not a stack)
+    uint32_t ssrc, ts0, roc; uint16_t seq; uint8_t pt; int pkts; int64_t bytes; uint8_t buf[12 + MTU + 16];
+} vs, as;
+static int rtcp_in, pli_in;
+// Incoming: audio RTP (the peer's SSRC is taken from its first packet) and the data channel.
+static srtp_rx_t a_rx;
+static uint32_t a_ssrc;
+static int a_have, a_pkts, a_lost, a_bad;
+static uint16_t a_seq;
+static webrtc_audio_cb on_audio;
+static webrtc_text_cb on_text;
+static uint8_t *dtls_in;                           // a DTLS datagram waiting for mbedtls_ssl_read (rx task)
+static int dtls_in_n;
+static uint8_t *app;                               // decrypted DTLS application data (an SCTP packet), PSRAM
+#define APP_SIZE 4096
+static char *mbox;                                 // a text message for the channel, handed to the rx task
+static volatile int mbox_n;
+#define MBOX_SIZE 1024
+
+static void rnd_str(char *s, int n)
+{
+    static const char a[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+    for (int i = 0; i < n; i++) s[i] = a[esp_random() % 62];
+    s[n] = 0;
+}
+
+static psa_key_id_t hmac_key(const char *k)
+{
+    psa_key_attributes_t a = PSA_KEY_ATTRIBUTES_INIT;
+    psa_key_id_t id = 0;
+    psa_set_key_type(&a, PSA_KEY_TYPE_HMAC);
+    psa_set_key_bits(&a, strlen(k) * 8);
+    psa_set_key_usage_flags(&a, PSA_KEY_USAGE_SIGN_MESSAGE | PSA_KEY_USAGE_VERIFY_MESSAGE);
+    psa_set_key_algorithm(&a, PSA_ALG_HMAC(PSA_ALG_SHA_1));
+    psa_import_key(&a, (const uint8_t *)k, strlen(k), &id);
+    return id;
+}
+
+int webrtc_init(void)
+{
+    if (fp_hex[0]) return 0;
+    if (psa_crypto_init() != PSA_SUCCESS) return -1;
+    psa_key_attributes_t a = PSA_KEY_ATTRIBUTES_INIT;
+    psa_key_id_t key;
+    psa_set_key_type(&a, PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_SECP_R1));
+    psa_set_key_bits(&a, 256);
+    psa_set_key_usage_flags(&a, PSA_KEY_USAGE_SIGN_HASH | PSA_KEY_USAGE_SIGN_MESSAGE);
+    // Any hash: the DTLS cipher suite picks SHA-256 or SHA-384 for CertificateVerify (OpenAI's gives SHA-384).
+    psa_set_key_algorithm(&a, PSA_ALG_ECDSA(PSA_ALG_ANY_HASH));
+    if (psa_generate_key(&a, &key) != PSA_SUCCESS) return -2;
+    mbedtls_pk_init(&pk);
+    if (mbedtls_pk_wrap_psa(&pk, key)) return -3;
+    mbedtls_x509write_cert w;
+    mbedtls_x509write_crt_init(&w);
+    uint8_t serial[8];
+    esp_fill_random(serial, sizeof serial);
+    serial[0] &= 0x7f;
+    mbedtls_x509write_crt_set_version(&w, MBEDTLS_X509_CRT_VERSION_3);
+    mbedtls_x509write_crt_set_md_alg(&w, MBEDTLS_MD_SHA256);
+    mbedtls_x509write_crt_set_subject_key(&w, &pk);
+    mbedtls_x509write_crt_set_issuer_key(&w, &pk);
+    int e = mbedtls_x509write_crt_set_subject_name(&w, "CN=cores3") || mbedtls_x509write_crt_set_issuer_name(&w, "CN=cores3")
+            || mbedtls_x509write_crt_set_serial_raw(&w, serial, sizeof serial)
+            || mbedtls_x509write_crt_set_validity(&w, "20250101000000", "20450101000000");
+    static EXT_RAM_BSS_ATTR uint8_t der[600];
+    int n = e ? -1 : mbedtls_x509write_crt_der(&w, der, sizeof der);
+    mbedtls_x509write_crt_free(&w);
+    if (n <= 0) return -4;
+    mbedtls_x509_crt_init(&crt);
+    if (mbedtls_x509_crt_parse_der(&crt, der + sizeof der - n, n)) return -5;
+    uint8_t h[32];
+    size_t hl;
+    psa_hash_compute(PSA_ALG_SHA_256, der + sizeof der - n, n, h, sizeof h, &hl);
+    for (int i = 0; i < 32; i++) sprintf(fp_hex + 3 * i, "%02X%s", h[i], i < 31 ? ":" : "");
+    return 0;
+}
+
+// --- STUN (RFC 5389) for ICE (RFC 8445) ---
+
+static uint32_t crc32(const uint8_t *p, int n)
+{
+    uint32_t c = 0xffffffff;
+    while (n--) {
+        c ^= *p++;
+        for (int k = 0; k < 8; k++) c = c >> 1 ^ (0xedb88320 & -(c & 1));
+    }
+    return ~c;
+}
+
+static void put16(uint8_t *p, int v) { p[0] = v >> 8; p[1] = v; }
+static void put32(uint8_t *p, uint32_t v) { p[0] = v >> 24; p[1] = v >> 16; p[2] = v >> 8; p[3] = v; }
+static uint32_t get32(const uint8_t *p) { return (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
+
+static int attr(uint8_t *b, int n, int type, const void *v, int len)
+{
+    put16(b + n, type);
+    put16(b + n + 2, len);
+    memcpy(b + n + 4, v, len);
+    int pad = (4 - len % 4) % 4;
+    memset(b + n + 4 + len, 0, pad);
+    return n + 4 + len + pad;
+}
+
+// Appends MESSAGE-INTEGRITY (key) and FINGERPRINT; the length field counts each as it is computed.
+static int seal(uint8_t *b, int n, psa_key_id_t key)
+{
+    uint8_t mac[20];
+    size_t ml;
+    put16(b + 2, n - 20 + 24);
+    psa_mac_compute(key, PSA_ALG_HMAC(PSA_ALG_SHA_1), b, n, mac, sizeof mac, &ml);
+    n = attr(b, n, 0x0008, mac, 20);
+    put16(b + 2, n - 20 + 8);
+    uint8_t f[4];
+    put32(f, crc32(b, n) ^ 0x5354554e);
+    return attr(b, n, 0x8028, f, 4);
+}
+
+// Checks MESSAGE-INTEGRITY with key. Returns 1 when it matches.
+static int stun_ok(const uint8_t *b, int n, psa_key_id_t key)
+{
+    for (int i = 20; i + 4 <= n;) {
+        int t = b[i] << 8 | b[i + 1], l = b[i + 2] << 8 | b[i + 3];
+        if (t == 0x0008 && l == 20 && i + 24 <= n) {
+            uint8_t c[20 + 512];
+            if (i > (int)sizeof c) return 0;
+            memcpy(c, b, i);
+            put16(c + 2, i - 20 + 24);
+            return psa_mac_verify(key, PSA_ALG_HMAC(PSA_ALG_SHA_1), c, i, b + i + 4, 20) == PSA_SUCCESS;
+        }
+        i += 4 + l + (4 - l % 4) % 4;
+    }
+    return 0;
+}
+
+static void stun_request(const struct sockaddr_in *to, uint8_t id0, int nominate)
+{
+    uint8_t b[200], v[8];
+    int n = 20;
+    put16(b, 0x0001);
+    put32(b + 4, COOKIE);
+    esp_fill_random(b + 8, 12);
+    b[8] = id0;                                       // which candidate this check is for: its index, 0xfe the
+    if (id0 == 0xfe) b[9] = (uint8_t)(to - cand);     // nomination (then the index follows), 0xff consent to peer
+    char user[200];
+    int ul = snprintf(user, sizeof user, "%s:%s", rufrag, lufrag);
+    n = attr(b, n, 0x0006, user, ul);
+    put32(v, (110u << 24) | (65535u << 8) | 255);    // PRIORITY of a peer-reflexive candidate
+    n = attr(b, n, 0x0024, v, 4);
+    n = attr(b, n, 0x802A, tiebreak, 8);             // ICE-CONTROLLING
+    if (nominate) n = attr(b, n, 0x0025, NULL, 0);    // USE-CANDIDATE
+    n = seal(b, n, k_rpwd);
+    sendto(sock, b, n, 0, (const struct sockaddr *)to, sizeof *to);
+}
+
+// Answers a binding request from the peer, or takes note of a success response. Returns the candidate index
+// of a valid success response, else -1.
+static int stun_in(uint8_t *b, int n, const struct sockaddr_in *from)
+{
+    if (n < 20 || get32(b + 4) != COOKIE) return -1;
+    int type = b[0] << 8 | b[1];
+    if (type == 0x0001 && stun_ok(b, n, k_lpwd)) {
+        uint8_t r[100], x[8];
+        int m = 20;
+        put16(r, 0x0101);
+        memcpy(r + 4, b + 4, 16);
+        x[0] = 0; x[1] = 1;
+        put16(x + 2, ntohs(from->sin_port) ^ (COOKIE >> 16));
+        put32(x + 4, ntohl(from->sin_addr.s_addr) ^ COOKIE);
+        m = attr(r, m, 0x0020, x, 8);
+        m = seal(r, m, k_lpwd);
+        sendto(sock, r, m, 0, (const struct sockaddr *)from, sizeof *from);
+    } else if (type == 0x0101 && stun_ok(b, n, k_rpwd)) {
+        int i = b[8], k = i == 0xfe ? b[9] : i;         // our transaction id starts with the candidate index
+        const struct sockaddr_in *c = i == 0xff ? &peer : k < ncand ? &cand[k] : NULL;
+        if (!c || c->sin_addr.s_addr != from->sin_addr.s_addr || c->sin_port != from->sin_port) return -1;
+        last_ok = esp_timer_get_time();
+        return i;
+    }
+    return -1;
+}
+
+// --- Signalling ---
+
+static int http_post(const char *host, int port, const char *path, const char *body, char *out, int size)
+{
+    struct addrinfo hint = { .ai_family = AF_INET, .ai_socktype = SOCK_STREAM }, *ai;
+    char ps[8];
+    snprintf(ps, sizeof ps, "%d", port);
+    if (getaddrinfo(host, ps, &hint, &ai) || !ai) return -1;
+    int s = socket(AF_INET, SOCK_STREAM, 0);
+    struct timeval tv = { .tv_sec = 10 };
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+    setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+    int e = connect(s, ai->ai_addr, ai->ai_addrlen);
+    freeaddrinfo(ai);
+    if (e) { close(s); return -1; }
+    int hl = snprintf(out, size, "POST %s HTTP/1.1\r\nHost: %s:%d\r\nContent-Type: application/sdp\r\n"
+                      "Content-Length: %d\r\nConnection: close\r\n\r\n", path, host, port, (int)strlen(body));
+    if (send(s, out, hl, 0) != hl || send(s, body, strlen(body), 0) != (int)strlen(body)) { close(s); return -1; }
+    int n = 0, r;
+    int64_t end = esp_timer_get_time() + 15000000;    // the whole answer within 15 s, however it trickles in
+    while (n < size - 1 && esp_timer_get_time() < end && (r = recv(s, out + n, size - 1 - n, 0)) > 0) n += r;
+    close(s);
+    out[n] = 0;
+    int status = 0;
+    sscanf(out, "HTTP/1.%*d %d", &status);
+    char *b = strstr(out, "\r\n\r\n");
+    if (!b) return -1;
+    memmove(out, b + 4, strlen(b + 4) + 1);
+    return status;
+}
+
+// HTTPS POST of the offer to the Worker, its certificate checked against the CA bundle; the token names the
+// robot. 15 s in all. Returns the HTTP status (the answer in out), or -1.
+static int https_post(const char *url, const char *token, const char *body, char *out, int size)
+{
+    esp_http_client_config_t c = { .url = url, .method = HTTP_METHOD_POST, .timeout_ms = 15000,
+                                   .crt_bundle_attach = esp_crt_bundle_attach, .disable_auto_redirect = true,
+                                   .buffer_size = 1536, .buffer_size_tx = 1024 };
+    esp_http_client_handle_t h = esp_http_client_init(&c);
+    if (!h) return -1;
+    esp_http_client_set_header(h, "Content-Type", "application/sdp");
+    esp_http_client_set_header(h, "X-Robot-Token", token);
+    int len = strlen(body), n = 0, st = -1;
+    if (!cancel && esp_http_client_open(h, len) == ESP_OK && esp_http_client_write(h, body, len) == len) {
+        int hl = esp_http_client_fetch_headers(h);
+        if (hl >= 0 || esp_http_client_is_chunked_response(h)) {
+            st = esp_http_client_get_status_code(h);
+            int64_t end = esp_timer_get_time() + 15000000;
+            int r;
+            while (n < size - 1 && !cancel && esp_timer_get_time() < end && (r = esp_http_client_read(h, out + n, size - 1 - n)) > 0)
+                n += r;
+        }
+    }
+    out[n] = 0;
+    esp_http_client_close(h);
+    esp_http_client_cleanup(h);
+    return st;
+}
+
+// The offer goes to url: https:// (the Worker; the token goes with it) or http://host:port/path (a peer on the
+// LAN for tests; no token, ever, over plain HTTP).
+static int post_offer(const char *url, const char *token, const char *body, char *out, int size)
+{
+    if (!strncmp(url, "https://", 8)) return token && token[0] ? https_post(url, token, body, out, size) : -1;
+    char host[64], path[128] = "/";
+    int port = 80;
+    if (sscanf(url, "http://%63[^:/]:%d%127s", host, &port, path) < 1 && sscanf(url, "http://%63[^:/]%127s", host, path) < 1)
+        return -1;
+    return http_post(host, port, path, body, out, size);
+}
+
+static int offer(char *o, int size, const char *ip, int port)
+{
+    const char *common =
+        "c=IN IP4 0.0.0.0\r\na=ice-ufrag:%s\r\na=ice-pwd:%s\r\na=fingerprint:sha-256 %s\r\na=setup:active\r\n"
+        "a=%s\r\na=rtcp-mux\r\na=candidate:1 1 udp 2130706431 %s %d typ host\r\na=end-of-candidates\r\n";
+    int n = snprintf(o, size, "v=0\r\no=- %lu 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0 1 2\r\n"
+                     "m=audio 9 UDP/TLS/RTP/SAVPF %d %d\r\na=mid:0\r\n", (unsigned long)esp_random(), PT_OPUS, PT_PCMU);
+    n += snprintf(o + n, size - n, common, lufrag, lpwd, fp_hex, "sendrecv", ip, port);   // OpenAI sets a sendonly audio inactive
+    n += snprintf(o + n, size - n, "a=rtpmap:%d opus/48000/2\r\na=fmtp:%d minptime=10;useinbandfec=1\r\n"
+                  "a=rtpmap:%d PCMU/8000\r\na=ssrc:%lu cname:cores3\r\n"
+                  "m=video 9 UDP/TLS/RTP/SAVPF %d\r\na=mid:1\r\n", PT_OPUS, PT_OPUS, PT_PCMU, (unsigned long)as.ssrc,
+                  PT_H264);
+    n += snprintf(o + n, size - n, common, lufrag, lpwd, fp_hex, "sendonly", ip, port);
+    n += snprintf(o + n, size - n, "a=rtcp-rsize\r\na=rtpmap:%d H264/90000\r\na=fmtp:%d level-asymmetry-allowed=1;"
+                  "packetization-mode=1;profile-level-id=42e01f\r\na=rtcp-fb:%d nack pli\r\na=ssrc:%lu cname:cores3\r\n",
+                  PT_H264, PT_H264, PT_H264, (unsigned long)vs.ssrc);
+    n += snprintf(o + n, size - n, "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=mid:2\r\n");
+    n += snprintf(o + n, size - n, common, lufrag, lpwd, fp_hex, "sendrecv", ip, port);
+    n += snprintf(o + n, size - n, "a=sctp-port:5000\r\na=max-message-size:65536\r\n");
+    return n < size ? 0 : -1;
+}
+
+// Reads what the board needs from the answer: ICE credentials, the DTLS fingerprint, IPv4 UDP candidates.
+static char ans_audio[40];                          // the answer's audio formats ("UDP/TLS/RTP/SAVPF 111 0")
+
+static int answer(char *sdp, char *why, int ws)
+{
+    ans_audio[0] = 0;
+    int setup_ok = 1, have_fp = 0;
+    ncand = 0;
+    rufrag[0] = rpwd[0] = 0;
+    for (char *l = strtok(sdp, "\r\n"); l; l = strtok(NULL, "\r\n")) {
+        if (!strncmp(l, "m=audio ", 8) && !ans_audio[0]) strlcpy(ans_audio, l + 8, sizeof ans_audio);
+        else if (!strncmp(l, "a=ice-ufrag:", 12) && !rufrag[0]) strlcpy(rufrag, l + 12, sizeof rufrag);
+        else if (!strncmp(l, "a=ice-pwd:", 10) && !rpwd[0]) strlcpy(rpwd, l + 10, sizeof rpwd);
+        else if (!strncasecmp(l, "a=fingerprint:sha-256 ", 22) && !have_fp) {
+            const char *p = l + 22;                    // exactly 32 hex pairs separated by ':'
+            if (strlen(p) != 95) return snprintf(why, ws, "fingerprint"), -1;
+            for (int i = 0; i < 32; i++, p += 3) {
+                if (!isxdigit((unsigned char)p[0]) || !isxdigit((unsigned char)p[1]) || (i < 31 && p[2] != ':'))
+                    return snprintf(why, ws, "fingerprint"), -1;
+                sscanf(p, "%2hhx", &rfp[i]);
+            }
+            have_fp = 1;
+        } else if (!strncmp(l, "a=setup:", 8)) setup_ok &= !strcmp(l + 8, "passive");
+        else if (!strncmp(l, "a=candidate:", 12) && ncand < MAX_CAND) {
+            char proto[8], ip[48], typ[16];
+            int comp, port;
+            unsigned long prio;
+            if (sscanf(l + 12, "%*s %d %7s %lu %47s %d typ %15s", &comp, proto, &prio, ip, &port, typ) == 6
+                && comp == 1 && !strcasecmp(proto, "udp") && inet_pton(AF_INET, ip, &cand[ncand].sin_addr) == 1) {
+                cand[ncand].sin_family = AF_INET;
+                cand[ncand].sin_port = htons(port);
+                ncand++;
+            }
+        }
+    }
+    if (!rufrag[0] || !rpwd[0] || !have_fp) return snprintf(why, ws, "no ice or fingerprint"), -1;
+    if (!setup_ok) return snprintf(why, ws, "setup not passive"), -1;
+    if (!ncand) return snprintf(why, ws, "no IPv4 UDP candidate"), -1;
+    return 0;
+}
+
+// --- DTLS over the same socket (RFC 7983 demux by first byte) ---
+
+static struct { int64_t start; uint32_t i, f; } timer;
+static void t_set(void *c, uint32_t i, uint32_t f) { timer.start = esp_timer_get_time(); timer.i = i; timer.f = f; }
+static int t_get(void *c)
+{
+    if (!timer.f) return -1;
+    int64_t ms = (esp_timer_get_time() - timer.start) / 1000;
+    return ms >= timer.f ? 2 : ms >= timer.i ? 1 : 0;
+}
+
+static int d_send(void *c, const unsigned char *b, size_t n)
+{
+    int r = sendto(sock, b, n, 0, (struct sockaddr *)&peer, sizeof peer);
+    return r < 0 ? MBEDTLS_ERR_SSL_WANT_WRITE : r;
+}
+
+// Waits for a datagram up to ms; answers STUN on the way. Returns its length, 0 on timeout.
+static int wait_pkt(uint8_t *b, int size, int ms, struct sockaddr_in *from)
+{
+    int64_t end = esp_timer_get_time() + ms * 1000LL;
+    for (;;) {
+        int64_t left = end - esp_timer_get_time();
+        if (left <= 0 || (cancel && connecting)) return 0;
+        if (left > 50000) left = 50000;              // to see a cancel soon
+        fd_set fs;
+        FD_ZERO(&fs);
+        FD_SET(sock, &fs);
+        struct timeval tv = { .tv_sec = left / 1000000, .tv_usec = left % 1000000 };
+        if (select(sock + 1, &fs, NULL, NULL, &tv) <= 0) continue;
+        socklen_t fl = sizeof *from;
+        int n = recvfrom(sock, b, size, 0, (struct sockaddr *)from, &fl);
+        if (n > 0) return n;
+    }
+}
+
+static int d_recv(void *c, unsigned char *b, size_t size, uint32_t ms)
+{
+    struct sockaddr_in from;
+    int64_t end = esp_timer_get_time() + (ms ? ms : 1000) * 1000LL;
+    for (;;) {
+        int left = (end - esp_timer_get_time()) / 1000;
+        int n = left > 0 ? wait_pkt(b, size, left, &from) : 0;
+        if (!n) return MBEDTLS_ERR_SSL_TIMEOUT;
+        if (b[0] < 4) stun_in(b, n, &from);
+        else if (b[0] >= 20 && b[0] < 64 && from.sin_addr.s_addr == peer.sin_addr.s_addr
+                 && from.sin_port == peer.sin_port) return n;
+    }
+}
+
+#ifdef CONFIG_MBEDTLS_DEBUG
+static void dbg(void *c, int level, const char *file, int line, const char *s)
+{
+    const char *f = strrchr(file, '/');
+    printf("D%d %s:%d %s", level, f ? f + 1 : file, line, s);
+}
+#endif
+
+// The peer's certificate is self-signed: the trust is its SHA-256 matching the answer's fingerprint. mbedTLS
+// runs with authmode optional (required wants a CA chain) and this callback ends the handshake on a mismatch.
+static int fp_ok;
+static int verify(void *c, mbedtls_x509_crt *x, int depth, uint32_t *flags)
+{
+    if (depth) { *flags = 0; return 0; }
+    uint8_t h[32];
+    size_t hl;
+    if (psa_hash_compute(PSA_ALG_SHA_256, x->raw.p, x->raw.len, h, sizeof h, &hl) || memcmp(h, rfp, 32))
+        return MBEDTLS_ERR_X509_FATAL_ERROR;
+    *flags = 0;
+    fp_ok = 1;
+    return 0;
+}
+
+// --- Media out ---
+
+static void rtp_send(struct stream *s, int marker, uint32_t ts, const uint8_t *a, int na, const uint8_t *b, int nb)
+{
+    uint8_t *p = s->buf;
+    p[0] = 0x80;
+    p[1] = marker << 7 | s->pt;
+    put16(p + 2, s->seq);
+    put32(p + 4, ts);
+    put32(p + 8, s->ssrc);
+    memcpy(p + 12, a, na);
+    if (nb) memcpy(p + 12 + na, b, nb);
+    int n = srtp_protect(&tx, p, 12 + na + nb, s->roc);
+    if (++s->seq == 0) s->roc++;
+    if (n > 0 && sendto(sock, p, n, 0, (struct sockaddr *)&peer, sizeof peer) == n) { s->pkts++; s->bytes += n; }
+}
+
+void webrtc_video(int64_t ts_us, const uint8_t *au, int len)
+{
+    if (sock < 0) return;
+    uint32_t ts = vs.ts0 + (uint32_t)(ts_us * 9 / 100);
+    const uint8_t *end = au + len, *p = au;
+    while (p + 3 <= end && !(p[0] == 0 && p[1] == 0 && p[2] == 1)) p++;
+    while (p + 3 <= end) {
+        const uint8_t *nal = p + 3, *q = nal;
+        while (q + 3 <= end && !(q[0] == 0 && q[1] == 0 && q[2] == 1)) q++;
+        const uint8_t *next = q + 3 <= end ? q : end;
+        const uint8_t *e = next;
+        while (e > nal && !e[-1]) e--;                 // the zero of a 4-byte start code is not part of the NAL
+        int n = e - nal, last = next == end;
+        if (n <= 0) { p = next; continue; }
+        if (n <= MTU) rtp_send(&vs, last, ts, nal, n, NULL, 0);
+        else {                                         // FU-A (RFC 6184 5.8)
+            uint8_t fu[2] = { (nal[0] & 0xe0) | 28, nal[0] & 0x1f };
+            const uint8_t *d = nal + 1;
+            int left = n - 1;
+            fu[1] |= 0x80;
+            while (left > 0) {
+                int k = left > MTU - 2 ? MTU - 2 : left;
+                if (k == left) fu[1] |= 0x40;
+                rtp_send(&vs, last && k == left, ts, fu, 2, d, k);
+                fu[1] &= ~0x80;
+                d += k;
+                left -= k;
+            }
+        }
+        p = next;
+    }
+}
+
+void webrtc_audio(const uint8_t *ulaw, int n)
+{
+    if (sock < 0) return;
+    rtp_send(&as, 0, as.ts0, ulaw, n, NULL, 0);
+    as.ts0 += n;
+}
+
+void webrtc_sinks(webrtc_audio_cb audio, webrtc_text_cb text)
+{
+    on_audio = audio;
+    on_text = text;
+}
+
+int webrtc_send_text(const char *s)
+{
+    int n = strlen(s);
+    if (sock < 0 || !mbox || n >= MBOX_SIZE) return -1;
+    for (int i = 0; mbox_n && i < 20; i++) vTaskDelay(pdMS_TO_TICKS(10));   // the rx task takes it within 20 ms
+    if (mbox_n) return -1;
+    memcpy(mbox, s, n);
+    __atomic_store_n(&mbox_n, n ? n : -1, __ATOMIC_RELEASE);   // the text is in place before the rx task sees it
+    return 0;
+}
+
+int webrtc_channel_open(void) { return sctp_open(); }
+
+int webrtc_want_key(void)
+{
+    if (!want_key) return 0;
+    want_key = 0;
+    return 1;
+}
+
+static void rtcp_in_pkt(uint8_t *b, int n)
+{
+    if ((n = srtcp_unprotect(&rx, b, n)) < 0) return;
+    uint32_t idx = get32(b + n) & 0x7fffffff;          // SRTCP index: only ever forward, so a replay is dropped
+    if (rtcp_have && (int32_t)(idx - rtcp_idx) <= 0) return;
+    rtcp_have = 1;
+    rtcp_idx = idx;
+    rtcp_in++;
+    for (int i = 0; i + 4 <= n;) {
+        int pt = b[i + 1], fmt = b[i] & 31, len = 4 * ((b[i + 2] << 8 | b[i + 3]) + 1);
+        if (pt == 206 && (fmt == 1 || fmt == 4)) { want_key = 1; pli_in++; }
+        i += len;
+    }
+}
+
+// One RTP packet from the peer: the audio it sends back (PCMU), to the audio sink.
+static void rtp_in(uint8_t *b, int n)
+{
+    const int pt = n >= 12 ? b[1] & 0x7f : -1;
+    if (pt != PT_PCMU && pt != PT_OPUS) return;
+    uint32_t ssrc = get32(b + 8);
+    int same = a_have && ssrc == a_ssrc;
+    srtp_rx_t st = same ? a_rx : (srtp_rx_t){ 0 };     // a new stream starts its state again, but only once a
+    if ((n = srtp_unprotect(&rx, &st, b, n)) < 0) { a_bad++; return; }   // packet of it has authenticated
+    uint16_t seq = b[2] << 8 | b[3];
+    if (same) {
+        int16_t d = seq - a_seq;
+        if (d <= 0) return;                           // late or repeated: already past it
+        a_lost += d - 1;
+    }
+    a_rx = st;
+    a_have = 1;
+    a_ssrc = ssrc;
+    a_seq = seq;
+    int h = 12 + 4 * (b[0] & 15);
+    if ((b[0] & 0x10) && h + 4 <= n) h += 4 + 4 * (b[h + 2] << 8 | b[h + 3]);
+    if (b[0] & 0x20) n -= b[n - 1];                   // padding
+    a_pkts++;
+    if (n > h && on_audio) on_audio(b + h, n - h, pt == PT_OPUS);
+}
+
+// DTLS reads from the datagram rx_loop received (after the handshake, the rx task owns the DTLS context).
+static int d_pending(void *c, unsigned char *b, size_t size)
+{
+    if (!dtls_in_n) return MBEDTLS_ERR_SSL_WANT_READ;
+    int n = dtls_in_n < (int)size ? dtls_in_n : (int)size;
+    memcpy(b, dtls_in, n);
+    dtls_in_n = 0;
+    return n;
+}
+
+static int sctp_out(const uint8_t *p, int n)
+{
+    int r = mbedtls_ssl_write(&ssl, p, n);
+    return r == n ? 0 : -1;
+}
+
+static void sctp_msg(const uint8_t *m, int n, int binary)
+{
+    if (!binary && on_text) on_text((const char *)m, n);
+}
+
+static void dtls_rx(uint8_t *b, int n)
+{
+    dtls_in = b;
+    dtls_in_n = n;
+    int r;
+    while ((r = mbedtls_ssl_read(&ssl, app, APP_SIZE)) > 0) sctp_input(app, r);
+    dtls_in_n = 0;
+}
+
+static void rx_loop(void *arg)
+{
+    static EXT_RAM_BSS_ATTR uint8_t b[1500];
+    int64_t next_check = 0;
+    mbedtls_ssl_set_bio(&ssl, NULL, d_send, d_pending, NULL);
+    sctp_start("oai-events", sctp_out, sctp_msg);
+    while (rx_run) {
+        struct sockaddr_in from;
+        int n = wait_pkt(b, sizeof b, 20, &from);
+        int from_peer = n > 0 && from.sin_addr.s_addr == peer.sin_addr.s_addr && from.sin_port == peer.sin_port;
+        if (n > 0 && b[0] < 4) stun_in(b, n, &from);          // checked by its message integrity
+        else if (!from_peer) ;                                // the rest only from the selected pair
+        else if (b[0] >= 20 && b[0] < 64) dtls_rx(b, n);
+        else if (b[0] >= 128 && b[0] < 192 && b[1] >= 192 && b[1] <= 223) rtcp_in_pkt(b, n);
+        else if (b[0] >= 128 && b[0] < 192) rtp_in(b, n);
+        int mn = __atomic_load_n(&mbox_n, __ATOMIC_ACQUIRE);
+        if (mn) {
+            sctp_send(mbox, mn < 0 ? 0 : mn);     // dropped if the channel is not open (callers check)
+            mbox_n = 0;
+        }
+        sctp_tick();
+        if (esp_timer_get_time() > next_check) {        // consent freshness (RFC 7675)
+            stun_request(&peer, 0xff, 1);
+            next_check = esp_timer_get_time() + 2000000;
+        }
+    }
+    sctp_stop();                                       // ABORT to the peer, while the rx task still owns DTLS
+    rx_task = NULL;
+    vTaskDelete(NULL);
+}
+
+int webrtc_stack_free(void) { TaskHandle_t t = rx_task; return t ? (int)uxTaskGetStackHighWaterMark(t) : -1; }
+
+int webrtc_stats(char *line, int size)
+{
+    int alive = esp_timer_get_time() - last_ok < 30000000;     // consent expires after 30 s (RFC 7675)
+    int n = snprintf(line, size, "video=%d pkt %lld B audio=%d pkt rtcp=%d pli=%d peer=%s in_audio=%d lost=%d bad=%d ",
+                     vs.pkts, vs.bytes, as.pkts, rtcp_in, pli_in, alive ? "alive" : "silent", a_pkts, a_lost, a_bad);
+    if (n < size) sctp_stats(line + n, size - n);
+    return alive ? 0 : -1;
+}
+
+void webrtc_close(void)
+{
+    rx_run = 0;
+    while (rx_task) vTaskDelay(pdMS_TO_TICKS(20));
+    if (sock >= 0) {
+        mbedtls_ssl_close_notify(&ssl);
+        close(sock);
+        sock = -1;
+    }
+    mbedtls_ssl_free(&ssl);
+    mbedtls_ssl_config_free(&conf);
+    srtp_free(&tx);
+    srtp_free(&rx);
+    heap_caps_free(app);
+    heap_caps_free(mbox);
+    app = NULL;
+    mbox = NULL;
+    mbox_n = 0;
+    psa_destroy_key(k_lpwd);
+    psa_destroy_key(k_rpwd);
+    k_lpwd = k_rpwd = 0;
+}
+
+static volatile int step_done;
+int webrtc_step(void) { return step_done; }
+void webrtc_cancel(int on) { cancel = on; }
+
+static int connect_steps(const char *url, const char *token, char *why, int ws);
+
+int webrtc_connect(const char *url, const char *token, char *why, int ws)
+{
+    connecting = 1;
+    const int ret = connect_steps(url, token, why, ws);
+    connecting = 0;
+    return ret;
+}
+
+static int connect_steps(const char *url, const char *token, char *why, int ws)
+{
+    step_done = 0;
+    int ret = -1;
+    char *buf = NULL;
+    snprintf(why, ws, "ok");
+    if (webrtc_init()) return snprintf(why, ws, "identity"), -1;
+    webrtc_close();
+    memset(&vs, 0, sizeof vs);
+    memset(&as, 0, sizeof as);
+    vs.ssrc = esp_random(); vs.ts0 = esp_random(); vs.seq = esp_random(); vs.pt = PT_H264;
+    as.ssrc = esp_random(); as.ts0 = esp_random(); as.seq = esp_random(); as.pt = PT_PCMU;
+    rtcp_in = pli_in = want_key = 0;
+    memset(&a_rx, 0, sizeof a_rx);
+    a_have = a_pkts = a_lost = a_bad = 0;
+    rtcp_have = 0;
+    app = heap_caps_malloc(APP_SIZE, MALLOC_CAP_SPIRAM);
+    mbox = heap_caps_malloc(MBOX_SIZE, MALLOC_CAP_SPIRAM);
+    if (!app || !mbox) { snprintf(why, ws, "memory"); goto fail; }
+    rnd_str(lufrag, 8);
+    rnd_str(lpwd, 24);
+    esp_fill_random(tiebreak, sizeof tiebreak);
+
+    esp_netif_ip_info_t ip;
+    esp_netif_t *nif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+    if (!nif || esp_netif_get_ip_info(nif, &ip) || !ip.ip.addr) return snprintf(why, ws, "no ip"), -1;
+    sock = socket(AF_INET, SOCK_DGRAM, 0);
+    struct sockaddr_in me = { .sin_family = AF_INET };
+    socklen_t ml = sizeof me;
+    if (sock < 0 || bind(sock, (struct sockaddr *)&me, sizeof me) || getsockname(sock, (struct sockaddr *)&me, &ml)) {
+        snprintf(why, ws, "socket");
+        goto fail;
+    }
+    char ips[16];
+    esp_ip4addr_ntoa(&ip.ip, ips, sizeof ips);
+
+    buf = heap_caps_malloc(8192, MALLOC_CAP_SPIRAM);   // the answer (5 KB) and the offer (3 KB)
+    ret = -2;
+    if (!buf || offer(buf + 5120, 3072, ips, ntohs(me.sin_port))) { snprintf(why, ws, "offer"); goto fail; }
+    int st = post_offer(url, token, buf + 5120, buf, 5120);
+    if (cancel) goto cancelled;
+    if (st != 200 && st != 201) { snprintf(why, ws, "http %d", st); goto fail; }
+    step_done = 1;
+    ret = -3;
+    if (answer(buf, why, ws)) goto fail;
+    k_lpwd = hmac_key(lpwd);
+    k_rpwd = hmac_key(rpwd);
+
+    // ICE: check every candidate; the first that answers is nominated alone (USE-CANDIDATE), so both ends use
+    // the same pair (a peer with several addresses would otherwise pick another nominated one).
+    ret = -4;
+    int64_t end = esp_timer_get_time() + 5000000, next = 0;
+    int got = -1, nominated = 0;
+    while (!nominated && !cancel && esp_timer_get_time() < end) {
+        if (esp_timer_get_time() >= next) {
+            if (got < 0) for (int i = 0; i < ncand; i++) stun_request(&cand[i], i, 0);
+            else stun_request(&cand[got], 0xfe, 1);
+            next = esp_timer_get_time() + 100000;
+        }
+        struct sockaddr_in from;
+        int n = wait_pkt((uint8_t *)buf, 1500, 20, &from);
+        if (n > 0 && buf[0] < 4) {
+            int i = stun_in((uint8_t *)buf, n, &from);
+            if (got < 0 && i >= 0 && i < ncand) { got = i; next = 0; }
+            else if (got >= 0 && i == 0xfe) nominated = 1;
+        }
+    }
+    if (cancel) goto cancelled;
+    if (got < 0) { snprintf(why, ws, "no candidate answered (%d tried)", ncand); goto fail; }
+    if (!nominated) { snprintf(why, ws, "nomination not answered"); goto fail; }
+    peer = cand[got];
+
+    step_done = 2;
+    ret = -5;                                        // DTLS client
+    mbedtls_ssl_init(&ssl);
+    mbedtls_ssl_config_init(&conf);
+    static const mbedtls_ssl_srtp_profile prof[] = { MBEDTLS_TLS_SRTP_AES128_CM_HMAC_SHA1_80, MBEDTLS_TLS_SRTP_UNSET };
+    // Only ECDHE (forward secrecy) with AES-GCM: what WebRTC peers offer, and nothing weaker to fall back to.
+    static const int suites[] = { MBEDTLS_TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256, MBEDTLS_TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
+                                  MBEDTLS_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256, MBEDTLS_TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384, 0 };
+    int e = mbedtls_ssl_config_defaults(&conf, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_DATAGRAM, MBEDTLS_SSL_PRESET_DEFAULT);
+#ifdef CONFIG_MBEDTLS_DEBUG
+    mbedtls_ssl_conf_dbg(&conf, dbg, NULL);
+    mbedtls_debug_set_threshold(2);
+#endif
+    if (!e) {
+        mbedtls_ssl_conf_authmode(&conf, MBEDTLS_SSL_VERIFY_OPTIONAL);
+        mbedtls_ssl_conf_verify(&conf, verify, NULL);
+        mbedtls_ssl_conf_handshake_timeout(&conf, 250, 8000);
+        mbedtls_ssl_conf_ciphersuites(&conf, suites);
+        e = mbedtls_ssl_conf_own_cert(&conf, &crt, &pk) || mbedtls_ssl_conf_dtls_srtp_protection_profiles(&conf, prof)
+            || mbedtls_ssl_setup(&ssl, &conf) || mbedtls_ssl_set_hostname(&ssl, NULL);
+    }
+    if (e) { snprintf(why, ws, "dtls setup -0x%x", -e); goto fail; }
+    mbedtls_ssl_set_bio(&ssl, NULL, d_send, NULL, d_recv);
+    mbedtls_ssl_set_timer_cb(&ssl, NULL, t_set, t_get);
+    mbedtls_ssl_set_mtu(&ssl, MTU);
+    int64_t t0 = esp_timer_get_time();
+    fp_ok = 0;
+    while ((e = mbedtls_ssl_handshake(&ssl)) == MBEDTLS_ERR_SSL_WANT_READ || e == MBEDTLS_ERR_SSL_WANT_WRITE
+           || e == MBEDTLS_ERR_SSL_TIMEOUT) {
+        if (cancel || esp_timer_get_time() - t0 > 10000000) break;
+    }
+    if (cancel) goto cancelled;
+    if (e) { snprintf(why, ws, "dtls -0x%x", -e); goto fail; }
+    if (!fp_ok || mbedtls_ssl_get_verify_result(&ssl)) { snprintf(why, ws, "dtls fingerprint"); goto fail; }
+
+    step_done = 3;
+    ret = -6;                                        // SRTP keys (RFC 5764 4.2): client key, server key, salts
+    mbedtls_dtls_srtp_info si;
+    mbedtls_ssl_get_dtls_srtp_negotiation_result(&ssl, &si);
+    uint8_t km[60];
+    if (si.MBEDTLS_PRIVATE(chosen_dtls_srtp_profile) != MBEDTLS_TLS_SRTP_AES128_CM_HMAC_SHA1_80
+        || mbedtls_ssl_export_keying_material(&ssl, km, sizeof km, "EXTRACTOR-dtls_srtp", 19, NULL, 0, 0)
+        || srtp_init(&tx, km, km + 32) || srtp_init(&rx, km + 16, km + 46)) {
+        memset(km, 0, sizeof km);
+        snprintf(why, ws, "srtp");
+        goto fail;
+    }
+    memset(km, 0, sizeof km);
+    snprintf(why, ws, "peer %s:%d dtls %d ms, audio %s", inet_ntoa(peer.sin_addr), ntohs(peer.sin_port),
+             (int)((esp_timer_get_time() - t0) / 1000), ans_audio);
+    heap_caps_free(buf);
+    buf = NULL;
+    last_ok = esp_timer_get_time();
+    rx_run = 1;
+    if (xTaskCreatePinnedToCore(rx_loop, "rtc_rx", 5120, NULL, 4, &rx_task, 0) != pdPASS) {
+        rx_run = 0;
+        rx_task = NULL;
+        snprintf(why, ws, "rx task");
+        ret = -1;
+        goto fail;
+    }
+    return 0;
+cancelled:
+    snprintf(why, ws, "cancelled");
+    ret = -7;
+fail:
+    heap_caps_free(buf);
+    webrtc_close();
+    return ret;
+}
