@@ -39,8 +39,8 @@ void video_stats(char *text, size_t size);
 // GET /video/frame: the last frame as the encoder rebuilt it (VIDEO_W x VIDEO_H, I420, no header).
 esp_err_t video_frame_get(httpd_req_t *req);
 
-// For the screen: the last frame sent, w x h RGB565 in the screen's byte order, into dst. False when there is
-// none yet. A new copy is made once this one is read: video_preview_count() changes with it.
+// For the screen: the last frame sent, mirrored (a selfie), w x h RGB565 in the screen's byte order, into dst.
+// False when there is none yet. video_preview_count() changes with each new frame.
 bool video_preview(uint16_t *dst, int w, int h);
 unsigned video_preview_count(void);
 

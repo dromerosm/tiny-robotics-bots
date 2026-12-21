@@ -42,7 +42,6 @@ static int64_t window;
 // A copy of the last frame encoded (I420), for the screen and GET /video/frame.
 static uint8_t *preview;
 static volatile unsigned preview_n;
-static volatile bool preview_wanted = true; // the screen has read the last copy: make another
 static SemaphoreHandle_t preview_lock;
 
 // Encoder memory, internal RAM first: the persistent state (1), scratch (2) and the frame (4). Taken once at
@@ -186,11 +185,11 @@ static void run(void)
         }
         sent_n++;
         // enc.yuv now holds the frame as the decoder will see it.
-        // Only once the screen has read the last one (5 or 10 a second, none on Info): 72 KB a copy.
-        if (preview_wanted && xSemaphoreTake(preview_lock, 0) == pdTRUE) { // busy: skip this one
+        // Every frame (about 0.6 MB/s of PSRAM): a copy only on the screen's request saved that, but a lost
+        // request froze the preview (2026-12-21). Copied each time, a missed one is made up by the next.
+        if (xSemaphoreTake(preview_lock, 0) == pdTRUE) { // busy: skip this one
             memcpy(preview, enc.yuv, VIDEO_W * VIDEO_H * 3 / 2);
             preview_n++;
-            preview_wanted = false;
             xSemaphoreGive(preview_lock);
         }
     }
@@ -301,7 +300,6 @@ esp_err_t video_frame_get(httpd_req_t *req)
     httpd_resp_set_type(req, "application/octet-stream");
     xSemaphoreTake(preview_lock, portMAX_DELAY);
     const esp_err_t err = httpd_resp_send(req, (const char *)preview, VIDEO_W * VIDEO_H * 3 / 2);
-    preview_wanted = true;
     xSemaphoreGive(preview_lock);
     return err;
 }
@@ -346,7 +344,7 @@ bool video_preview(uint16_t *dst, int w, int h)
     for (int j = 0; j < h; j++) {
         const int sy = j * VIDEO_H / h;
         for (int i = 0; i < w; i++) {
-            const int sx = i * VIDEO_W / w;
+            const int sx = VIDEO_W - 1 - i * VIDEO_W / w; // mirrored, as a selfie (what is sent is not)
             const int c = (py[sy * VIDEO_W + sx] - 16) * 298;
             const int k = (sy / 2) * (VIDEO_W / 2) + sx / 2, d = pu[k] - 128, e = pv[k] - 128;
             int r = (c + 409 * e + 128) >> 8, g = (c - 100 * d - 208 * e + 128) >> 8, b = (c + 516 * d + 128) >> 8;
@@ -357,7 +355,6 @@ bool video_preview(uint16_t *dst, int w, int h)
             dst[j * w + i] = (uint16_t)(v >> 8 | v << 8);
         }
     }
-    preview_wanted = true;
     xSemaphoreGive(preview_lock);
     return true;
 }

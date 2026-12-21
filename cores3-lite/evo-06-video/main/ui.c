@@ -557,6 +557,9 @@ static unsigned pip_count;
 
 static void pip_draw(void)
 {
+    // The count before the read: a copy made during the read shows as new, so it is drawn next time. Taken
+    // after, it would be marked as drawn, and video.c makes no copy until the screen reads again: frozen.
+    pip_count = video_preview_count();
     if (video_preview(pip, PIP_W, PIP_H)) {
         gfx_image(PIP_X, PIP_Y, PIP_W, PIP_H, pip);
     } else {
@@ -565,7 +568,6 @@ static void pip_draw(void)
     }
     gfx_round_corners(PIP_X, PIP_Y, PIP_W, PIP_H, 10, BG);
     gfx_disc(PIP_X + PIP_W - 10, PIP_Y + 10, 4.5f, RED, 255);
-    pip_count = video_preview_count();
 }
 
 // End, Camera, Mute, Info: the same four, in the same places, in a talk and in standby.
@@ -1076,6 +1078,7 @@ static void check_close(void)
 
 static void chk_camera(void)
 {
+    chk_count = video_preview_count(); // before the read, as in pip_draw()
     if (chk_px && video_preview(chk_px, CHK_W, CHK_H)) {
         gfx_image(CHK_X, CHK_Y, CHK_W, CHK_H, chk_px);
     } else {
@@ -1083,7 +1086,6 @@ static void chk_camera(void)
         gfx_icon(CHK_X + (CHK_W - 24) / 2, CHK_Y + (CHK_H - 24) / 2, &icon_cam, GRAY);
     }
     gfx_round_corners(CHK_X, CHK_Y, CHK_W, CHK_H, 12, BG);
-    chk_count = video_preview_count();
 }
 
 // A level, 0..100, as a bar under its label.
