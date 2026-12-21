@@ -1,4 +1,5 @@
 // tr_ota_parts: see include/tr_ota_parts.h.
+#include "esp_attr.h"
 #include "tr_ota_parts.h"
 
 #include <string.h>
@@ -82,7 +83,9 @@ const char *tr_ota_write_image(httpd_req_t *req, bool unwatch_idle0, const char 
     ESP_LOGI(TAG, "update: receiving %d bytes into %s", (int)req->content_len, slot->label);
     TaskHandle_t idle0 = unwatch_idle0 ? xTaskGetIdleTaskHandleForCore(0) : NULL;
     const bool unwatched = idle0 && esp_task_wdt_delete(idle0) == ESP_OK;
-    static char buf[4096]; // one server task, so one update at a time
+    // One server task, so one update at a time. In PSRAM when the project allows it:
+    // esp_ota_write() copies it through internal RAM to the flash.
+    static EXT_RAM_BSS_ATTR char buf[4096];
     int left = req->content_len, timeouts = 0;
     const char *problem = NULL;
     while (left > 0 && !problem) {

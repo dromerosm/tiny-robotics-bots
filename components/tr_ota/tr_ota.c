@@ -157,7 +157,7 @@ static esp_err_t log_handler(httpd_req_t *req)
         return ESP_OK;
     }
 #endif
-    static char copy[LOG_SIZE];
+    static EXT_RAM_BSS_ATTR char copy[LOG_SIZE];
     portENTER_CRITICAL(&ring_lock);
     const uint32_t used = ring.used, start = (ring.head + LOG_SIZE - used) % LOG_SIZE;
     for (uint32_t i = 0; i < used; i++) {
@@ -261,7 +261,7 @@ static const network_t *strongest_network(int *rssi)
         return NULL;
     }
     uint16_t found = 20;
-    static wifi_ap_record_t aps[20];
+    static EXT_RAM_BSS_ATTR wifi_ap_record_t aps[20];
     esp_wifi_scan_get_ap_records(&found, aps);
 
     const network_t *best = NULL;
@@ -416,7 +416,7 @@ static bool host_ok(httpd_req_t *req)
 // Every handler, ours and the example's, runs behind host_ok. The real handler
 // and its user_ctx are kept in a table, and the server gets this one instead.
 #define MAX_GUARDED (6 + MAX_URIS)
-static httpd_uri_t guarded[MAX_GUARDED];
+static EXT_RAM_BSS_ATTR httpd_uri_t guarded[MAX_GUARDED];
 static int guarded_count;
 
 static esp_err_t guard(httpd_req_t *req)
@@ -592,7 +592,7 @@ static esp_err_t info_handler(httpd_req_t *req)
         httpd_resp_set_hdr(req, "Location", "/app");
         return httpd_resp_send(req, NULL, 0);
     }
-    static char text[1024];
+    static EXT_RAM_BSS_ATTR char text[1024];
     tr_ota_status_text(text, sizeof(text));
     httpd_resp_set_type(req, "text/plain; charset=utf-8");
     return httpd_resp_sendstr(req, text);

@@ -22,7 +22,7 @@ Calibrate the gyroscope every time the robot starts, then show the tilt angle on
 scripts/build.sh bala2-fire/evo-03-imu-calibration
 ```
 
-Output: `out/bala2-fire-evo-03-imu-calibration-esp32.bin`. The first build downloads M5GFX 0.2.36.
+Output: `out/bala2-fire-evo-03-imu-calibration-esp32.bin`. The first build downloads M5GFX 0.3.1.
 
 ## Run it
 

@@ -195,7 +195,7 @@ static void run_pass(const char *name, const int16_t *steps, int n, int sign, bo
 extern "C" void app_main(void)
 {
     display.init();
-    display.setRotation(1);
+    display.setRotation(0); // landscape, buttons at the bottom (M5GFX 0.3 counts from the board's upright: 1 before)
     display.fillScreen(TFT_BLACK);
     display.setFont(&fonts::DejaVu18);
     display.setTextColor(TFT_WHITE, TFT_BLACK);

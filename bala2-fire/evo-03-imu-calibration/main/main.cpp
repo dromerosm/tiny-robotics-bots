@@ -297,7 +297,7 @@ static void show_calibration(const calibration_t *cal)
 extern "C" void app_main(void)
 {
     display.init();
-    display.setRotation(1);
+    display.setRotation(0); // landscape, buttons at the bottom (M5GFX 0.3 counts from the board's upright: 1 before)
 
     sim = !imu_init();
     if (sim) {

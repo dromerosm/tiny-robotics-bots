@@ -12,22 +12,32 @@ CONFIG_TR_OTA_HOSTNAME="cores3-lite"
 # on macOS. Skip the duplicate check: with it the address never became valid.
 CONFIG_LWIP_IPV6_DUP_DETECT_ATTEMPTS=0
 
-# 8 MB quad PSRAM: camera frames, the H.264 encoder (about 1 MB), esp_peer's
-# buffers, Opus. The CPU at 240 MHz and PSRAM at 80 MHz, as 04-talk.
+# 8 MB quad PSRAM: the two camera frames, most of the encoder's work, the
+# talk's packets and logs. The CPU at 240 MHz and PSRAM at 80 MHz.
 CONFIG_SPIRAM=y
 CONFIG_SPIRAM_MODE_QUAD=y
 CONFIG_SPIRAM_SPEED_80M=y
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
 # Code for size, as 04-talk; main/ is -O2 (its CMakeLists.txt).
 CONFIG_COMPILER_OPTIMIZATION_SIZE=y
-# 1 ms ticks: the peer task runs esp_peer every 5 ms.
+# 1 ms ticks: the ICE checks and the playback's 20 ms blocks keep time better.
 CONFIG_FREERTOS_HZ=1000
+# Static buffers marked EXT_RAM_BSS_ATTR (webrtc.c's packets and streams, used
+# only in a talk) live in PSRAM, not in internal RAM all the time.
+CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
+# lwIP on core 0 with Wi-Fi: unpinned, its priority-18 task took core 1 from
+# the encoder for every packet sent.
+CONFIG_LWIP_TCPIP_TASK_AFFINITY_CPU0=y
+# 32 KB instruction cache (default 16): in a talk Wi-Fi, lwIP and mbedTLS run
+# from flash next to the encoder, and with 16 KB a P frame took 61-72 ms
+# instead of 46-51. Costs 16 KB of internal RAM.
+CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB=y
 
-# Internal RAM, as in 04-talk: the echo canceller takes about 90 KB, TLS and
-# DTLS need some more. TLS, Wi-Fi and lwIP buffers in PSRAM; Wi-Fi code out
-# of IRAM (IRAM and data share the same 512 KB); 6 fixed receive buffers.
+# Internal RAM: the encoder takes what it can at boot (video.c), TLS and DTLS
+# need some more. TLS, Wi-Fi and lwIP buffers in PSRAM; Wi-Fi and lwIP code
+# out of IRAM (IRAM and data share the same 512 KB); 6 fixed receive buffers.
 CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
-CONFIG_MBEDTLS_DYNAMIC_BUFFER=y
+CONFIG_LWIP_IRAM_OPTIMIZATION=n
 CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
 CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=2048
 CONFIG_ESP_WIFI_IRAM_OPT=n
@@ -35,31 +45,32 @@ CONFIG_ESP_WIFI_RX_IRAM_OPT=n
 CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=6
 # The block-ack window must be at most twice the fixed receive buffers.
 CONFIG_ESP_WIFI_RX_BA_WIN=12
-# The Worker over HTTPS (workers.dev): its chain ends in GTS Root R4
+# The Worker over HTTPS: its chain ends in GTS Root R4
 # cross-signed by GlobalSign Root CA, which is not in the bundle (04-talk).
 CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y
 CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_CROSS_SIGNED_VERIFY=y
-# WebRTC (esp_peer): DTLS with the SRTP extension, and a self-signed
-# certificate made on the board (esp-webrtc-solution's settings).
+# The Worker (stackchan-talk.diegoromero.es, and workers.dev too) sends WE1/WE6 -> GTS Root R4 cross-signed
+# by GlobalSign Root CA (R1), and the board looks for that last one, which ESP-IDF's bundle does not have. Added
+# from the macOS system roots; SHA-256 EB:D4:10:40:...:D4:33:1C:99, valid until 2028-01-28.
+CONFIG_MBEDTLS_CUSTOM_CERTIFICATE_BUNDLE=y
+CONFIG_MBEDTLS_CUSTOM_CERTIFICATE_BUNDLE_PATH="certs/globalsign_root_ca.pem"
+# WebRTC (main/webrtc.c): a DTLS 1.2 client with the SRTP extension and the
+# keying material export, a self-signed certificate made at boot, and
+# records no bigger than a talk needs.
 CONFIG_MBEDTLS_SSL_PROTO_DTLS=y
 CONFIG_MBEDTLS_SSL_DTLS_SRTP=y
+CONFIG_MBEDTLS_SSL_KEYING_MATERIAL_EXPORT=y
+CONFIG_MBEDTLS_PK_WRITE_C=y
 CONFIG_MBEDTLS_X509_CREATE_C=y
-
-# The camera through esp_video and esp_cam_sensor (video.c): the GC0308 on
-# the DVP port, YUV422 at 320 x 240, 20 frames per second (xiaozhi-esp32's
-# settings for this board, which give UYVY).
-CONFIG_CAMERA_GC0308=y
-CONFIG_CAMERA_GC0308_AUTO_DETECT_DVP_INTERFACE_SENSOR=y
-CONFIG_CAMERA_GC0308_DVP_YUV422_320X240_20FPS=y
-# Its YUYV mode too, the byte order the software H.264 encoder takes, and as
-# the format the sensor starts in.
-CONFIG_CAMERA_GC0308_DVP_YUV422_YUYV_320X240_20FPS=y
-CONFIG_CAMERA_GC0308_DVP_DEFAULT_FMT_YUV422_YUYV_320X240_20FPS=y
-# The DVP's bounce buffer is internal RAM (DMA); 16 KB instead of 32.
-CONFIG_CAM_CTRL_DVP_DMA_BUFFER_SIZE=16384
-# tr_board still links esp32-camera (tr_cam.c, unused here). Its sensor
-# functions carry an esp32_camera_ prefix, so they do not clash with
-# esp_cam_sensor's; its defaults stay.
+CONFIG_MBEDTLS_X509_CRT_WRITE_C=y
+CONFIG_MBEDTLS_TLS_CLIENT_ONLY=y
+CONFIG_MBEDTLS_ASYMMETRIC_CONTENT_LEN=y
+CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN=4096
+CONFIG_MBEDTLS_SSL_OUT_CONTENT_LEN=4096
+# No static-RSA key exchange (no forward secrecy; no peer here uses it) and
+# no renegotiation.
+CONFIG_MBEDTLS_KEY_EXCHANGE_RSA=n
+CONFIG_MBEDTLS_SSL_RENEGOTIATION=n
 
 # GET / and GET /log need the X-Token: the log can hold what was said.
 CONFIG_TR_OTA_PRIVATE_READS=y
@@ -75,3 +86,8 @@ CONFIG_FREERTOS_USE_TICKLESS_IDLE=y
 # of internal RAM, which the camera talk needs. 20-sleep's two Wi-Fi sleep
 # options (about 10 mA less asleep) also cost about 12 KB, so they stay off.
 CONFIG_PM_POWER_DOWN_CPU_IN_LIGHT_SLEEP=n
+
+# mDNS (cores3-lite.local) is not urgent: its task stack and its memory in
+# PSRAM, to keep internal RAM for talks.
+CONFIG_MDNS_TASK_CREATE_FROM_SPIRAM=y
+CONFIG_MDNS_MEMORY_ALLOC_SPIRAM=y

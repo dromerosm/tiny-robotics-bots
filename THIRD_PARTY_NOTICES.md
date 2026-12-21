@@ -29,7 +29,7 @@ We also read other code to learn the registers and the start-up steps, and wrote
 
 | Library | Used by | Copyright | License | Source |
 | --- | --- | --- | --- | --- |
-| ESP-IDF (v6.1), with its own third-party parts | Every image | Espressif Systems (Shanghai) Co., Ltd. and others | Apache-2.0, plus the licenses listed in ESP-IDF's [COPYRIGHT](https://docs.espressif.com/projects/esp-idf/en/stable/esp32/COPYRIGHT.html) page (FreeRTOS, lwIP, Mbed TLS, newlib and more) | [esp-idf](https://github.com/espressif/esp-idf) |
+| ESP-IDF (v6.1.1), with its own third-party parts | Every image | Espressif Systems (Shanghai) Co., Ltd. and others | Apache-2.0, plus the licenses listed in ESP-IDF's [COPYRIGHT](https://docs.espressif.com/projects/esp-idf/en/stable/esp32/COPYRIGHT.html) page (FreeRTOS, lwIP, Mbed TLS, newlib and more) | [esp-idf](https://github.com/espressif/esp-idf) |
 | mdns | `tr_ota`, `bala2_link` | Espressif Systems (Shanghai) Co., Ltd. | Apache-2.0 | [esp-protocols](https://github.com/espressif/esp-protocols) |
 | esp_websocket_client | StackChan 12 to 15, CoreS3 Lite 03-apps, 04-talk | Espressif Systems (Shanghai) Co., Ltd. | Apache-2.0 | [esp-protocols](https://github.com/espressif/esp-protocols) |
 | esp_lcd_ili9341 | `tr_board` | Espressif Systems (Shanghai) Co., Ltd. | Apache-2.0 | [esp-bsp](https://github.com/espressif/esp-bsp) |
@@ -48,7 +48,7 @@ We also read other code to learn the registers and the start-up steps, and wrote
 | esp_cam_sensor (2.7.0, camera sensor drivers) | CoreS3 Lite 06-video | Espressif Systems (Shanghai) Co., Ltd. | Apache-2.0 | [esp-video-components](https://github.com/espressif/esp-video-components) |
 | esp_sccb_intf (1.0.1, camera control bus) | CoreS3 Lite 06-video | Espressif Systems (Shanghai) Co., Ltd. | Apache-2.0 | [esp-video-components](https://github.com/espressif/esp-video-components) |
 | esp_audio_codec (2.7.0, with the Opus codec) | CoreS3 Lite 06-video | Espressif Systems (Shanghai) Co., Ltd., 2025; Opus: Xiph.Org and others (see below) | Espressif Modified MIT License (for Espressif products only); Opus is BSD-3-Clause | [esp-adf-libs](https://github.com/espressif/esp-adf-libs), Opus from [opus](https://github.com/xiph/opus) |
-| M5GFX (0.2.36), with LovyanGFX and the parts it bundles | BALA2 03 to 06 | M5Stack, 2021; lovyan03, 2020; others below | MIT, FreeBSD and others (see below) | [M5GFX](https://github.com/m5stack/M5GFX) |
+| M5GFX (0.3.1), with LovyanGFX and the parts it bundles | BALA2 03 to 06 | M5Stack, 2021; lovyan03, 2020; others below | MIT, FreeBSD and others (see below) | [M5GFX](https://github.com/m5stack/M5GFX) |
 
 
 M5GFX is MIT, Copyright (c) 2021 M5Stack. It contains LovyanGFX (FreeBSD License, Copyright (c) 2020 lovyan03). LovyanGFX has code from Adafruit and TFT_eSPI, and small libraries in `src/lgfx/utility`: TJpgDec (Copyright (C) 2019 ChaN), pngle (MIT, Copyright (c) 2019 kikuchan), miniz (public domain, Unlicense), QR code (MIT, Copyright (c) 2017 Richard Moore) and QOI (MIT). LovyanGFX's `license.txt` is copied in full below.
