@@ -39,10 +39,11 @@ static const char *TAG = "live";
 #define CONNECT_US   (20 * 1000000LL)     // tap to session.started, at most
 // On standby for this long (the Worker sets OpenAI's idle timeout): the talk was forgotten, so end it.
 #define STANDBY_END_US (2 * 60 * 1000000LL)
-#define MAX_EVENT    (64 * 1024)          // the biggest data channel message: sctp.c's MSG_MAX
 
 static volatile live_state_t state = LIVE_OFF;
 static volatile bool close_asked, restart_asked, cam_on;
+static volatile bool held;                // Check owns the audio and the camera: no talk
+static portMUX_TYPE state_lock = portMUX_INITIALIZER_UNLOCKED; // state, restart_asked and held together
 static volatile bool talked; // a talk went live since the boot: its numbers are on the Info pages
 // The session is on standby (session.paused) since t_standby.
 static volatile bool standby;
@@ -138,8 +139,8 @@ unsigned live_talk_version(void)
 }
 
 static volatile bool connected, session_closed;
+static bool audio_mine; // this talk started the audio (Check may own it otherwise)
 static TaskHandle_t talk_task_h;
-static char *event_buf;
 
 // Numbers for the screen and GET /video.
 static volatile int audio_tx, audio_rx_n, tx_count, rx_count, dc_msgs, delegations;
@@ -252,15 +253,12 @@ static bool send_event(const char *json)
 // ---------------------------------------------------------------------------
 // webrtc.c's sinks, on its network task
 
-// A data channel message: JSON text, not ended by a zero.
-static void on_text(const char *s, int n)
+// A data channel message: JSON text, ended by a zero in sctp.c's buffer (no copy).
+static void on_text(char *s, int n)
 {
-    if (n <= 0 || n >= MAX_EVENT) {
-        return; // empty, or too big for us (a delegated model's events)
+    if (n > 0) {
+        on_event(s);
     }
-    memcpy(event_buf, s, n);
-    event_buf[n] = 0;
-    on_event(event_buf);
 }
 
 static void on_audio(const uint8_t *p, int n, bool opus)
@@ -326,17 +324,22 @@ static void live_url(char *url, size_t size)
 static void session_end(void)
 {
     state = LIVE_CLOSING;
+    video_off(); // the microphones and the camera stop first: the talk is over for the user now,
+    if (audio_mine) { // not once the server has answered
+        audio_send_stop();
+    }
     if (connected && webrtc_channel_open() && !session_closed && send_event("{\"type\":\"session.close\"}")) {
         for (int i = 0; i < 20 && !session_closed; i++) { // 1 s at most
             vTaskDelay(pdMS_TO_TICKS(50));
         }
     }
-    video_off();
-    audio_send_stop();
     connected = false;
     webrtc_close();
     webrtc_sinks(NULL, NULL);
-    audio_talk_stop();
+    if (audio_mine) {
+        audio_talk_stop();
+        audio_mine = false;
+    }
 #if CONFIG_EVO06_DEBUG
     last_event[0] = last_heard_event[0] = 0;
 #endif
@@ -344,7 +347,6 @@ static void session_end(void)
     esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
     ESP_LOGI(TAG, "talk ended after %lld s; internal RAM lowest %u KB", (esp_timer_get_time() - t_tap) / 1000000,
              (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024);
-    state = LIVE_OFF;
 }
 
 static bool session_open(void)
@@ -354,11 +356,12 @@ static bool session_open(void)
     webrtc_sinks(on_audio, on_text); // before connecting: the channel can open and talk at once
     connect_rc = webrtc_connect(url, CONFIG_TALK_TOKEN, connect_why, sizeof(connect_why));
     if (connect_rc) {
-        static const char *steps[] = {"", "socket", "the Worker", "the answer", "ICE", "DTLS", "SRTP"};
+        static const char *steps[] = {"",    "network", "the Worker", "the answer", "ICE",
+                                      "DTLS", "SRTP",    "cancelled",  "this board"};
         if (close_asked) { // Cancel: not an error
             return false;
         }
-        set_error("%s: %s", -connect_rc < 7 ? steps[-connect_rc] : "connect", connect_why);
+        set_error("%s: %s", -connect_rc < 9 ? steps[-connect_rc] : "connect", connect_why);
         return false;
     }
     t_connected = esp_timer_get_time();
@@ -369,8 +372,11 @@ static bool session_open(void)
         set_error("audio: %s", esp_err_to_name(err));
         return false;
     }
+    audio_mine = true;
     return true;
 }
+
+static void talk_loop(void);
 
 static void talk_task(void *arg)
 {
@@ -392,51 +398,57 @@ static void talk_task(void *arg)
         esp_wifi_set_ps(WIFI_PS_NONE); // no modem sleep in a talk: less delay
         if (!CONFIG_TALK_URL[0] || !CONFIG_TALK_TOKEN[0]) {
             set_error("no Worker set (TALK_URL, TALK_TOKEN)");
-            session_end();
-            continue;
-        }
-        if (!session_open()) {
-            session_end();
-            continue;
-        }
-        bool video_sending = false;
-        while (!close_asked && esp_timer_get_time() - t_tap < MAX_TALK_US) {
-            // The video runs only while it is wanted: CAM on, the session started and not on standby. OpenAI
-            // bills video by the minute, so off means off: the camera and the encoder stop. On again starts
-            // with a key frame.
-            const bool want_video = state == LIVE_TALKING && cam_on && !standby;
-            if (want_video != video_sending) {
-                if (want_video) {
-                    video_on(video_out);
-                } else {
-                    video_off();
-                }
-                video_sending = want_video;
-            }
-            if (webrtc_want_key()) {
-                video_key_frame();
-            }
-            if (standby && esp_timer_get_time() - t_standby > STANDBY_END_US) {
-                ESP_LOGI(TAG, "standby for 2 min: the talk ends");
-                break;
-            }
-            if (state == LIVE_CONNECTING && esp_timer_get_time() - t_tap > CONNECT_US) {
-                set_error("no session.started");
-                break;
-            }
-            static EXT_RAM_BSS_ATTR char line[256];
-            if (webrtc_stats(line, sizeof(line))) { // no answer to our consent checks for 30 s
-                set_error("connection lost");
-                break;
-            }
-            count_second(); // also when the microphones stop
-            vTaskDelay(pdMS_TO_TICKS(50));
+        } else if (session_open()) {
+            talk_loop();
         }
         session_end();
-        if (restart_asked) { // a tap on Home while this talk was still closing
-            restart_asked = false;
+        // Off, and a tap on Home while it was closing starts the next talk: both under the lock, so that tap
+        // is either seen here or finds the state off.
+        taskENTER_CRITICAL(&state_lock);
+        state = LIVE_OFF;
+        const bool again = restart_asked;
+        restart_asked = false;
+        taskEXIT_CRITICAL(&state_lock);
+        if (again) {
             live_start();
         }
+    }
+}
+
+// The talk, from connected until it ends (Cancel, End, an error or the time limit).
+static void talk_loop(void)
+{
+    bool video_sending = false;
+    while (!close_asked && esp_timer_get_time() - t_tap < MAX_TALK_US) {
+        // The video runs only while it is wanted: CAM on, the session started and not on standby. OpenAI
+        // bills video by the minute, so off means off: the camera and the encoder stop. On again starts
+        // with a key frame.
+        const bool want_video = state == LIVE_TALKING && cam_on && !standby;
+        if (want_video != video_sending) {
+            if (want_video) {
+                video_on(video_out);
+            } else {
+                video_off();
+            }
+            video_sending = want_video;
+        }
+        if (webrtc_want_key()) {
+            video_key_frame();
+        }
+        if (standby && esp_timer_get_time() - t_standby > STANDBY_END_US) {
+            ESP_LOGI(TAG, "standby for 2 min: the talk ends");
+            break;
+        }
+        if (state == LIVE_CONNECTING && esp_timer_get_time() - t_tap > CONNECT_US) {
+            set_error("no session.started");
+            break;
+        }
+        if (!webrtc_alive()) { // no answer to our consent checks for 30 s
+            set_error("connection lost");
+            break;
+        }
+        count_second(); // also when the microphones stop
+        vTaskDelay(pdMS_TO_TICKS(50));
     }
 }
 
@@ -444,10 +456,9 @@ static void talk_task(void *arg)
 
 esp_err_t live_init(void)
 {
-    event_buf = heap_caps_malloc(MAX_EVENT, MALLOC_CAP_SPIRAM);
     log_lock = xSemaphoreCreateMutex();
     talk_log = heap_caps_calloc(1, LOG_SIZE, MALLOC_CAP_SPIRAM);
-    if (!event_buf || !log_lock || !talk_log) {
+    if (!log_lock || !talk_log) {
         return ESP_ERR_NO_MEM;
     }
     // The DTLS key and certificate (ECDSA P-256): made now, kept until a restart.
@@ -467,9 +478,15 @@ esp_err_t live_init(void)
 
 void live_start(void)
 {
-    if (state != LIVE_OFF) {
-        if (close_asked) { // still closing (Cancel or End): start again once it is done
-            restart_asked = true;
+    taskENTER_CRITICAL(&state_lock);
+    const bool busy = state != LIVE_OFF || held;
+    if (state != LIVE_OFF && (close_asked || state == LIVE_CLOSING)) {
+        restart_asked = true; // still closing: start again once it is done
+    }
+    taskEXIT_CRITICAL(&state_lock);
+    if (busy) {
+        if (held) {
+            ESP_LOGW(TAG, "no talk while the check screen is open");
         }
         return;
     }
@@ -492,7 +509,15 @@ void live_start(void)
     standby = false;
     close_asked = restart_asked = false;
     webrtc_cancel(0);
-    state = LIVE_CONNECTING;
+    taskENTER_CRITICAL(&state_lock);
+    const bool ok = state == LIVE_OFF && !held; // nothing else started meanwhile
+    if (ok) {
+        state = LIVE_CONNECTING;
+    }
+    taskEXIT_CRITICAL(&state_lock);
+    if (!ok) {
+        return;
+    }
     xTaskNotifyGive(talk_task_h);
 }
 
@@ -508,6 +533,17 @@ void live_stop(void)
 live_state_t live_state(void)
 {
     return close_asked && state != LIVE_OFF ? LIVE_CLOSING : state;
+}
+
+bool live_hold(bool on)
+{
+    taskENTER_CRITICAL(&state_lock);
+    const bool ok = !on || state == LIVE_OFF;
+    if (ok) {
+        held = on;
+    }
+    taskEXIT_CRITICAL(&state_lock);
+    return ok;
 }
 
 void live_camera(bool on)

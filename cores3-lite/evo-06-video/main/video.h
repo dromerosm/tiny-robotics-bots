@@ -20,7 +20,6 @@ esp_err_t video_init(void);
 // Start or stop the camera and the encoder. Frames go to sink while on.
 void video_on(video_sink_fn sink);
 void video_off(void);
-bool video_running(void);
 // Frames per second to encode and send, 1 to 15 (the sensor gives up to 25).
 void video_set_fps(int fps);
 int video_get_fps(void);
@@ -41,7 +40,7 @@ void video_stats(char *text, size_t size);
 esp_err_t video_frame_get(httpd_req_t *req);
 
 // For the screen: the last frame sent, w x h RGB565 in the screen's byte order, into dst. False when there is
-// none yet. video_preview_count() changes with each new frame.
+// none yet. A new copy is made once this one is read: video_preview_count() changes with it.
 bool video_preview(uint16_t *dst, int w, int h);
 unsigned video_preview_count(void);
 

@@ -21,6 +21,8 @@ static const char *TAG = "tr_sleep";
 
 #define TICK_MS     100
 #define TICK_ASLEEP 100    // asleep: the touch poll. A tap lasts about 100-200 ms, so a slower poll missed most
+#define TICK_DEAF   300    // asleep with the touch chip off (head-only sleep): nothing to poll that fast
+#define KEY_US      500000 // asleep: how often to look at the power key (its press stays latched)
 #define POLL_US     300000 // poll the touch ourselves if no example did for this long
 #define BATTERY_MAH 550    // StackChan's battery (M5Stack's docs)
 #define MAX_HOOKS   4
@@ -166,13 +168,26 @@ static void battery_tick(void)
 // The power key (the AXP2101's PWRON): a press wakes the robot, and awake it counts as a touch. The chip
 // keeps a press in its IRQ status (REG 0x49: bit 3 short, bit 2 long) until a 1 is written there; nothing else
 // is written to it.
+// The AXP2101's power key: IRQ status 2 (0x49), short or long press, latched until written back as 1s. Its own
+// I2C device, kept: the sleep task reads it twice a second asleep.
 static bool power_key(void)
 {
-    uint8_t v = 0;
-    if (tr_board_reg_read(0x34, 0x49, &v) != ESP_OK || !(v & 0x0C)) {
+    static i2c_master_dev_handle_t axp;
+    if (!axp) {
+        i2c_master_bus_handle_t b;
+        const i2c_device_config_t cfg = {
+            .dev_addr_length = I2C_ADDR_BIT_LEN_7, .device_address = 0x34, .scl_speed_hz = 100000};
+        if (tr_board_i2c(&b) != ESP_OK || i2c_master_bus_add_device(b, &cfg, &axp) != ESP_OK) {
+            axp = NULL;
+            return false;
+        }
+    }
+    uint8_t reg = 0x49, v = 0;
+    if (i2c_master_transmit_receive(axp, &reg, 1, &v, 1, 50) != ESP_OK || !(v & 0x0C)) {
         return false;
     }
-    tr_board_reg_write(0x34, 0x49, v & 0x0C);
+    const uint8_t clear[2] = {0x49, (uint8_t)(v & 0x0C)};
+    i2c_master_transmit(axp, clear, 2, 50);
     return true;
 }
 
@@ -245,7 +260,7 @@ static void wake_up(void)
 
 static void sleep_task(void *arg)
 {
-    int64_t next_second = 0;
+    int64_t next_second = 0, next_key = 0;
     const int64_t started = esp_timer_get_time();
     for (;;) {
         const int64_t now = esp_timer_get_time();
@@ -256,8 +271,11 @@ static void sleep_task(void *arg)
                 tr_sleep_activity();
             }
         }
-        if (asleep && power_key()) {
-            wake_asked = true;
+        if (asleep && now >= next_key) {
+            next_key = now + KEY_US;
+            if (power_key()) {
+                wake_asked = true;
+            }
         }
         // A screen nobody set up gets no light (05-ota, 07-head). The screen
         // examples set theirs up in their first second.
@@ -291,7 +309,7 @@ static void sleep_task(void *arg)
             }
         }
         // Wait for the next tick, or less if someone asks to wake or sleep.
-        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(asleep ? TICK_ASLEEP : TICK_MS));
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(!asleep ? TICK_MS : touch_asleep ? TICK_DEAF : TICK_ASLEEP));
     }
 }
 

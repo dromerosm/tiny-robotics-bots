@@ -1,7 +1,7 @@
 // live: a talk with video, over WebRTC, with GPT-Live (gpt-live-1.2).
 //
-// The board makes the WebRTC offer itself (webrtc.c: PCMU audio both ways,
-// H.264 video from the camera, and the oai-events data channel) and posts it
+// The board makes the WebRTC offer itself (webrtc.c: PCMU audio out, Opus or
+// PCMU in, H.264 video from the camera, and the oai-events data channel) and posts it
 // to our Worker (workers/talk-key, POST /rtc) with the robot's token. The
 // Worker adds the session with our API key and gives back OpenAI's answer;
 // then the board talks to OpenAI directly.
@@ -20,6 +20,9 @@ esp_err_t live_init(void);
 // Start or end a talk.
 void live_start(void);
 void live_stop(void);
+// The check screen takes the audio and the camera (on) and gives them back (off). On fails while a talk runs
+// or closes; while held, live_start() starts nothing.
+bool live_hold(bool on);
 live_state_t live_state(void);
 // Send the camera during the talk (off at start: OpenAI bills video time).
 // Off, the camera and the encoder stop; the video track stays in the

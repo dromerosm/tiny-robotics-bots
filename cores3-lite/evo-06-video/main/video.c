@@ -42,6 +42,7 @@ static int64_t window;
 // A copy of the last frame encoded (I420), for the screen and GET /video/frame.
 static uint8_t *preview;
 static volatile unsigned preview_n;
+static volatile bool preview_wanted = true; // the screen has read the last copy: make another
 static SemaphoreHandle_t preview_lock;
 
 // Encoder memory, internal RAM first: the persistent state (1), scratch (2) and the frame (4). Taken once at
@@ -185,9 +186,11 @@ static void run(void)
         }
         sent_n++;
         // enc.yuv now holds the frame as the decoder will see it.
-        if (xSemaphoreTake(preview_lock, 0) == pdTRUE) { // busy: skip this one
+        // Only once the screen has read the last one (5 or 10 a second, none on Info): 72 KB a copy.
+        if (preview_wanted && xSemaphoreTake(preview_lock, 0) == pdTRUE) { // busy: skip this one
             memcpy(preview, enc.yuv, VIDEO_W * VIDEO_H * 3 / 2);
             preview_n++;
+            preview_wanted = false;
             xSemaphoreGive(preview_lock);
         }
     }
@@ -235,11 +238,6 @@ void video_off(void)
     if (xSemaphoreTake(stopped, pdMS_TO_TICKS(1500)) != pdTRUE) {
         ESP_LOGW(TAG, "the video task did not stop in time");
     }
-}
-
-bool video_running(void)
-{
-    return running;
 }
 
 void video_set_fps(int f)
@@ -303,6 +301,7 @@ esp_err_t video_frame_get(httpd_req_t *req)
     httpd_resp_set_type(req, "application/octet-stream");
     xSemaphoreTake(preview_lock, portMAX_DELAY);
     const esp_err_t err = httpd_resp_send(req, (const char *)preview, VIDEO_W * VIDEO_H * 3 / 2);
+    preview_wanted = true;
     xSemaphoreGive(preview_lock);
     return err;
 }
@@ -358,6 +357,7 @@ bool video_preview(uint16_t *dst, int w, int h)
             dst[j * w + i] = (uint16_t)(v >> 8 | v << 8);
         }
     }
+    preview_wanted = true;
     xSemaphoreGive(preview_lock);
     return true;
 }

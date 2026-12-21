@@ -9,6 +9,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "tr_board.h"
 #include "voice.h"
@@ -21,7 +22,7 @@ static const char *TAG = "audio";
 static i2c_master_bus_handle_t bus;
 static bool ready;
 static volatile bool running;
-static bool talking; // the codec and voice.c are on (from audio_talk_start to audio_talk_stop)
+static volatile bool talking; // the codec and voice.c are on (from audio_talk_start to audio_talk_stop)
 static volatile int volume = 85, aec_mode = 2; // 85 %: 6 dB under the loudest, checked by ear
 static volatile float mic_level, spk_level;
 static volatile bool muted;
@@ -29,16 +30,9 @@ static volatile int blocks, late;
 static audio_send_fn send_fn;
 static TaskHandle_t task;
 static SemaphoreHandle_t done;
+static SemaphoreHandle_t lock; // one start or stop at a time: the talk and the Check screen both use the audio
 static int16_t *lr, *ref;
 static uint8_t *ulaw;
-
-static int ulaw_decode(uint8_t u)
-{
-    u = ~u;
-    const int t = ((u & 0x0F) << 3) + 0x84;
-    const int s = (t << ((u & 0x70) >> 4)) - 0x84;
-    return u & 0x80 ? -s : s;
-}
 
 static float loudness(float mean_sq)
 {
@@ -62,7 +56,8 @@ esp_err_t audio_start(void)
     ref = heap_caps_malloc(BLOCK * sizeof(int16_t), MALLOC_CAP_SPIRAM);
     ulaw = heap_caps_malloc(BLOCK / 2, MALLOC_CAP_SPIRAM);
     done = xSemaphoreCreateBinary();
-    if (!lr || !ref || !ulaw || !done) {
+    lock = xSemaphoreCreateMutex();
+    if (!lr || !ref || !ulaw || !done || !lock) {
         return ESP_ERR_NO_MEM;
     }
     ready = true;
@@ -90,7 +85,7 @@ static void audio_task(void *arg)
         // u-law: the cleaned voice) and what the speaker plays (the amplifier output, the echo reference).
         float sq = 0, sr = 0;
         for (int i = 0; i < n; i++) {
-            const int s = ulaw_decode(ulaw[i]);
+            const int s = ulaw_dec(ulaw[i]);
             sq += (float)s * s;
         }
         for (int i = 0; i < BLOCK; i += 2) {
@@ -108,11 +103,11 @@ static void audio_task(void *arg)
     vTaskSuspend(NULL); // audio_talk_stop() deletes it (its stack is in PSRAM)
 }
 
-esp_err_t audio_talk_start(audio_send_fn send)
+static void talk_stop(void);
+
+// Under the lock.
+static esp_err_t talk_start(audio_send_fn send)
 {
-    if (!ready || talking) {
-        return ESP_ERR_INVALID_STATE;
-    }
     const int e = codec_start(bus, AUDIO_RATE, MIC_GAIN_DB, vol_db(volume));
     if (e) {
         ESP_LOGE(TAG, "codec: %d", e);
@@ -133,13 +128,27 @@ esp_err_t audio_talk_start(audio_send_fn send)
     if (xTaskCreatePinnedToCoreWithCaps(audio_task, "audio", 4096, NULL, 6, &task, 0, MALLOC_CAP_SPIRAM) != pdPASS) {
         running = false;
         task = NULL;
-        audio_talk_stop();
+        talk_stop();
         return ESP_ERR_NO_MEM;
     }
     return ESP_OK;
 }
 
-void audio_send_stop(void)
+// Whoever is second waits for the first to finish: a start then finds the audio in use (and fails), a stop finds
+// it off (and returns once everything is released).
+esp_err_t audio_talk_start(audio_send_fn send)
+{
+    if (!ready) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    xSemaphoreTake(lock, portMAX_DELAY);
+    const esp_err_t err = talking ? ESP_ERR_INVALID_STATE : talk_start(send);
+    xSemaphoreGive(lock);
+    return err;
+}
+
+// Under the lock.
+static void send_stop(void)
 {
     if (!task) {
         return;
@@ -152,15 +161,36 @@ void audio_send_stop(void)
     mic_level = spk_level = 0;
 }
 
-void audio_talk_stop(void)
+void audio_send_stop(void)
+{
+    if (!ready) {
+        return;
+    }
+    xSemaphoreTake(lock, portMAX_DELAY);
+    send_stop();
+    xSemaphoreGive(lock);
+}
+
+// Under the lock.
+static void talk_stop(void)
 {
     if (!talking) {
         return;
     }
-    audio_send_stop();
+    send_stop();
     voice_stop();
     codec_stop();
     talking = false;
+}
+
+void audio_talk_stop(void)
+{
+    if (!ready) {
+        return;
+    }
+    xSemaphoreTake(lock, portMAX_DELAY);
+    talk_stop();
+    xSemaphoreGive(lock);
 }
 
 void audio_rx(const uint8_t *ulaw_in, int n)

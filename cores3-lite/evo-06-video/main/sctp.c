@@ -8,6 +8,7 @@
 #define PORT 5000
 #define PKT 1200                        // largest packet sent (fits the DTLS record and any path)
 #define MSG_MAX 65536                   // largest message taken (the SDP says so with a=max-message-size)
+#define RX_SIZE (MSG_MAX + 4)           // the reassembly area: one byte more for the zero after a message, aligned
 #define QLEN 8                          // DATA chunks sent and not yet acknowledged
 #define RTO_MIN 400                     // ms
 #define RTO_MAX 4000
@@ -172,8 +173,9 @@ static void deliver(void)
         return;
     }
     int bin = s.rx_ppid == PPID_BIN || s.rx_ppid == PPID_BIN0;
-    int empty = s.rx_ppid == PPID_TEXT0 || s.rx_ppid == PPID_BIN0;
-    s.msg(s.rx, empty ? 0 : s.rx_n, bin);
+    int n = s.rx_ppid == PPID_TEXT0 || s.rx_ppid == PPID_BIN0 ? 0 : s.rx_n;
+    s.rx[n] = 0;                        // text ends with a zero in place: no copy to make a string
+    s.msg(s.rx, n, bin);
 }
 
 static void data_in(const uint8_t *c, int len)
@@ -210,18 +212,26 @@ static void sack_in(const uint8_t *c, int len)
     s.nq = k;
 }
 
-// INIT or INIT-ACK from the peer: its tag, first TSN and (INIT-ACK) cookie.
+// INIT or INIT-ACK from the peer: its tag, first TSN and (INIT-ACK) cookie. Taken only before the association
+// is up: an INIT-ACK only in COOKIE_WAIT, an INIT only while not UP (a late copy must not rewind peer_cum). An
+// INIT once UP (a restart, RFC 9260 5.2.2) is ignored: the channel lives as long as one call.
 static void init_in(int type, const uint8_t *c, int len)
 {
     if (len < 20) return;
-    s.peer_tag = g32(c + 4);
-    s.peer_cum = g32(c + 16) - 1;
-    if (type == INIT) { send_init(INIT_ACK); return; }
+    if (type == INIT) {
+        if (s.st == UP) return;
+        s.peer_tag = g32(c + 4);
+        s.peer_cum = g32(c + 16) - 1;
+        send_init(INIT_ACK);
+        return;
+    }
     if (s.st != COOKIE_WAIT) return;
     for (int i = 20; i + 4 <= len;) {
         int pt = g16(c + i), pl = g16(c + i + 2);
         if (pl < 4 || i + pl > len) break;
         if (pt == 7 && pl - 4 <= 512) {
+            s.peer_tag = g32(c + 4);
+            s.peer_cum = g32(c + 16) - 1;
             memcpy(s.cookie, c + i + 4, pl - 4);
             s.cookie_n = pl - 4;
             s.st = COOKIE_ECHOED;
@@ -336,12 +346,12 @@ int sctp_start(const char *label, sctp_out_t out, sctp_msg_t msg)
         for (int k = 0; k < 4; k++) c = c >> 1 ^ (0x82f63b78 & -(c & 1));
         crc_tab[i] = c;
     }
-    s.mem = heap_caps_malloc(PKT + MSG_MAX + QLEN * PKT + 512, MALLOC_CAP_SPIRAM);
+    s.mem = heap_caps_malloc(PKT + RX_SIZE + QLEN * PKT + 512, MALLOC_CAP_SPIRAM);
     if (!s.mem) return -1;
     s.pkt = s.mem;
     s.rx = s.mem + PKT;
-    for (int i = 0; i < QLEN; i++) s.q[i].c = s.rx + MSG_MAX + i * PKT;
-    s.cookie = s.rx + MSG_MAX + QLEN * PKT;
+    for (int i = 0; i < QLEN; i++) s.q[i].c = s.rx + RX_SIZE + i * PKT;
+    s.cookie = s.rx + RX_SIZE + QLEN * PKT;
     strlcpy(s.label, label, sizeof s.label);
     s.out = out;
     s.msg = msg;

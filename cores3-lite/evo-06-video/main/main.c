@@ -2,15 +2,15 @@
 // that also sees: the camera goes to the model as live video, over WebRTC.
 //
 // As small as it can be, to find out whether it all fits on an ESP32-S3:
-// updates over Wi-Fi (tr_ota), a screen with the numbers and three buttons
-// (ui.c), and GET/POST /video. The pieces:
+// updates over Wi-Fi (tr_ota), a touch screen (ui.c; its flows in UX.md),
+// and GET/POST /video. The pieces:
 //
 //   audio.c  the speaker and both microphones in a talk (codec.c: ES7210 and
 //            AW88298 on one I2S port), our echo canceller and PCMU (voice.c)
 //   video.c  the camera at 256 x 192 (cam.c), H.264 in software (h264cam.c,
 //            on minih264), about 12 frames a second
-//   live.c   our own WebRTC (webrtc.c, srtp.c, sctp.c): PCMU both ways, H.264
-//            video, the oai-events channel, and the offer and answer through
+//   live.c   our own WebRTC (webrtc.c, srtp.c, sctp.c): PCMU out, Opus or PCMU
+//            in, H.264 video, the oai-events channel, and the offer and answer through
 //            our Worker (workers/talk-key, POST /rtc)
 #include "audio.h"
 #include "esp_log.h"

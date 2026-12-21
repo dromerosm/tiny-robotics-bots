@@ -6,6 +6,8 @@ idf_component_register(SRCS "main.c" "audio.c" "codec.c" "voice.c" "video.c" "ca
 # The sample loops, the talk and the camera built for speed; the C here is
 # small, so -O2 costs little flash. minih264 (h264cam.c) relies on NULL plus
 # offset tricks: keep GCC from deleting those checks.
-target_compile_options(${COMPONENT_LIB} PRIVATE -O2 -Wno-unused-function -fno-delete-null-pointer-checks)
+target_compile_options(${COMPONENT_LIB} PRIVATE -O2 -fno-delete-null-pointer-checks)
+# minih264 has helpers it does not use.
+set_source_files_properties(h264cam.c PROPERTIES COMPILE_OPTIONS -Wno-unused-function)
 # Every panic goes through crash.c first, which keeps it for GET /video.
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_panic_handler")

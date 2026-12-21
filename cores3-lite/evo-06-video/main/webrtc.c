@@ -8,12 +8,12 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "lwip/netdb.h"
 #include "lwip/sockets.h"
 #include "mbedtls/ssl.h"
 #include "mbedtls/debug.h"
 #include "mbedtls/x509_crt.h"
 #include "psa/crypto.h"
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -48,9 +48,10 @@ static TaskHandle_t rx_task;
 static volatile int rx_run, want_key;
 static volatile int cancel;                        // webrtc_cancel(): give up the connect going on
 static volatile int connecting;                    // in webrtc_connect(): only there does cancel count
-static volatile int64_t last_ok;
+static volatile int64_t last_ok;                   // last STUN success from the peer (consent)
 static uint32_t rtcp_idx;                          // highest SRTCP index seen from the peer
-static int rtcp_have;                 // last STUN success from the peer (consent)
+static int rtcp_have;
+static volatile int rx_stack = -1;                 // the rx task's unused stack, as it last saw it; -1 never ran
 static EXT_RAM_BSS_ATTR struct stream {       // one per media; buf: the packet being sent (PSRAM, not a stack)
     uint32_t ssrc, ts0, roc; uint16_t seq; uint8_t pt; int pkts; int64_t bytes; uint8_t buf[12 + MTU + 16];
 } vs, as;
@@ -185,15 +186,34 @@ static int stun_ok(const uint8_t *b, int n, psa_key_id_t key)
     return 0;
 }
 
-static void stun_request(const struct sockaddr_in *to, uint8_t id0, int nominate)
+// Our requests waiting for an answer: each success response is taken once, and only when its whole transaction
+// id is one of these and it comes from the address the request went to. what: the candidate index of a check,
+// 0xfe the nomination, 0xff a consent check to peer. A check or nomination sent again to the same address keeps
+// its transaction id (a retransmission, RFC 5389 7.2.1), so ICE needs at most MAX_CAND + 1 entries at once;
+// consent checks get a new id each time (RFC 7675). The oldest entry gives way to a new one.
+#define NPEND (MAX_CAND + 4)
+static EXT_RAM_BSS_ATTR struct { uint8_t id[12]; uint32_t addr; uint16_t port; uint8_t what, live; } pend[NPEND];
+static int pend_next;
+
+static void stun_request(const struct sockaddr_in *to, uint8_t what, int nominate)
 {
     uint8_t b[200], v[8];
-    int n = 20;
+    int n = 20, k = -1;
     put16(b, 0x0001);
     put32(b + 4, COOKIE);
-    esp_fill_random(b + 8, 12);
-    b[8] = id0;                                       // which candidate this check is for: its index, 0xfe the
-    if (id0 == 0xfe) b[9] = (uint8_t)(to - cand);     // nomination (then the index follows), 0xff consent to peer
+    for (int i = 0; what != 0xff && i < NPEND && k < 0; i++)
+        if (pend[i].live && pend[i].what == what && pend[i].addr == to->sin_addr.s_addr && pend[i].port == to->sin_port)
+            k = i;
+    if (k < 0) {
+        k = pend_next;
+        pend_next = (pend_next + 1) % NPEND;
+        esp_fill_random(pend[k].id, 12);
+        pend[k].addr = to->sin_addr.s_addr;
+        pend[k].port = to->sin_port;
+        pend[k].what = what;
+        pend[k].live = 1;
+    }
+    memcpy(b + 8, pend[k].id, 12);
     char user[200];
     int ul = snprintf(user, sizeof user, "%s:%s", rufrag, lufrag);
     n = attr(b, n, 0x0006, user, ul);
@@ -205,8 +225,8 @@ static void stun_request(const struct sockaddr_in *to, uint8_t id0, int nominate
     sendto(sock, b, n, 0, (const struct sockaddr *)to, sizeof *to);
 }
 
-// Answers a binding request from the peer, or takes note of a success response. Returns the candidate index
-// of a valid success response, else -1.
+// Answers a binding request from the peer, or takes note of a success response. Returns what the matching
+// request was for (see pend), else -1. Only a consent response from peer refreshes last_ok.
 static int stun_in(uint8_t *b, int n, const struct sockaddr_in *from)
 {
     if (n < 20 || get32(b + 4) != COOKIE) return -1;
@@ -223,45 +243,20 @@ static int stun_in(uint8_t *b, int n, const struct sockaddr_in *from)
         m = seal(r, m, k_lpwd);
         sendto(sock, r, m, 0, (const struct sockaddr *)from, sizeof *from);
     } else if (type == 0x0101 && stun_ok(b, n, k_rpwd)) {
-        int i = b[8], k = i == 0xfe ? b[9] : i;         // our transaction id starts with the candidate index
-        const struct sockaddr_in *c = i == 0xff ? &peer : k < ncand ? &cand[k] : NULL;
-        if (!c || c->sin_addr.s_addr != from->sin_addr.s_addr || c->sin_port != from->sin_port) return -1;
-        last_ok = esp_timer_get_time();
-        return i;
+        for (int i = 0; i < NPEND; i++) {
+            if (!pend[i].live || memcmp(pend[i].id, b + 8, 12) || pend[i].addr != from->sin_addr.s_addr
+                || pend[i].port != from->sin_port) continue;
+            pend[i].live = 0;                          // once: a replay of it finds nothing
+            int what = pend[i].what;
+            if (what == 0xff && from->sin_addr.s_addr == peer.sin_addr.s_addr && from->sin_port == peer.sin_port)
+                last_ok = esp_timer_get_time();
+            return what;
+        }
     }
     return -1;
 }
 
 // --- Signalling ---
-
-static int http_post(const char *host, int port, const char *path, const char *body, char *out, int size)
-{
-    struct addrinfo hint = { .ai_family = AF_INET, .ai_socktype = SOCK_STREAM }, *ai;
-    char ps[8];
-    snprintf(ps, sizeof ps, "%d", port);
-    if (getaddrinfo(host, ps, &hint, &ai) || !ai) return -1;
-    int s = socket(AF_INET, SOCK_STREAM, 0);
-    struct timeval tv = { .tv_sec = 10 };
-    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
-    setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
-    int e = connect(s, ai->ai_addr, ai->ai_addrlen);
-    freeaddrinfo(ai);
-    if (e) { close(s); return -1; }
-    int hl = snprintf(out, size, "POST %s HTTP/1.1\r\nHost: %s:%d\r\nContent-Type: application/sdp\r\n"
-                      "Content-Length: %d\r\nConnection: close\r\n\r\n", path, host, port, (int)strlen(body));
-    if (send(s, out, hl, 0) != hl || send(s, body, strlen(body), 0) != (int)strlen(body)) { close(s); return -1; }
-    int n = 0, r;
-    int64_t end = esp_timer_get_time() + 15000000;    // the whole answer within 15 s, however it trickles in
-    while (n < size - 1 && esp_timer_get_time() < end && (r = recv(s, out + n, size - 1 - n, 0)) > 0) n += r;
-    close(s);
-    out[n] = 0;
-    int status = 0;
-    sscanf(out, "HTTP/1.%*d %d", &status);
-    char *b = strstr(out, "\r\n\r\n");
-    if (!b) return -1;
-    memmove(out, b + 4, strlen(b + 4) + 1);
-    return status;
-}
 
 // HTTPS POST of the offer to the Worker, its certificate checked against the CA bundle; the token names the
 // robot. 15 s in all. Returns the HTTP status (the answer in out), or -1.
@@ -291,16 +286,21 @@ static int https_post(const char *url, const char *token, const char *body, char
     return st;
 }
 
-// The offer goes to url: https:// (the Worker; the token goes with it) or http://host:port/path (a peer on the
-// LAN for tests; no token, ever, over plain HTTP).
+// The offer goes to url, https:// only (the Worker), and always with the token.
 static int post_offer(const char *url, const char *token, const char *body, char *out, int size)
 {
-    if (!strncmp(url, "https://", 8)) return token && token[0] ? https_post(url, token, body, out, size) : -1;
-    char host[64], path[128] = "/";
-    int port = 80;
-    if (sscanf(url, "http://%63[^:/]:%d%127s", host, &port, path) < 1 && sscanf(url, "http://%63[^:/]%127s", host, path) < 1)
-        return -1;
-    return http_post(host, port, path, body, out, size);
+    return !strncmp(url, "https://", 8) && token && token[0] ? https_post(url, token, body, out, size) : -1;
+}
+
+// Appends to o, n bytes of size used; once something does not fit, it returns size (and appends nothing more).
+__attribute__((format(printf, 4, 5))) static int addf(char *o, int n, int size, const char *f, ...)
+{
+    if (n >= size) return size;
+    va_list a;
+    va_start(a, f);
+    int r = vsnprintf(o + n, size - n, f, a);
+    va_end(a);
+    return r < 0 || r >= size - n ? size : n + r;
 }
 
 static int offer(char *o, int size, const char *ip, int port)
@@ -308,20 +308,20 @@ static int offer(char *o, int size, const char *ip, int port)
     const char *common =
         "c=IN IP4 0.0.0.0\r\na=ice-ufrag:%s\r\na=ice-pwd:%s\r\na=fingerprint:sha-256 %s\r\na=setup:active\r\n"
         "a=%s\r\na=rtcp-mux\r\na=candidate:1 1 udp 2130706431 %s %d typ host\r\na=end-of-candidates\r\n";
-    int n = snprintf(o, size, "v=0\r\no=- %lu 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0 1 2\r\n"
-                     "m=audio 9 UDP/TLS/RTP/SAVPF %d %d\r\na=mid:0\r\n", (unsigned long)esp_random(), PT_OPUS, PT_PCMU);
-    n += snprintf(o + n, size - n, common, lufrag, lpwd, fp_hex, "sendrecv", ip, port);   // OpenAI sets a sendonly audio inactive
-    n += snprintf(o + n, size - n, "a=rtpmap:%d opus/48000/2\r\na=fmtp:%d minptime=10;useinbandfec=1\r\n"
-                  "a=rtpmap:%d PCMU/8000\r\na=ssrc:%lu cname:cores3\r\n"
-                  "m=video 9 UDP/TLS/RTP/SAVPF %d\r\na=mid:1\r\n", PT_OPUS, PT_OPUS, PT_PCMU, (unsigned long)as.ssrc,
-                  PT_H264);
-    n += snprintf(o + n, size - n, common, lufrag, lpwd, fp_hex, "sendonly", ip, port);
-    n += snprintf(o + n, size - n, "a=rtcp-rsize\r\na=rtpmap:%d H264/90000\r\na=fmtp:%d level-asymmetry-allowed=1;"
-                  "packetization-mode=1;profile-level-id=42e01f\r\na=rtcp-fb:%d nack pli\r\na=ssrc:%lu cname:cores3\r\n",
-                  PT_H264, PT_H264, PT_H264, (unsigned long)vs.ssrc);
-    n += snprintf(o + n, size - n, "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=mid:2\r\n");
-    n += snprintf(o + n, size - n, common, lufrag, lpwd, fp_hex, "sendrecv", ip, port);
-    n += snprintf(o + n, size - n, "a=sctp-port:5000\r\na=max-message-size:65536\r\n");
+    int n = addf(o, 0, size, "v=0\r\no=- %lu 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0 1 2\r\n"
+                 "m=audio 9 UDP/TLS/RTP/SAVPF %d %d\r\na=mid:0\r\n", (unsigned long)esp_random(), PT_OPUS, PT_PCMU);
+    n = addf(o, n, size, common, lufrag, lpwd, fp_hex, "sendrecv", ip, port);   // OpenAI sets a sendonly audio inactive
+    n = addf(o, n, size, "a=rtpmap:%d opus/48000/2\r\na=fmtp:%d minptime=10;useinbandfec=1\r\n"
+             "a=rtpmap:%d PCMU/8000\r\na=ssrc:%lu cname:cores3\r\n"
+             "m=video 9 UDP/TLS/RTP/SAVPF %d\r\na=mid:1\r\n", PT_OPUS, PT_OPUS, PT_PCMU, (unsigned long)as.ssrc,
+             PT_H264);
+    n = addf(o, n, size, common, lufrag, lpwd, fp_hex, "sendonly", ip, port);
+    n = addf(o, n, size, "a=rtcp-rsize\r\na=rtpmap:%d H264/90000\r\na=fmtp:%d level-asymmetry-allowed=1;"
+             "packetization-mode=1;profile-level-id=42e01f\r\na=rtcp-fb:%d nack pli\r\na=ssrc:%lu cname:cores3\r\n",
+             PT_H264, PT_H264, PT_H264, (unsigned long)vs.ssrc);
+    n = addf(o, n, size, "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=mid:2\r\n");
+    n = addf(o, n, size, common, lufrag, lpwd, fp_hex, "sendrecv", ip, port);
+    n = addf(o, n, size, "a=sctp-port:5000\r\na=max-message-size:65536\r\n");
     return n < size ? 0 : -1;
 }
 
@@ -537,7 +537,7 @@ static void rtcp_in_pkt(uint8_t *b, int n)
     }
 }
 
-// One RTP packet from the peer: the audio it sends back (PCMU), to the audio sink.
+// One RTP packet from the peer: the audio it sends back (PCMU or Opus), to the audio sink.
 static void rtp_in(uint8_t *b, int n)
 {
     const int pt = n >= 12 ? b[1] & 0x7f : -1;
@@ -579,9 +579,9 @@ static int sctp_out(const uint8_t *p, int n)
     return r == n ? 0 : -1;
 }
 
-static void sctp_msg(const uint8_t *m, int n, int binary)
+static void sctp_msg(uint8_t *m, int n, int binary)
 {
-    if (!binary && on_text) on_text((const char *)m, n);
+    if (!binary && on_text) on_text((char *)m, n);     // sctp ended it with a zero, in place
 }
 
 static void dtls_rx(uint8_t *b, int n)
@@ -596,7 +596,7 @@ static void dtls_rx(uint8_t *b, int n)
 static void rx_loop(void *arg)
 {
     static EXT_RAM_BSS_ATTR uint8_t b[1500];
-    int64_t next_check = 0;
+    int64_t next_check = 0, next_stack = 0;
     mbedtls_ssl_set_bio(&ssl, NULL, d_send, d_pending, NULL);
     sctp_start("oai-events", sctp_out, sctp_msg);
     while (rx_run) {
@@ -618,17 +618,24 @@ static void rx_loop(void *arg)
             stun_request(&peer, 0xff, 1);
             next_check = esp_timer_get_time() + 2000000;
         }
+        if (esp_timer_get_time() > next_stack) {        // for webrtc_stack_free(): read here, never from outside
+            rx_stack = uxTaskGetStackHighWaterMark(NULL);
+            next_stack = esp_timer_get_time() + 1000000;
+        }
     }
     sctp_stop();                                       // ABORT to the peer, while the rx task still owns DTLS
+    rx_stack = uxTaskGetStackHighWaterMark(NULL);
     rx_task = NULL;
     vTaskDelete(NULL);
 }
 
-int webrtc_stack_free(void) { TaskHandle_t t = rx_task; return t ? (int)uxTaskGetStackHighWaterMark(t) : -1; }
+int webrtc_stack_free(void) { return rx_stack; }
+
+int webrtc_alive(void) { return esp_timer_get_time() - last_ok < 30000000; }   // consent expires after 30 s (RFC 7675)
 
 int webrtc_stats(char *line, int size)
 {
-    int alive = esp_timer_get_time() - last_ok < 30000000;     // consent expires after 30 s (RFC 7675)
+    int alive = webrtc_alive();
     int n = snprintf(line, size, "video=%d pkt %lld B audio=%d pkt rtcp=%d pli=%d peer=%s in_audio=%d lost=%d bad=%d ",
                      vs.pkts, vs.bytes, as.pkts, rtcp_in, pli_in, alive ? "alive" : "silent", a_pkts, a_lost, a_bad);
     if (n < size) sctp_stats(line + n, size - n);
@@ -675,11 +682,12 @@ int webrtc_connect(const char *url, const char *token, char *why, int ws)
 static int connect_steps(const char *url, const char *token, char *why, int ws)
 {
     step_done = 0;
-    int ret = -1;
+    int ret = -8;                                    // this board: identity, memory, the rx task
     char *buf = NULL;
     snprintf(why, ws, "ok");
-    if (webrtc_init()) return snprintf(why, ws, "identity"), -1;
+    if (webrtc_init()) { snprintf(why, ws, "identity"); goto fail; }
     webrtc_close();
+    memset(pend, 0, sizeof pend);
     memset(&vs, 0, sizeof vs);
     memset(&as, 0, sizeof as);
     vs.ssrc = esp_random(); vs.ts0 = esp_random(); vs.seq = esp_random(); vs.pt = PT_H264;
@@ -695,9 +703,10 @@ static int connect_steps(const char *url, const char *token, char *why, int ws)
     rnd_str(lpwd, 24);
     esp_fill_random(tiebreak, sizeof tiebreak);
 
+    ret = -1;                                        // the network: no IP, the socket
     esp_netif_ip_info_t ip;
     esp_netif_t *nif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
-    if (!nif || esp_netif_get_ip_info(nif, &ip) || !ip.ip.addr) return snprintf(why, ws, "no ip"), -1;
+    if (!nif || esp_netif_get_ip_info(nif, &ip) || !ip.ip.addr) { snprintf(why, ws, "no ip"); goto fail; }
     sock = socket(AF_INET, SOCK_DGRAM, 0);
     struct sockaddr_in me = { .sin_family = AF_INET };
     socklen_t ml = sizeof me;
@@ -709,8 +718,9 @@ static int connect_steps(const char *url, const char *token, char *why, int ws)
     esp_ip4addr_ntoa(&ip.ip, ips, sizeof ips);
 
     buf = heap_caps_malloc(8192, MALLOC_CAP_SPIRAM);   // the answer (5 KB) and the offer (3 KB)
+    if (!buf) { snprintf(why, ws, "memory"); ret = -8; goto fail; }
     ret = -2;
-    if (!buf || offer(buf + 5120, 3072, ips, ntohs(me.sin_port))) { snprintf(why, ws, "offer"); goto fail; }
+    if (offer(buf + 5120, 3072, ips, ntohs(me.sin_port))) { snprintf(why, ws, "offer too big"); goto fail; }
     int st = post_offer(url, token, buf + 5120, buf, 5120);
     if (cancel) goto cancelled;
     if (st != 200 && st != 201) { snprintf(why, ws, "http %d", st); goto fail; }
@@ -802,7 +812,7 @@ static int connect_steps(const char *url, const char *token, char *why, int ws)
         rx_run = 0;
         rx_task = NULL;
         snprintf(why, ws, "rx task");
-        ret = -1;
+        ret = -8;
         goto fail;
     }
     return 0;

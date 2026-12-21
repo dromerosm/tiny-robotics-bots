@@ -19,11 +19,13 @@ esp_err_t audio_start(void);
 bool audio_ready(void);
 
 typedef void (*audio_send_fn)(const uint8_t *ulaw, int n);
-// The talk's audio on: send gets each 20 ms of cleaned microphone sound. ESP_OK or an error (the codec).
+// The talk's audio on: send gets each 20 ms of cleaned microphone sound. ESP_OK, ESP_ERR_INVALID_STATE if the
+// audio is already in use (one talk or Check at a time), or an error (the codec, no memory, no Opus decoder).
 esp_err_t audio_talk_start(audio_send_fn send);
-// Stops the sending task only: nothing calls send after it returns. Their voice still plays.
+// Stops the sending task only: nothing calls send after it returns. Their voice still plays. Any task.
 void audio_send_stop(void);
-// Everything off (calls audio_send_stop() first). Nothing may call audio_rx() any more.
+// Everything off (calls audio_send_stop() first). Any task, any number of times: it returns once all is off.
+// Nothing may call audio_rx() or audio_rx_opus() any more (see voice.h).
 void audio_talk_stop(void);
 // Their voice (one RTP payload of u-law), from the network task.
 void audio_rx(const uint8_t *ulaw, int n);

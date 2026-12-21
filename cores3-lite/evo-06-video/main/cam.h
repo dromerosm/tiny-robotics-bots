@@ -16,7 +16,5 @@ void gcam_stop(void);                         // capture off, camera in reset (c
 // *seq counts every frame the sensor sent, so gaps are the frames skipped.
 int gcam_next(const uint8_t **frame, int64_t *ts, uint32_t *seq);
 
-// Bytes the DMA wrote into the next frame (checks the size the sensor really sends: w*h*2; slow, for tests).
-int gcam_check(void);
 
 int gcam_reg(int page, int reg, int val);     // val < 0: read; returns the value, or -1

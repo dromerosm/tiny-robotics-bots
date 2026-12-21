@@ -31,6 +31,7 @@
 #define AGC_SPEECH 500.0f               // peaks below this are noise: the gain does not follow them
 #define AGC_START 4.0f                  // +12 dB until the first speech says otherwise
 #define NH 41                           // 16 <-> 8 kHz low-pass (Kaiser, cut-off 3.7 kHz): -38 dB at 4.4 kHz
+#define NX ((NH + 1) / 2)               // 8 kHz samples the interpolator reads: 21
 
 static const float hlp[(NH + 1) / 2] = {    // first half; the filter is symmetric
     -0.00006675f, 0.00016007f, 0.00045502f, -0.00040199f, -0.00150850f, 0.00048143f, 0.00365872f,
@@ -44,9 +45,12 @@ static int16_t *ring;
 static volatile uint32_t wr, rd;
 static volatile int run;
 static TaskHandle_t player;
-static float rx_hist[(NH + 1) / 2];     // the interpolator's last 8 kHz samples, newest first
+static int16_t rx_x[2 * NX];            // the interpolator's last 8 kHz samples, written twice: a window is contiguous
+static int rx_p;
+static volatile int play_stack = -1, dec_stack = -1;   // each task's least unused stack, kept by the task itself
 
-// Opus: the network task queues the packets, the opus task (core 0, below the audio) decodes them.
+// Opus: the network task queues the packets, the opus task (core 0, priority 6 like the audio task, below the
+// playback's 7) decodes them.
 static struct pkt { uint16_t n; uint8_t b[PKT_MAX]; } *pkts;   // PSRAM
 static int16_t *pcm;                    // the decoder's output, PSRAM
 static volatile uint32_t pk_wr, pk_rd;
@@ -71,24 +75,6 @@ static float leak = 1, g_s = 1, agc = AGC_START, a_out = AGC_START, env;
 static int blocks;                              // since voice_start: the first half second (codec settling) is not learned
 static struct { int played, under, drops, skips, blocks, us, dec_n, dec_us, dec_max, dec_err; float pd, pe, g; } vs;
 
-static int16_t ulaw_dec(uint8_t u)
-{
-    u = ~u;
-    int t = ((u & 0x0f) << 3) + 0x84;
-    t <<= (u & 0x70) >> 4;
-    return (u & 0x80) ? 0x84 - t : t - 0x84;
-}
-
-static uint8_t ulaw_enc(int s)
-{
-    int sign = s < 0 ? 0x80 : 0, v = s < 0 ? -s : s;
-    if (v > 32635) v = 32635;
-    v += 0x84;
-    int exp = 7;
-    for (int k = 0x4000; !(v & k) && exp; k >>= 1) exp--;
-    return ~(sign | exp << 4 | (v >> (exp + 3) & 15));
-}
-
 static int16_t sat(float v) { return v > 32767 ? 32767 : v < -32768 ? -32768 : (int16_t)lrintf(v); }
 
 static float dot(const float *a, const float *b)
@@ -103,15 +89,28 @@ static float dot(const float *a, const float *b)
 static void play_task(void *arg)
 {
     int playing = 0;
-    while (run) {
-        uint32_t have = wr - rd;
+    for (unsigned n = 0; run; n++) {
+        const uint32_t w = wr;
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);    // the samples before w are written
+        uint32_t r = rd;
+        const uint32_t have = w - r;
         if (!playing && have >= START) playing = 1;
         if (playing && have < BLK) { playing = 0; vs.under++; }
-        if (playing && have > HIGH) { rd = wr - START; vs.skips++; }
-        for (int i = 0; i < BLK; i++) m->out[i] = playing ? ring[(rd + i) & (RING - 1)] : 0;
-        if (playing) { rd += BLK; vs.played++; }
+        if (playing && have > HIGH) { r = w - START; vs.skips++; }
+        if (playing) {
+            const uint32_t i = r & (RING - 1), k = RING - i < BLK ? RING - i : BLK;
+            memcpy(m->out, ring + i, k * sizeof *ring);
+            memcpy(m->out + k, ring, (BLK - k) * sizeof *ring);
+            __atomic_thread_fence(__ATOMIC_RELEASE);    // read before the room is given back
+            rd = r + BLK;
+            vs.played++;
+        } else {
+            memset(m->out, 0, sizeof m->out);
+        }
         codec_play(m->out, BLK);                    // blocks until the DMA has room: paces the task at 20 ms
+        if (n % 50 == 0) play_stack = (int)uxTaskGetStackHighWaterMark(NULL);   // once a second
     }
+    play_stack = (int)uxTaskGetStackHighWaterMark(NULL);
     vTaskSuspend(NULL);                             // voice_stop deletes it once suspended
 }
 
@@ -119,27 +118,32 @@ static void ring_put(const int16_t *s, int n)
 {
     int16_t *r = ring;
     if (!r) return;
-    if (wr - rd + n > RING) { vs.drops++; return; }
-    for (int i = 0; i < n; i++) r[(wr + i) & (RING - 1)] = s[i];
-    wr += n;
+    const uint32_t w = wr;
+    if (w - rd + n > RING) { vs.drops++; return; }
+    const uint32_t i = w & (RING - 1), k = RING - i < (uint32_t)n ? RING - i : (uint32_t)n;
+    memcpy(r + i, s, k * sizeof *s);
+    memcpy(r, s + k, (n - k) * sizeof *s);
+    __atomic_thread_fence(__ATOMIC_RELEASE);        // the samples before the index
+    wr = w + n;
 }
 
 // PCMU: 8 -> 16 kHz as it arrives. A zero after each sample, then the low-pass (gain 2): the first output of
-// each pair takes the even taps (the centre one among them), the second the odd ones.
+// each pair takes the even taps t = 2j (the centre one among them), the second the odd ones t = 2j + 1, both on
+// x[j], the 8 kHz sample j steps back. Tap t is hlp[t] up to the centre (t = 20), hlp[40 - t] after it.
 void voice_rx(const uint8_t *u, int n)
 {
     int16_t out[2 * 160];
-    float *x = rx_hist;                             // x[j]: the 8 kHz sample j steps back
     while (n > 0) {
         const int k = n > 160 ? 160 : n;
         for (int i = 0; i < k; i++) {
-            memmove(x + 1, x, ((NH + 1) / 2 - 1) * sizeof *x);
-            x[0] = ulaw_dec(u[i]);
+            rx_p = rx_p ? rx_p - 1 : NX - 1;
+            rx_x[rx_p] = rx_x[rx_p + NX] = ulaw_dec(u[i]);
+            const int16_t *x = &rx_x[rx_p];
             float a = 0, b = 0;
-            for (int t = 0; t < NH; t++) {
-                const float c = hlp[t < (NH + 1) / 2 ? t : NH - 1 - t];
-                if (t % 2 == 0) a += c * x[t / 2]; else b += c * x[t / 2];
-            }
+            for (int j = 0; j <= (NH - 1) / 4; j++) a += hlp[2 * j] * x[j];           // t = 0 .. 20
+            for (int j = (NH - 1) / 4 + 1; j < NX; j++) a += hlp[NH - 1 - 2 * j] * x[j];   // t = 22 .. 40
+            for (int j = 0; j < (NH - 1) / 4; j++) b += hlp[2 * j + 1] * x[j];       // t = 1 .. 19
+            for (int j = (NH - 1) / 4; j < NX - 1; j++) b += hlp[NH - 2 - 2 * j] * x[j];   // t = 21 .. 39
             out[2 * i] = sat(2 * a);
             out[2 * i + 1] = sat(2 * b);
         }
@@ -167,7 +171,8 @@ int voice_opus(void) { return opus_in; }
 
 static void opus_task(void *arg)
 {
-    while (dec_run) {
+    for (unsigned n = 0; dec_run; n++) {
+        if (n % 50 == 0) dec_stack = (int)uxTaskGetStackHighWaterMark(NULL);   // every 1 to 5 s
         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(100));
         while (dec_run && pk_rd != pk_wr) {
             struct pkt *s = &pkts[pk_rd % PKTS];
@@ -186,6 +191,7 @@ static void opus_task(void *arg)
             ring_put(pcm, fr.decoded_size / sizeof *pcm);
         }
     }
+    dec_stack = (int)uxTaskGetStackHighWaterMark(NULL);
     vTaskSuspend(NULL);
 }
 
@@ -275,7 +281,7 @@ int voice_tx(const int16_t *lr, const int16_t *ref, int frames, uint8_t *out)
     return BLK / 2;
 }
 
-int voice_stack_free(void) { TaskHandle_t t = player; return t ? (int)uxTaskGetStackHighWaterMark(t) : -1; }
+int voice_stack_free(void) { return play_stack; }
 
 void voice_stats(char *line, int size)
 {
@@ -285,7 +291,7 @@ void voice_stats(char *line, int size)
              "rx=%s opus=%d dec_us=%d dec_max=%d dec_err=%d dec_stack=%d",
              vs.played, codec_out_level(), vs.under, vs.drops, vs.skips, (int)((wr - rd) / 16), erle, vs.g / n,
              20 * log10f(agc), vs.us / n, opus_in ? "opus" : "pcmu", vs.dec_n, vs.dec_n ? vs.dec_us / vs.dec_n : 0,
-             vs.dec_max, vs.dec_err, decoder ? (int)uxTaskGetStackHighWaterMark(decoder) : -1);
+             vs.dec_max, vs.dec_err, dec_stack);
     memset(&vs, 0, sizeof vs);
 }
 
@@ -305,23 +311,29 @@ int voice_start(int aec)
     env = 0;
     blocks = 0;
     aec_mode = aec;
-    memset(rx_hist, 0, sizeof rx_hist);
+    memset(rx_x, 0, sizeof rx_x);
+    rx_p = 0;
     opus_in = 0;
+    play_stack = dec_stack = -1;
     // Opus to 16 kHz mono. Its state (about 20 KB) and the packets go to PSRAM (malloc above 2 KB does). The
-    // decoder's task has its stack in PSRAM too: it never writes the flash.
+    // decoder's task has its stack in PSRAM too: it never writes the flash. Without it a peer that sends Opus
+    // would never be heard, so no decoder fails the start (it costs no more than a working one).
     pk_wr = pk_rd = 0;
     pkts = heap_caps_malloc(PKTS * sizeof *pkts, MALLOC_CAP_SPIRAM);
     pcm = heap_caps_malloc(PCM_MAX * sizeof *pcm, MALLOC_CAP_SPIRAM);
     esp_opus_dec_cfg_t oc = ESP_OPUS_DEC_CONFIG_DEFAULT();
     oc.sample_rate = ESP_AUDIO_SAMPLE_RATE_16K;
     oc.channel = ESP_AUDIO_MONO;
-    if (pkts && pcm && esp_opus_dec_open(&oc, sizeof oc, &dec) == ESP_AUDIO_ERR_OK) {
+    void *d = NULL;
+    if (pkts && pcm && esp_opus_dec_open(&oc, sizeof oc, &d) == ESP_AUDIO_ERR_OK) {
+        dec = d;
         dec_run = 1;
         if (xTaskCreatePinnedToCoreWithCaps(opus_task, "opus", 16384, NULL, 6, &decoder, 0, MALLOC_CAP_SPIRAM) != pdPASS) {
             dec_run = 0;
             decoder = NULL;
         }
     }
+    if (!decoder) { heap_caps_free(r); voice_stop(); return -1; }   // voice_stop closes the decoder, frees the rest
     ring = r;                                   // last: voice_rx (network task) may already be calling
     run = 1;
     // Stack in PSRAM: the task only moves samples to the I2S driver.

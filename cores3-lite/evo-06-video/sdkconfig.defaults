@@ -49,8 +49,8 @@ CONFIG_ESP_WIFI_RX_BA_WIN=12
 # cross-signed by GlobalSign Root CA, which is not in the bundle (04-talk).
 CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y
 CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_CROSS_SIGNED_VERIFY=y
-# workers.dev now comes as WE1 -> GTS Root R4 cross-signed by GlobalSign Root CA (R1), and the board looks
-# for that last one, which ESP-IDF's bundle no longer has (2026-12-21: "No matching trusted root"). Added
+# The Worker (stackchan-talk.diegoromero.es, and workers.dev too) sends WE1/WE6 -> GTS Root R4 cross-signed
+# by GlobalSign Root CA (R1), and the board looks for that last one, which ESP-IDF's bundle does not have. Added
 # from the macOS system roots; SHA-256 EB:D4:10:40:...:D4:33:1C:99, valid until 2028-01-28.
 CONFIG_MBEDTLS_CUSTOM_CERTIFICATE_BUNDLE=y
 CONFIG_MBEDTLS_CUSTOM_CERTIFICATE_BUNDLE_PATH="certs/globalsign_root_ca.pem"

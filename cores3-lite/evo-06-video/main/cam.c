@@ -11,8 +11,7 @@
 #define CAM_ADDR 0x21
 #include "tr_board.h"                   // AW9523 P1_0 (camera reset), shared with the screen and audio
 #define MAXF (CAM_W * CAM_H * 2)
-#define GUARD 4096                      // room past the frame, to see a sensor that sends too much
-#define FILL 0xA5
+#define GUARD 4096                      // room past the frame: a sensor that sends too much writes there
 
 // A 512x384 window centred on the 640x480 array (80% of the field), the ISP subsample 1/2, then the ISP output
 // crop to exactly 256x192 (the subsample leaves a few extra rows and columns: at 320x240 it sent 156288 bytes
@@ -161,22 +160,6 @@ int gcam_next(const uint8_t **frame, int64_t *ts, uint32_t *s)
     *ts = ends[held];
     *s = seq;
     return 0;
-}
-
-int gcam_check(void)
-{
-    if (!ctlr) return -1;
-    if (held < 0 && wait_frames(1)) return -2;
-    memset(bufs[held], FILL, MAXF + GUARD);      // not being written: mark it, then see what lands in it
-    int mark = held;
-    for (int i = 0; i < 4; i++) {                // frames alternate; take the next one that lands in it
-        if (wait_frames(1)) return -2;
-        if (held == mark) break;
-    }
-    if (held != mark) return -3;
-    int n = MAXF + GUARD;
-    while (n > 0 && bufs[held][n - 1] == FILL) n--;
-    return n;
 }
 
 int gcam_reg(int page, int reg, int val)

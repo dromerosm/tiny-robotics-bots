@@ -50,6 +50,7 @@
 #include "sdkconfig.h"
 #include "tr_board.h"
 #include "video.h"
+#include "voice.h"
 
 // The mockups' palette.
 #define BG      GFX_RGB(9, 14, 24)
@@ -184,6 +185,20 @@ static void btn_show(int i, bool pressed)
 {
     btn_draw(&btns[i], pressed);
     gfx_flush_rect(btns[i].x, btns[i].y, btns[i].w, btns[i].h);
+}
+
+// A button's new look, drawn alone (no redraw of the screen).
+static void btn_set(btn_id_t id, const icon_t *icon, const char *label, uint16_t bg, uint16_t fg)
+{
+    for (int i = 0; i < n_btns; i++) {
+        if (btns[i].id == id) {
+            btns[i].icon = icon;
+            btns[i].label = label;
+            btns[i].bg = bg;
+            btns[i].fg = fg;
+            btn_show(i, false);
+        }
+    }
 }
 
 // The i-th of n buttons across the bottom: an icon over its label.
@@ -467,8 +482,15 @@ static void bars_compute(uint8_t *h)
     const float mic = audio_muted() ? 0 : audio_mic_level(), spk = audio_speaker_level();
     const float level = mic > spk ? mic : spk;
     static uint32_t seed = 1;
+    static float bell_w[BARS];
+    if (!bell_w[0]) { // the bell's shape: once
+        for (int i = 0; i < BARS; i++) {
+            const float u = (i - (BARS - 1) / 2.0f) / (BARS / 2.6f);
+            bell_w[i] = expf(-u * u);
+        }
+    }
     for (int i = 0; i < BARS; i++) {
-        const float u = (i - (BARS - 1) / 2.0f) / (BARS / 2.6f), bell = expf(-u * u);
+        const float bell = bell_w[i];
         seed = seed * 1664525u + 1013904223u;
         const float jitter = level > 0.02f ? 0.55f + 0.45f * (float)(seed >> 24) / 255.0f : 0;
         int v = 6 + (int)((bars_h - 6) * level * bell * jitter);
@@ -938,8 +960,11 @@ static void save_task(void *arg)
     vTaskDelete(NULL);
 }
 
+static int64_t save_at; // when to save the settings (Volume on Home), 0 none
+
 static void settings_save(void)
 {
+    save_at = 0;
     xTaskCreatePinnedToCore(save_task, "ui_save", 3072, NULL, 2, NULL, 0);
 }
 
@@ -1000,17 +1025,6 @@ static void chk_video(const uint8_t *h264, int len, int64_t ts_us)
     // Not sent anywhere: only the screen's copy (video_preview) is wanted.
 }
 
-static uint8_t ulaw_enc(int s)
-{
-    const int sign = s < 0 ? 0x80 : 0;
-    int v = s < 0 ? -s : s, exp = 7;
-    v = (v > 32635 ? 32635 : v) + 0x84;
-    for (int k = 0x4000; !(v & k) && exp; k >>= 1) {
-        exp--;
-    }
-    return (uint8_t)~(sign | exp << 4 | (v >> (exp + 3) & 15));
-}
-
 // Two notes (880 Hz, then 1320 Hz), each fading out: a chime, not a beep.
 static void tone_make(void)
 {
@@ -1023,6 +1037,13 @@ static void tone_make(void)
 
 static void check_open(void)
 {
+    // A talk that is closing (End a moment ago) still has the audio and the camera: up to about 2 s.
+    for (int i = 0; i < 50 && !live_hold(true); i++) {
+        vTaskDelay(pdMS_TO_TICKS(50));
+    }
+    if (!live_hold(true)) {
+        return; // a talk runs: no check
+    }
     chk_px = heap_caps_malloc(CHK_W * CHK_H * 2, MALLOC_CAP_SPIRAM);
     tone = heap_caps_malloc(TONE_LEN, MALLOC_CAP_SPIRAM);
     if (tone) {
@@ -1050,6 +1071,7 @@ static void check_close(void)
     heap_caps_free(tone);
     chk_px = NULL;
     tone = NULL;
+    live_hold(false);
 }
 
 static void chk_camera(void)
@@ -1264,9 +1286,10 @@ static screen_t which(void)
 }
 
 // What, besides the screen, makes it draw again whole: the buttons' states and the talk's layout.
+// Mute and, outside a talk, Camera change only their button: on_button() draws it alone.
 static uint32_t layout_key(screen_t s)
 {
-    return (uint32_t)live_camera_on() | (uint32_t)audio_muted() << 1 | (uint32_t)(s == S_INFO ? page : 0) << 4 |
+    return (uint32_t)(s == S_TALK && live_camera_on()) | (uint32_t)(s == S_INFO ? page : 0) << 4 |
            (uint32_t)(s == S_INFO && live_state() == LIVE_TALKING) << 8;
 }
 
@@ -1314,18 +1337,19 @@ static void draw_all(screen_t s)
 static void on_button(btn_id_t id)
 {
     switch (id) {
-        case B_CAMERA:
-            live_camera(!live_camera_on());
+        case B_CAMERA: {
+            const bool cam = !live_camera_on();
+            live_camera(cam);
+            if (shown != S_TALK) { // in a talk the picture comes and goes: layout_key() draws it all
+                btn_set(B_CAMERA, cam ? &icon_cam : &icon_cam_off, "Camera", cam ? TEAL : CARD, cam ? DARK : WHITE);
+            }
             break;
+        }
         case B_VOLUME:
             vol_step = (vol_step + 1) % 4;
             audio_volume(vol_steps[vol_step]);
-            for (int i = 0; i < n_btns; i++) { // only its icon changes
-                if (btns[i].id == B_VOLUME) {
-                    btns[i].icon = vol_icons[vol_step];
-                    btn_show(i, false);
-                }
-            }
+            btn_set(B_VOLUME, vol_icons[vol_step], "Volume", CARD, WHITE);
+            save_at = esp_timer_get_time() + 3000000; // kept once the taps stop
             break;
         case B_SETTINGS:
             settings = true;
@@ -1337,9 +1361,12 @@ static void on_button(btn_id_t id)
         case B_CANCEL:
             live_stop();
             break;
-        case B_MUTE:
-            audio_mute(!audio_muted());
+        case B_MUTE: {
+            const bool m = !audio_muted();
+            audio_mute(m);
+            btn_set(B_MUTE, m ? &icon_mic_off : &icon_mic, m ? "Muted" : "Mute", m ? AMBER : CARD, m ? DARK : WHITE);
             break;
+        }
         case B_BACK: // Info, Settings or Check: back where they came from
             if (checking) {
                 check_close();
@@ -1410,12 +1437,14 @@ static void tap(screen_t s, int x, int y)
     }
 }
 
+#if CONFIG_EVO06_DEBUG
 static volatile int show_page = -2; // from ui_show(), for ui_task; -2 none
 
 void ui_show(int p)
 {
     show_page = p < 0 ? -1 : p % PAGES;
 }
+#endif
 
 static void ui_task(void *arg)
 {
@@ -1476,11 +1505,13 @@ static void ui_task(void *arg)
             }
             state_was = st;
         }
+#if CONFIG_EVO06_DEBUG
         if (show_page != -2) {
             info = show_page >= 0;
             page = info ? show_page : page;
             show_page = -2;
         }
+#endif
         const int64_t now = esp_timer_get_time();
         if (asking && now - asking > 5000000) { // no answer: keep it on
             asking = 0;
@@ -1501,6 +1532,9 @@ static void ui_task(void *arg)
                 if (s == S_CHECK) {
                     tr_sleep_activity(); // no sleep while checking
                 }
+                if (save_at && now >= save_at) {
+                    settings_save();
+                }
                 if (s == S_INFO) {
                     tick_info();
                 } else if (s == S_STANDBY) {
@@ -1518,8 +1552,8 @@ static void ui_task(void *arg)
                 tick_check(now);
             }
         }
-        // 20 ms while touched or in a talk (the bars), else 50 ms.
-        vTaskDelay(pdMS_TO_TICKS(down || s == S_TALK || s == S_CHECK ? 20 : 50));
+        // 20 ms while touched, 40 ms in a talk or a check (the bars move 8 times a second), else 50 ms.
+        vTaskDelay(pdMS_TO_TICKS(down ? 20 : s == S_TALK || s == S_CHECK ? 40 : 50));
     }
 }
 
