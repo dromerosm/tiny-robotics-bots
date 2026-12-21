@@ -226,6 +226,46 @@ typedef struct {
 
 static bar_t bar_now, bar_drawn;
 
+// Battery time left. The CoreS3 Lite has no current sensor, so it comes from how fast the fuel gauge falls:
+// the times of its last drops of 1 % (the gauge only moves in whole percent), and the percent left at that
+// pace. Only on battery; USB power starts it again. Until the second drop it cannot tell.
+#define DROPS 8 // the pace over the last 7 % at most: it follows what the robot does now
+
+static int64_t drop_t[DROPS];
+static int drop_p[DROPS], n_drops, lowest = -1;
+
+static void battery_track(const tr_power_t *p)
+{
+    if (!p->battery || p->usb) {
+        n_drops = 0;
+        lowest = -1;
+        return;
+    }
+    if (lowest >= 0 && p->percent < lowest) { // a rise is the gauge settling, not a charge: only falls count
+        if (n_drops == DROPS) {
+            memmove(drop_t, drop_t + 1, (DROPS - 1) * sizeof(*drop_t));
+            memmove(drop_p, drop_p + 1, (DROPS - 1) * sizeof(*drop_p));
+            n_drops--;
+        }
+        drop_t[n_drops] = esp_timer_get_time(); // runs on in light sleep: the pace includes the sleep
+        drop_p[n_drops] = p->percent;
+        n_drops++;
+    }
+    if (lowest < 0 || p->percent < lowest) {
+        lowest = p->percent;
+    }
+}
+
+// Minutes left at the pace of the last drops; -1 while it cannot tell.
+static int battery_minutes(int percent)
+{
+    if (n_drops < 2) {
+        return -1;
+    }
+    const float minutes = (drop_t[n_drops - 1] - drop_t[0]) / 60e6f, fell = drop_p[0] - drop_p[n_drops - 1];
+    return minutes > 0 && fell > 0 ? (int)(percent * minutes / fell) : -1;
+}
+
 static void bar_read(void)
 {
     memset(&bar_now, 0, sizeof(bar_now));
@@ -248,6 +288,9 @@ static void bar_read(void)
     if (!power_at || t - power_at > 10000000) { // the power chip every 10 s
         power_at = t;
         have = tr_power_read(&p) == ESP_OK;
+        if (have) {
+            battery_track(&p);
+        }
     }
     bar_now.percent = have && p.battery ? p.percent : -1;
     bar_now.charging = have && p.usb;
@@ -695,6 +738,14 @@ static void info_read(void)
                 row(&icon_r_battery, "Battery", power.percent, 0, "%d%%  %d.%02d V", power.percent,
                     power.millivolts / 1000, power.millivolts % 1000 / 10);
                 row(&icon_r_bolt, "State", -1, 0, "%c%s", power.state[0] - 32, power.state + 1);
+                if (!power.usb) {
+                    const int m = battery_minutes(power.percent);
+                    if (m < 0) {
+                        row(&icon_r_clock, "Time left", -1, 0, "Estimating");
+                    } else {
+                        row(&icon_r_clock, "Time left", -1, 0, "%d h %02d min", m / 60, m % 60);
+                    }
+                }
             } else {
                 row(&icon_r_battery, "Battery", -1, 0, have_power ? "None" : "No answer");
             }
