@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include "esp_heap_caps.h"
 #include "psa/crypto.h"
 
 static const char MSG[] = "evo-06 crypto self-test";
@@ -73,6 +74,36 @@ static const uint8_t SHA384_ABC[48] = {
     0x80, 0x86, 0x07, 0x2b, 0xa1, 0xe7, 0xcc, 0x23, 0x58, 0xba, 0xec, 0xa1, 0x34, 0xc8, 0x25, 0xa7,
 };
 
+// 1500 bytes, byte i = i * 7 + 3: hashed by DMA (a short input is not), from PSRAM and from
+// internal RAM.
+enum { LONG_N = 1500 };
+static const uint8_t SHA256_LONG[32] = {
+    0x3b, 0x34, 0x24, 0x06, 0x29, 0x31, 0x1f, 0x96, 0x14, 0x4f, 0xbd, 0x49, 0xd8, 0x85, 0xf4, 0x57,
+    0x6c, 0x7b, 0x6a, 0xcb, 0xe7, 0x53, 0x80, 0x25, 0xa7, 0x37, 0x43, 0x9f, 0xaa, 0x42, 0x9a, 0x5d,
+};
+static const uint8_t SHA384_LONG[48] = {
+    0xfe, 0xaf, 0x7d, 0xfa, 0xb8, 0xe7, 0xd0, 0xfb, 0xea, 0x26, 0xa1, 0x7b, 0x24, 0x48, 0xef, 0x3c,
+    0x9f, 0xf9, 0x65, 0x58, 0x18, 0x87, 0xee, 0xde, 0x50, 0x1d, 0x06, 0x6d, 0x24, 0xee, 0xdc, 0xa7,
+    0xc7, 0xc2, 0x8e, 0xbd, 0x54, 0x54, 0xfc, 0x94, 0xf6, 0x3d, 0x2f, 0x8b, 0x82, 0xc2, 0x4a, 0xd7,
+};
+
+static bool long_ok(psa_algorithm_t alg, const uint8_t *want, size_t want_len, uint32_t caps)
+{
+    uint8_t *d = heap_caps_malloc(LONG_N, caps);
+    if (!d) {
+        return false;
+    }
+    for (int i = 0; i < LONG_N; i++) {
+        d[i] = (uint8_t)(i * 7 + 3);
+    }
+    uint8_t h[64];
+    size_t n = 0;
+    const bool ok = psa_hash_compute(alg, d, LONG_N, h, sizeof(h), &n) == PSA_SUCCESS &&
+                    n == want_len && !memcmp(h, want, n);
+    heap_caps_free(d);
+    return ok;
+}
+
 static bool hash_ok(psa_algorithm_t alg, const uint8_t *want, size_t want_len)
 {
     uint8_t h[64];
@@ -99,17 +130,35 @@ static bool verify_ok(psa_key_type_t type, size_t bits, psa_algorithm_t alg, con
     return ok;
 }
 
+bool crypto_claim_dma(void)
+{
+    return psa_crypto_init() == PSA_SUCCESS &&
+           long_ok(PSA_ALG_SHA_256, SHA256_LONG, sizeof(SHA256_LONG), MALLOC_CAP_INTERNAL);
+}
+
+#define OK(b) ((b) ? "ok" : "BAD")
+
 int crypto_check(char *text, size_t size)
 {
     const bool s256 = hash_ok(PSA_ALG_SHA_256, SHA256_ABC, sizeof(SHA256_ABC));
     const bool s384 = hash_ok(PSA_ALG_SHA_384, SHA384_ABC, sizeof(SHA384_ABC));
+    const bool l256x =
+        long_ok(PSA_ALG_SHA_256, SHA256_LONG, sizeof(SHA256_LONG), MALLOC_CAP_SPIRAM);
+    const bool l256i =
+        long_ok(PSA_ALG_SHA_256, SHA256_LONG, sizeof(SHA256_LONG), MALLOC_CAP_INTERNAL);
+    const bool l384x =
+        long_ok(PSA_ALG_SHA_384, SHA384_LONG, sizeof(SHA384_LONG), MALLOC_CAP_SPIRAM);
+    const bool l384i =
+        long_ok(PSA_ALG_SHA_384, SHA384_LONG, sizeof(SHA384_LONG), MALLOC_CAP_INTERNAL);
     const bool ec =
         verify_ok(PSA_KEY_TYPE_ECC_PUBLIC_KEY(PSA_ECC_FAMILY_SECP_R1), 384,
                   PSA_ALG_ECDSA(PSA_ALG_SHA_384), EC_PUB, sizeof(EC_PUB), EC_SIG, sizeof(EC_SIG));
     const bool rsa =
         verify_ok(PSA_KEY_TYPE_RSA_PUBLIC_KEY, 2048, PSA_ALG_RSA_PKCS1V15_SIGN(PSA_ALG_SHA_256),
                   RSA_PUB, sizeof(RSA_PUB), RSA_SIG, sizeof(RSA_SIG));
-    snprintf(text, size, "sha256 %s, sha384 %s, ecdsa p384 %s, rsa 2048 %s", s256 ? "ok" : "BAD",
-             s384 ? "ok" : "BAD", ec ? "ok" : "BAD", rsa ? "ok" : "BAD");
-    return (s256 ? 0 : 1) | (s384 ? 0 : 2) | (ec ? 0 : 4) | (rsa ? 0 : 8);
+    // Each SHA: short / long in PSRAM / long in internal RAM.
+    snprintf(text, size, "sha256 %s/%s/%s, sha384 %s/%s/%s, ecdsa %s, rsa %s", OK(s256), OK(l256x),
+             OK(l256i), OK(s384), OK(l384x), OK(l384i), OK(ec), OK(rsa));
+    return (s256 && l256x && l256i ? 0 : 1) | (s384 && l384x && l384i ? 0 : 2) | (ec ? 0 : 4) |
+           (rsa ? 0 : 8);
 }

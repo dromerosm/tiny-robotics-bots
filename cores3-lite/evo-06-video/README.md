@@ -25,12 +25,16 @@ The Worker's side is `POST /rtc` in [talk-key](../../workers/talk-key). It adds 
 
 The board sends one HTTPS POST with the offer to `https://<host of TALK_URL>/rtc?voice=<name>`, with the robot token in `X-Robot-Token`. `TALK_URL` uses the custom domain `stackchan-talk.diegoromero.es`. The board checks the Worker's certificate against ESP-IDF's CA bundle plus one root of our own, `certs/globalsign_root_ca.pem`. Cloudflare's chain ends at GTS Root R4, cross-signed by GlobalSign Root CA, and ESP-IDF's bundle no longer has that root (`sdkconfig.defaults` explains it). **This root expires on 2028-01-28.** Replace it before then, or every talk fails at the TLS step.
 
-On 2026-12-21 the Worker's certificate check failed again and again ("PSA signature verification failed", -149), although the chain is valid: openssl checks every signature in it. Each time, it kept failing until the board restarted. The SHA hardware was the first suspect, but it is not proven guilty: 42 handshakes out of 42 passed with it afterwards (after boot, after sleep, after the camera and the microphones), and 1,920 hashes of data in PSRAM, at every offset, matched the same hashes from internal RAM. So the hardware stays on, and the board watches for the failure:
+On 2026-12-21 the Worker's certificate check failed again and again ("PSA signature verification failed", -149), although the chain is valid: openssl checks every signature in it. It kept failing until the board restarted. The cause: ESP-IDF gives the SHA and AES units a DMA channel the first time they hash a long input, and keeps it. When Check had run before any talk since boot, the camera and the I2S port had already taken and released their channels. The channel the crypto got next hashed long inputs wrong, from PSRAM and from internal RAM alike, until a restart. Short inputs (no DMA) stayed right, so the error showed only on certificates. Seen on the board: a fresh boot, Check, then 0 handshakes out of 4.
 
-- When the certificate check fails, `crypto_check.c` tests SHA-256, SHA-384, ECDSA P-384 and RSA-2048 against fixed answers (under a second) and puts the result in the error and the log. That tells a broken crypto unit from a bad certificate.
-- After two failures in a row the board restarts on its own, once the talk is over, because a restart cleared it every time. GET `/video` then shows why (`last restart (asked): ...`).
+The fix: `crypto_claim_dma()` hashes 1,500 bytes at boot, before the camera starts. The crypto then holds a channel nobody else has used. With it: three Checks in a row, then Check and a sleep, all hashes right and 10 handshakes out of 10. The SHA hardware stays on.
 
-ESP-IDF's bundle code ignores the result of the hash (`psa_hash_compute`), so a failed hash would show up as a bad signature.
+In case it comes back:
+
+- When the certificate check fails, `crypto_check.c` tests SHA-256 and SHA-384 (short, and 1,500 bytes from PSRAM and from internal RAM), ECDSA P-384 and RSA-2048 against fixed answers, in under a second. The result goes into the error and the log.
+- After two failures in a row the board restarts on its own, once the talk is over. GET `/video` and the boot log then say why (`last restart (asked): ...`).
+
+ESP-IDF's bundle code also ignores the result of the hash (`psa_hash_compute`), which is why a wrong hash showed up as a bad signature.
 
 ### Audio
 
@@ -115,7 +119,8 @@ Only in the debug build (`CONFIG_EVO06_DEBUG`, set by `sdkconfig.debug`):
 | `POST /video?test=cam\|encode\|off` | With no talk: the camera alone, or the camera and the encoder, with nothing sent |
 | `POST /video?ask=1` | In a talk: asks the model by text what the camera shows |
 | `POST /video?tls=10` | 10 HTTPS POSTs to the Worker's `/`, with no token: the certificate check alone, nothing reaches OpenAI. `GET /video` counts them |
-| `POST /video?crypto=1` | Runs the crypto self-test now and returns its result |
+| `POST /video?crypto=1\|2` | Runs the crypto self-test now and returns its result (2: from a task with its stack in PSRAM, as a talk's) |
+| `POST /video?check=1\|0` | Opens Check (as Settings, then Check) or closes it |
 | `POST /video?reg=d3[&val=80][&page=1]` | Read or write a camera register (hex) |
 | `POST /video?page=-1\|0..4` | Show the talk screen (-1) or an info page |
 | `GET /video/frame` | The last frame as the encoder rebuilt it: 256 x 192 I420, no header |
@@ -145,5 +150,5 @@ The `WIFI_ENV` file needs `TALK_URL` and `TALK_TOKEN`, as in 04-talk. Over the a
 - Opus FEC: the offer asks for `useinbandfec=1`, but the decoder never uses it to fill a lost packet.
 - Compare our echo canceller with esp-sr's (04-talk) in a real talk.
 - Cancel cannot cut the HTTPS call to the Worker (`esp_http_client`). The screen goes back to Home at once, but the next talk waits for the answer or the call's 15 s timeout.
-- Find out why the certificate check fails until a restart (see above). The self-test result in the log, the next time it happens, says where to look.
+- Report the crypto DMA channel taken after the camera's and the I2S port's (see above) to ESP-IDF, with the unchecked `psa_hash_compute`.
 - Replace `certs/globalsign_root_ca.pem` before 2028-01-28.

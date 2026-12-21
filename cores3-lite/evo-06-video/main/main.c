@@ -14,6 +14,7 @@
 //            our Worker (workers/talk-key, POST /rtc)
 #include "audio.h"
 #include "crash.h"
+#include "crypto_check.h"
 #include "esp_log.h"
 #include "esp_netif_sntp.h"
 #include <stdlib.h>
@@ -37,6 +38,10 @@ void app_main(void)
         if (why[0]) {
             ESP_LOGW(TAG, "%s", why);
         }
+    }
+    // The crypto units' DMA channel before the camera's and the I2S port's: see crypto_check.h.
+    if (!crypto_claim_dma()) {
+        ESP_LOGE(TAG, "SHA by DMA is wrong at boot");
     }
     // The camera and the encoder first: the encoder takes its memory in
     // internal RAM while there is most of it (before Wi-Fi). If this new

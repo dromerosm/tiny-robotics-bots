@@ -339,6 +339,15 @@ static void live_url(char *url, size_t size)
 // task with its stack in PSRAM as the talk's. Counts the handshakes that passed the certificate
 // check.
 static volatile int tls_ok, tls_fail, tls_left;
+static char crypto_text[96];
+
+static void crypto_task(void *arg)
+{
+    char text[96];
+    crypto_check(text, sizeof(text));
+    memcpy(crypto_text, text, sizeof(text));
+    vTaskDeleteWithCaps(NULL);
+}
 
 static void tls_task(void *arg)
 {
@@ -424,8 +433,9 @@ static bool session_open(void)
             return false;
         }
         if (webrtc_cert_failed()) {
-            // A valid chain has failed this check, until a restart (2026-12-21): test the crypto
-            // units, and after the second failure in a row restart, which cleared it every time.
+            // A valid chain failed this check until a restart when the crypto DMA was bad
+            // (2026-12-21; fixed by crypto_claim_dma). If it comes back: test the crypto units and,
+            // after the second failure in a row, restart.
             char check[96];
             crypto_check(check, sizeof(check));
             cert_fails++;
@@ -922,7 +932,18 @@ esp_err_t live_post(httpd_req_t *req)
         // check the video without speaking to the robot.
         if (httpd_query_key_value(query, "crypto", value, sizeof(value)) == ESP_OK) {
             char text[96];
-            crypto_check(text, sizeof(text));
+            if (atoi(value) == 2) { // from a task with its stack in PSRAM, as the talk's
+                crypto_text[0] = 0;
+                if (xTaskCreatePinnedToCoreWithCaps(crypto_task, "crypto", 8192, NULL, 4, NULL, 0,
+                                                    MALLOC_CAP_SPIRAM) == pdPASS) {
+                    for (int i = 0; i < 40 && !crypto_text[0]; i++) {
+                        vTaskDelay(pdMS_TO_TICKS(100));
+                    }
+                }
+                snprintf(text, sizeof(text), "%s", crypto_text);
+            } else {
+                crypto_check(text, sizeof(text));
+            }
             httpd_resp_set_type(req, "text/plain");
             strcat(text, "\n");
             return httpd_resp_sendstr(req, text);
@@ -958,6 +979,11 @@ esp_err_t live_post(httpd_req_t *req)
         }
 #if CONFIG_EVO06_DEBUG
         // page=-1: the talk screen; page=0..4: an info page (without reg=).
+        if (httpd_query_key_value(query, "check", value, sizeof(value)) == ESP_OK) {
+            ui_check(atoi(value));
+            httpd_resp_set_type(req, "text/plain");
+            return httpd_resp_sendstr(req, "ok");
+        }
         if (httpd_query_key_value(query, "reg", value, sizeof(value)) != ESP_OK &&
             httpd_query_key_value(query, "page", value, sizeof(value)) == ESP_OK) {
             ui_show(atoi(value));

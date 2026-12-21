@@ -1580,6 +1580,13 @@ void ui_show(int p)
 {
     show_page = p < 0 ? -1 : p % PAGES;
 }
+
+static volatile int show_check = -1; // from ui_check(), for ui_task; -1 none
+
+void ui_check(bool on)
+{
+    show_check = on;
+}
 #endif
 
 static void ui_task(void *arg)
@@ -1648,6 +1655,15 @@ static void ui_task(void *arg)
             info = show_page >= 0;
             page = info ? show_page : page;
             show_page = -2;
+        }
+        if (show_check != -1) { // as the taps: Settings then Check, or Back twice
+            if (show_check) {
+                settings = true;
+                check_open();
+            } else {
+                settings_close();
+            }
+            show_check = -1;
         }
 #endif
         const int64_t now = esp_timer_get_time();

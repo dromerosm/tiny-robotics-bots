@@ -7,5 +7,12 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+// ESP-IDF takes the DMA channel of the SHA and AES units on their first long input, and keeps it.
+// Taken after the camera and the I2S port have let theirs go (Check before any talk), that channel
+// hashes wrong until a restart: every certificate check fails (2026-12-21). Called at boot, before
+// the camera, it takes a channel no one has used. Returns false if that first hash is already
+// wrong.
+bool crypto_claim_dma(void);
+
 // 0 when all pass, else a mask (1 SHA-256, 2 SHA-384, 4 ECDSA, 8 RSA); text says which.
 int crypto_check(char *text, size_t size);
