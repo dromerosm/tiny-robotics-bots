@@ -341,6 +341,10 @@ static void live_url(char *url, size_t size)
 static volatile int tls_ok, tls_fail, tls_left;
 static char crypto_text[96];
 
+static void no_audio_out(const uint8_t *ulaw, int n)
+{
+}
+
 static void crypto_task(void *arg)
 {
     char text[96];
@@ -434,8 +438,8 @@ static bool session_open(void)
         }
         if (webrtc_cert_failed()) {
             // A valid chain failed this check until a restart when the crypto DMA was bad
-            // (2026-12-21; fixed by crypto_claim_dma). If it comes back: test the crypto units and,
-            // after the second failure in a row, restart.
+            // (esp-idf#18640; fixed by v6.1.1 and crypto_claim_dma). If it comes back: test the
+            // crypto units and, after the second failure in a row, restart.
             char check[96];
             crypto_check(check, sizeof(check));
             cert_fails++;
@@ -979,6 +983,43 @@ esp_err_t live_post(httpd_req_t *req)
         }
 #if CONFIG_EVO06_DEBUG
         // page=-1: the talk screen; page=0..4: an info page (without reg=).
+        if (httpd_query_key_value(query, "noclaim", value, sizeof(value)) == ESP_OK) {
+            crypto_skip_claim_once();
+            httpd_resp_sendstr(req, "restarting without the crypto DMA claim\n");
+            vTaskDelay(pdMS_TO_TICKS(500));
+            esp_restart();
+        }
+        if (httpd_query_key_value(query, "gdma", value, sizeof(value)) == ESP_OK) {
+            static EXT_RAM_BSS_ATTR char dump[4096];
+            if (atoi(value) == 2) {
+                crypto_gdma_raw(dump, sizeof(dump));
+            } else {
+                crypto_gdma_dump(dump, sizeof(dump));
+            }
+            httpd_resp_set_type(req, "text/plain");
+            return httpd_resp_sendstr(req, dump);
+        }
+        if (httpd_query_key_value(query, "txrst", value, sizeof(value)) == ESP_OK) {
+            char t[24];
+            snprintf(t, sizeof(t), "reset ch%d\n", crypto_tx_reset());
+            httpd_resp_set_type(req, "text/plain");
+            return httpd_resp_sendstr(req, t);
+        }
+        if (httpd_query_key_value(query, "release", value, sizeof(value)) == ESP_OK) {
+            crypto_dma_release();
+            httpd_resp_set_type(req, "text/plain");
+            return httpd_resp_sendstr(req, "ok");
+        }
+        if (httpd_query_key_value(query, "audio", value, sizeof(value)) == ESP_OK &&
+            state == LIVE_OFF) {
+            if (atoi(value)) {
+                audio_talk_start(no_audio_out); // as Check: the audio on, sent nowhere
+            } else {
+                audio_talk_stop();
+            }
+            httpd_resp_set_type(req, "text/plain");
+            return httpd_resp_sendstr(req, "ok");
+        }
         if (httpd_query_key_value(query, "check", value, sizeof(value)) == ESP_OK) {
             ui_check(atoi(value));
             httpd_resp_set_type(req, "text/plain");

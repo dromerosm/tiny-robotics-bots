@@ -29,7 +29,7 @@ We also read other code to learn the registers and the start-up steps, and wrote
 
 | Library | Used by | Copyright | License | Source |
 | --- | --- | --- | --- | --- |
-| ESP-IDF (v6.1), with its own third-party parts | Every image | Espressif Systems (Shanghai) Co., Ltd. and others | Apache-2.0, plus the licenses listed in ESP-IDF's [COPYRIGHT](https://docs.espressif.com/projects/esp-idf/en/stable/esp32/COPYRIGHT.html) page (FreeRTOS, lwIP, Mbed TLS, newlib and more) | [esp-idf](https://github.com/espressif/esp-idf) |
+| ESP-IDF (v6.1.1), with its own third-party parts | Every image | Espressif Systems (Shanghai) Co., Ltd. and others | Apache-2.0, plus the licenses listed in ESP-IDF's [COPYRIGHT](https://docs.espressif.com/projects/esp-idf/en/stable/esp32/COPYRIGHT.html) page (FreeRTOS, lwIP, Mbed TLS, newlib and more) | [esp-idf](https://github.com/espressif/esp-idf) |
 | mdns | `tr_ota`, `bala2_link` | Espressif Systems (Shanghai) Co., Ltd. | Apache-2.0 | [esp-protocols](https://github.com/espressif/esp-protocols) |
 | esp_websocket_client | StackChan 12 to 15, CoreS3 Lite 03-apps, 04-talk | Espressif Systems (Shanghai) Co., Ltd. | Apache-2.0 | [esp-protocols](https://github.com/espressif/esp-protocols) |
 | esp_lcd_ili9341 | `tr_board` | Espressif Systems (Shanghai) Co., Ltd. | Apache-2.0 | [esp-bsp](https://github.com/espressif/esp-bsp) |

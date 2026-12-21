@@ -5,7 +5,14 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include "esp_attr.h"
 #include "esp_heap_caps.h"
+#include "sdkconfig.h"
+#if CONFIG_EVO06_DEBUG
+// From esp_crypto_shared_gdma.h, whose own includes are private to ESP-IDF.
+void esp_crypto_shared_gdma_free(void);
+#include "soc/gdma_struct.h"
+#endif
 #include "psa/crypto.h"
 
 static const char MSG[] = "evo-06 crypto self-test";
@@ -130,8 +137,75 @@ static bool verify_ok(psa_key_type_t type, size_t bits, psa_algorithm_t alg, con
     return ok;
 }
 
+#if CONFIG_EVO06_DEBUG
+static RTC_NOINIT_ATTR uint32_t skip_claim; // for one boot: to see the failure again
+
+void crypto_skip_claim_once(void)
+{
+    skip_claim = 0x5C1A1F00;
+}
+
+void crypto_gdma_dump(char *text, size_t size)
+{
+    int n = 0;
+    for (int i = 0; i < 5 && n >= 0 && (size_t)n < size; i++) {
+        n += snprintf(
+            text + n, size - n,
+            "ch%d rx: sel %2lu conf0 %08lx conf1 %08lx pri %lu fifo %lu | tx: sel %2lu conf0 "
+            "%08lx conf1 %08lx pri %lu fifo %lu\n",
+            i, (unsigned long)GDMA.channel[i].in.peri_sel.sel,
+            (unsigned long)GDMA.channel[i].in.conf0.val,
+            (unsigned long)GDMA.channel[i].in.conf1.val, (unsigned long)GDMA.channel[i].in.pri.val,
+            (unsigned long)GDMA.sram_size[i].in.val,
+            (unsigned long)GDMA.channel[i].out.peri_sel.sel,
+            (unsigned long)GDMA.channel[i].out.conf0.val,
+            (unsigned long)GDMA.channel[i].out.conf1.val,
+            (unsigned long)GDMA.channel[i].out.pri.val, (unsigned long)GDMA.sram_size[i].out.val);
+    }
+    if (n >= 0 && (size_t)n < size) {
+        snprintf(text + n, size - n, "misc %08lx extmem_reject %08lx %08lx\n",
+                 (unsigned long)GDMA.misc_conf.val, (unsigned long)GDMA.extmem_reject_st.val,
+                 (unsigned long)GDMA.extmem_reject_addr);
+    }
+}
+
+void crypto_gdma_raw(char *text, size_t size)
+{
+    const volatile uint32_t *r = (const volatile uint32_t *)&GDMA;
+    int n = 0;
+    for (size_t i = 0; i < sizeof(GDMA) / 4 && n >= 0 && (size_t)n + 16 < size; i++) {
+        n += snprintf(text + n, size - n, "%03x %08lx\n", (unsigned)(i * 4), (unsigned long)r[i]);
+    }
+}
+
+int crypto_tx_reset(void)
+{
+    // The TX channel now connected to the SHA (7) or the AES (6): reset as
+    // gdma_ll_tx_reset_channel().
+    for (int i = 0; i < 5; i++) {
+        if (GDMA.channel[i].out.peri_sel.sel == 6 || GDMA.channel[i].out.peri_sel.sel == 7) {
+            GDMA.channel[i].out.conf0.out_rst = 1;
+            GDMA.channel[i].out.conf0.out_rst = 0;
+            return i;
+        }
+    }
+    return -1;
+}
+
+void crypto_dma_release(void)
+{
+    esp_crypto_shared_gdma_free();
+}
+#endif
+
 bool crypto_claim_dma(void)
 {
+#if CONFIG_EVO06_DEBUG
+    if (skip_claim == 0x5C1A1F00) {
+        skip_claim = 0;
+        return true;
+    }
+#endif
     return psa_crypto_init() == PSA_SUCCESS &&
            long_ok(PSA_ALG_SHA_256, SHA256_LONG, sizeof(SHA256_LONG), MALLOC_CAP_INTERNAL);
 }

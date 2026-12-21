@@ -25,9 +25,14 @@ The Worker's side is `POST /rtc` in [talk-key](../../workers/talk-key). It adds 
 
 The board sends one HTTPS POST with the offer to `https://<host of TALK_URL>/rtc?voice=<name>`, with the robot token in `X-Robot-Token`. `TALK_URL` uses the custom domain `stackchan-talk.diegoromero.es`. The board checks the Worker's certificate against ESP-IDF's CA bundle plus one root of our own, `certs/globalsign_root_ca.pem`. Cloudflare's chain ends at GTS Root R4, cross-signed by GlobalSign Root CA, and ESP-IDF's bundle no longer has that root (`sdkconfig.defaults` explains it). **This root expires on 2028-01-28.** Replace it before then, or every talk fails at the TLS step.
 
-On 2026-12-21 the Worker's certificate check failed again and again ("PSA signature verification failed", -149), although the chain is valid: openssl checks every signature in it. It kept failing until the board restarted. The cause: ESP-IDF gives the SHA and AES units a DMA channel the first time they hash a long input, and keeps it. When Check had run before any talk since boot, the camera and the I2S port had already taken and released their channels. The channel the crypto got next hashed long inputs wrong, from PSRAM and from internal RAM alike, until a restart. Short inputs (no DMA) stayed right, so the error showed only on certificates. Seen on the board: a fresh boot, Check, then 0 handshakes out of 4.
+On 2026-12-21 the Worker's certificate check failed again and again ("PSA signature verification failed", -149), although the chain is valid: openssl checks every signature in it. It kept failing until the board restarted. The cause is a bug in ESP-IDF v6.1 ([esp-idf#18640](https://github.com/espressif/esp-idf/issues/18640)). The SHA and AES units take a DMA channel the first time they hash a long input, and keep it. When Check had run before any talk since boot, the I2S port had used that channel and left data in its TX FIFO. ESP-IDF v6.1 never resets that FIFO, so SHA read the old bytes ahead of its own input, from PSRAM and from internal RAM alike. Short inputs (no DMA) stayed right, so the error showed only on certificates. Seen on the board: a fresh boot, Check, then 0 handshakes out of 4. The camera alone does not cause it; the I2S port does.
 
-The fix: `crypto_claim_dma()` hashes 1,500 bytes at boot, before the camera starts. The crypto then holds a channel nobody else has used. With it: three Checks in a row, then Check and a sleep, all hashes right and 10 handshakes out of 10. The SHA hardware stays on.
+Two fixes, both on:
+
+- **ESP-IDF v6.1.1** (pinned in `tools.env`) resets the crypto TX channel before each transfer ([esp-idf#19125](https://github.com/espressif/esp-idf/pull/19125)). Without our own fix below: three Checks and a sleep, all hashes right and 16 handshakes out of 16. It costs about 2 KB of internal RAM (63 KB free at rest, 38 KB at the lowest, against 65 and 38 KB on v6.1).
+- `crypto_claim_dma()` hashes 1,500 bytes at boot, before the camera and the I2S port start, so the crypto holds a channel nobody else has used. It alone fixed v6.1, and it stays as a second guard. With both: 16 handshakes out of 16 again.
+
+The SHA hardware stays on.
 
 In case it comes back:
 
@@ -121,6 +126,11 @@ Only in the debug build (`CONFIG_EVO06_DEBUG`, set by `sdkconfig.debug`):
 | `POST /video?tls=10` | 10 HTTPS POSTs to the Worker's `/`, with no token: the certificate check alone, nothing reaches OpenAI. `GET /video` counts them |
 | `POST /video?crypto=1\|2` | Runs the crypto self-test now and returns its result (2: from a task with its stack in PSRAM, as a talk's) |
 | `POST /video?check=1\|0` | Opens Check (as Settings, then Check) or closes it |
+| `POST /video?audio=1\|0` | With no talk: the speaker and the microphones on (sent nowhere), or off |
+| `POST /video?noclaim=1` | Restarts once without `crypto_claim_dma()`, to see the failure again (on v6.1) |
+| `POST /video?gdma=1\|2` | The GDMA channels' registers: a summary, or every word |
+| `POST /video?txrst=1` | Resets the crypto TX channel (`out_rst`) |
+| `POST /video?release=1` | Gives back the crypto DMA channel; the next long hash takes one again |
 | `POST /video?reg=d3[&val=80][&page=1]` | Read or write a camera register (hex) |
 | `POST /video?page=-1\|0..4` | Show the talk screen (-1) or an info page |
 | `GET /video/frame` | The last frame as the encoder rebuilt it: 256 x 192 I420, no header |
@@ -150,5 +160,4 @@ The `WIFI_ENV` file needs `TALK_URL` and `TALK_TOKEN`, as in 04-talk. Over the a
 - Opus FEC: the offer asks for `useinbandfec=1`, but the decoder never uses it to fill a lost packet.
 - Compare our echo canceller with esp-sr's (04-talk) in a real talk.
 - Cancel cannot cut the HTTPS call to the Worker (`esp_http_client`). The screen goes back to Home at once, but the next talk waits for the answer or the call's 15 s timeout.
-- Report the crypto DMA channel taken after the camera's and the I2S port's (see above) to ESP-IDF, with the unchecked `psa_hash_compute`.
 - Replace `certs/globalsign_root_ca.pem` before 2028-01-28.

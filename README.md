@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/dromerosm/tiny-robotics-bots/actions/workflows/ci.yml/badge.svg)](https://github.com/dromerosm/tiny-robotics-bots/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![ESP-IDF v6.1](https://img.shields.io/badge/ESP--IDF-v6.1-red.svg)](https://docs.espressif.com/projects/esp-idf/en/v6.1/)
+[![ESP-IDF v6.1.1](https://img.shields.io/badge/ESP--IDF-v6.1.1-red.svg)](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/)
 [![Website](https://img.shields.io/badge/website-robotics.diegoromero.es-orange.svg)](https://robotics.diegoromero.es)
 
 **Website:** [robotics.diegoromero.es](https://robotics.diegoromero.es) · **Try them in your browser:** [ESP32 Emulator](https://robotics.diegoromero.es/emulator/)
