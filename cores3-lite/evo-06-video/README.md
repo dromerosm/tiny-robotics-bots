@@ -25,6 +25,8 @@ The Worker's side is `POST /rtc` in [talk-key](../../workers/talk-key). It adds 
 
 The board sends one HTTPS POST with the offer to `https://<host of TALK_URL>/rtc?voice=<name>`, with the robot token in `X-Robot-Token`. `TALK_URL` uses the custom domain `stackchan-talk.diegoromero.es`. The board checks the Worker's certificate against ESP-IDF's CA bundle plus one root of our own, `certs/globalsign_root_ca.pem`. Cloudflare's chain ends at GTS Root R4, cross-signed by GlobalSign Root CA, and ESP-IDF's bundle no longer has that root (`sdkconfig.defaults` explains it). **This root expires on 2028-01-28.** Replace it before then, or every talk fails at the TLS step.
 
+SHA runs in software (`CONFIG_MBEDTLS_HARDWARE_SHA=n`). With the SHA hardware, the certificate check failed now and then, and on some days every time ("PSA signature verification failed", -149), although the chain is valid: openssl checks every signature in it. In software, 4 connects out of 4 passed, against 0 out of 6 just before (2026-12-21). ESP-IDF's bundle code also ignores the result of the hash (`psa_hash_compute`), so a failed hash shows up as a bad signature.
+
 ### Audio
 
 - **Up:** the left microphone and the echo reference (the amplifier's output, read by the ES7210 in the same frames) go through the echo canceller and the gain, then out as PCMU (G.711 u-law, 8 kHz), 160 bytes every 20 ms.
@@ -66,7 +68,7 @@ The cost of standby: the first words after it can be lost. In a test on 2026-12-
 
 After 1 minute with no touch and no talk, the board goes into low power through tr_board's `tr_sleep`. It does this on USB power too (`tr_sleep_on_usb(true)`), because this board lives on its cable. The screen, the camera and the sensors turn off; the audio is already off outside a talk. The CPU drops to 80 MHz with light sleep between ticks. Wi-Fi stays connected in modem sleep, so updates and `/video` keep working. A touch or the power key wakes it, and that touch does not press a button. A talk, or the Check screen, keeps it awake. In a talk, Wi-Fi power saving is off for less delay.
 
-PSRAM half-sleep is off (`CONFIG_PM_SLP_SPIRAM_HALFSLEEP_ENABLED=n`). With it on, every TLS handshake to the Worker failed its certificate check after the first light sleep, until a restart (found on 2026-12-21). The CPU also keeps its power in light sleep: powering it down needs about 18 KB of internal RAM that the camera talk needs.
+The CPU keeps its power in light sleep: powering it down needs about 18 KB of internal RAM that the camera talk needs.
 
 ## The screen
 
@@ -136,5 +138,5 @@ The `WIFI_ENV` file needs `TALK_URL` and `TALK_TOKEN`, as in 04-talk. Over the a
 - Opus FEC: the offer asks for `useinbandfec=1`, but the decoder never uses it to fill a lost packet.
 - Compare our echo canceller with esp-sr's (04-talk) in a real talk.
 - Cancel cannot cut the HTTPS call to the Worker (`esp_http_client`). The screen goes back to Home at once, but the next talk waits for the answer or the call's 15 s timeout.
-- Find out why PSRAM half-sleep breaks the certificate check, and turn it back on.
+- Find out why hardware SHA fails the certificate check (see below), report it to ESP-IDF, and turn it back on.
 - Replace `certs/globalsign_root_ca.pem` before 2028-01-28.

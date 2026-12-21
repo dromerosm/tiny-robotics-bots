@@ -86,11 +86,14 @@ CONFIG_FREERTOS_USE_TICKLESS_IDLE=y
 # of internal RAM, which the camera talk needs. 20-sleep's two Wi-Fi sleep
 # options (about 10 mA less asleep) also cost about 12 KB, so they stay off.
 CONFIG_PM_POWER_DOWN_CPU_IN_LIGHT_SLEEP=n
-# PSRAM in half-sleep during light sleep (on by default in ESP-IDF 6.1): after the first sleep every TLS
-# handshake to the Worker failed its certificate check, until a restart (2026-12-21). Off while we find out.
-CONFIG_PM_SLP_SPIRAM_HALFSLEEP_ENABLED=n
 
 # mDNS (cores3-lite.local) is not urgent: its task stack and its memory in
 # PSRAM, to keep internal RAM for talks.
 CONFIG_MDNS_TASK_CREATE_FROM_SPIRAM=y
 CONFIG_MDNS_MEMORY_ALLOC_SPIRAM=y
+
+# SHA in software. With the SHA hardware (DMA from PSRAM, where all of mbedTLS's memory is) the Worker's
+# certificate check failed now and then, sometimes every time ("PSA signature verification failed", -149),
+# although the chain is valid (checked with openssl). Software SHA: 4 of 4 connects, against 0 of 6 just
+# before (2026-12-21). It costs little: the handshake, and SRTP's HMAC-SHA1 on small packets.
+CONFIG_MBEDTLS_HARDWARE_SHA=n
