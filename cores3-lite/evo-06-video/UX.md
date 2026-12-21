@@ -29,7 +29,7 @@ How the CoreS3 Lite's screen behaves: the screens, what each button does, and ho
 | Standby | The model paused the talk; the next words wake it; it ends by itself after 2 min | End · Camera · Mute · Info (the same as Talk) |
 | Info (5 pages) | From Home or from a talk | Home or Back to talk (left) · Talk, which starts a talk, only with no talk; on System, Turn off (right) |
 | Settings | From Home | Home · Check. Brightness (10-100 %, 20 % at first) and Volume, each with − and +, kept in NVS when Settings closes |
-| Check | From Settings | Settings (back) · Tone. The camera preview, and Mic and Speaker meters. Nothing goes to OpenAI |
+| Check | From Settings | Settings (back) · Tone. The camera preview, mirrored, and Mic and Speaker meters. Nothing goes to OpenAI |
 | Turn off? | From System | Cancel · Off. Closes by itself after 5 s with no answer. |
 | Error | A talk failed or dropped | Home · Retry |
 

@@ -73,7 +73,7 @@ PSRAM half-sleep is off (`CONFIG_PM_SLP_SPIRAM_HALFSLEEP_ENABLED=n`). With it on
 [UX.md](UX.md) describes the screens, the buttons and the flows. In short:
 
 - **Settings** sets the brightness and the volume. Both are kept in NVS. The Volume button on Home is saved too, a few seconds after the last tap.
-- **Check** (from Settings) shows the camera preview and the microphone and speaker meters, and **Tone** plays a two-note chime. Nothing goes to OpenAI.
+- **Check** (from Settings) shows the camera preview (mirrored, as a selfie; OpenAI gets it as it is) and the microphone and speaker meters, and **Tone** plays a two-note chime. Nothing goes to OpenAI.
 - The **Power** page in Info shows the battery time left. The board has no current sensor, so the estimate comes from how fast the fuel gauge drops, on battery only.
 
 ## Security
