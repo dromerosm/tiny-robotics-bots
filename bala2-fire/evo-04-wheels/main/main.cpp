@@ -213,7 +213,7 @@ static void sim_demo(int n)
 extern "C" void app_main(void)
 {
     display.init();
-    display.setRotation(1);
+    display.setRotation(0); // landscape, buttons at the bottom (M5GFX 0.3 counts from the board's upright: 1 before)
 
     sim = !base_init();
     if (sim) {

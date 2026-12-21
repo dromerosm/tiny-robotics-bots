@@ -1860,7 +1860,7 @@ extern "C" void app_main(void)
     // slow it down. It sets up the I2C bus and stops the motors first.
     xTaskCreatePinnedToCore(control_task, "control", 4096, NULL, 20, NULL, 1);
 
-    display.setRotation(1);
+    display.setRotation(0); // landscape, buttons at the bottom (M5GFX 0.3 counts from the board's upright: 1 before)
     display.fillScreen(TFT_BLACK);
     display.setFont(&fonts::DejaVu18);
     display.setTextColor(TFT_WHITE, TFT_BLACK);

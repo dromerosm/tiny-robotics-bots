@@ -11,6 +11,7 @@
 #include "lwip/sockets.h"
 #include "mbedtls/ssl.h"
 #include "mbedtls/debug.h"
+#include "mbedtls/platform_util.h"
 #include "mbedtls/x509_crt.h"
 #include "psa/crypto.h"
 #include <stdarg.h>
@@ -1032,11 +1033,11 @@ static int connect_steps(const char *url, const char *token, char *why, int ws)
         mbedtls_ssl_export_keying_material(&ssl, km, sizeof km, "EXTRACTOR-dtls_srtp", 19, NULL, 0,
                                            0) ||
         srtp_init(&tx, km, km + 32) || srtp_init(&rx, km + 16, km + 46)) {
-        memset(km, 0, sizeof km);
+        mbedtls_platform_zeroize(km, sizeof km); // a plain memset may be optimized away
         snprintf(why, ws, "srtp");
         goto fail;
     }
-    memset(km, 0, sizeof km);
+    mbedtls_platform_zeroize(km, sizeof km); // a plain memset may be optimized away
     snprintf(why, ws, "peer %s:%d dtls %d ms, audio %s", inet_ntoa(peer.sin_addr),
              ntohs(peer.sin_port), (int)((esp_timer_get_time() - t0) / 1000), ans_audio);
     heap_caps_free(buf);
