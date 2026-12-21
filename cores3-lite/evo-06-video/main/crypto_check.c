@@ -1,5 +1,5 @@
-// crypto_check: see crypto_check.h. Test vectors made with openssl on 2026-12-21 (keys thrown away; only
-// the public halves and the signatures are here) and checked there with openssl dgst -verify.
+// crypto_check: see crypto_check.h. Test vectors made with openssl on 2026-12-21 (keys thrown away;
+// only the public halves and the signatures are here) and checked there with openssl dgst -verify.
 #include "crypto_check.h"
 
 #include <stdint.h>
@@ -10,13 +10,13 @@
 static const char MSG[] = "evo-06 crypto self-test";
 
 static const uint8_t EC_PUB[97] = {
-    0x04, 0xe8, 0x04, 0x12, 0xcf, 0xd2, 0x03, 0x02, 0x1e, 0xce, 0xae, 0xf1, 0xa3, 0x73, 0xae, 0x75,
-    0x20, 0xd8, 0x02, 0x44, 0xc9, 0x08, 0x7e, 0x2c, 0x9f, 0xdb, 0xa1, 0x44, 0x59, 0x30, 0xdb, 0xa4,
-    0xef, 0x9d, 0xab, 0xfe, 0xb6, 0x93, 0x23, 0x14, 0xb9, 0xdf, 0x1b, 0xfb, 0x9d, 0xa2, 0x54, 0x1d,
-    0xc1, 0x87, 0x6f, 0xfa, 0x32, 0x63, 0x55, 0xcd, 0x40, 0x7c, 0xd2, 0x02, 0x0c, 0x0e, 0x9a, 0xe0,
-    0x4d, 0x94, 0x93, 0x71, 0x7b, 0x77, 0xa7, 0xbf, 0x92, 0x9c, 0x44, 0x8e, 0x1f, 0xe6, 0xdc, 0xf0,
-    0x78, 0x94, 0x41, 0x59, 0xe4, 0x1d, 0x1e, 0x0d, 0xf4, 0xc7, 0x41, 0x02, 0x41, 0x3b, 0xe6, 0x72,
-    0x6b,
+    0x04, 0xe8, 0x04, 0x12, 0xcf, 0xd2, 0x03, 0x02, 0x1e, 0xce, 0xae, 0xf1, 0xa3, 0x73,
+    0xae, 0x75, 0x20, 0xd8, 0x02, 0x44, 0xc9, 0x08, 0x7e, 0x2c, 0x9f, 0xdb, 0xa1, 0x44,
+    0x59, 0x30, 0xdb, 0xa4, 0xef, 0x9d, 0xab, 0xfe, 0xb6, 0x93, 0x23, 0x14, 0xb9, 0xdf,
+    0x1b, 0xfb, 0x9d, 0xa2, 0x54, 0x1d, 0xc1, 0x87, 0x6f, 0xfa, 0x32, 0x63, 0x55, 0xcd,
+    0x40, 0x7c, 0xd2, 0x02, 0x0c, 0x0e, 0x9a, 0xe0, 0x4d, 0x94, 0x93, 0x71, 0x7b, 0x77,
+    0xa7, 0xbf, 0x92, 0x9c, 0x44, 0x8e, 0x1f, 0xe6, 0xdc, 0xf0, 0x78, 0x94, 0x41, 0x59,
+    0xe4, 0x1d, 0x1e, 0x0d, 0xf4, 0xc7, 0x41, 0x02, 0x41, 0x3b, 0xe6, 0x72, 0x6b,
 };
 static const uint8_t EC_SIG[96] = {
     0xad, 0x2d, 0xa4, 0x52, 0x09, 0x79, 0xac, 0x5e, 0x74, 0x5f, 0x35, 0x2e, 0x36, 0x30, 0xe1, 0x73,
@@ -77,12 +77,12 @@ static bool hash_ok(psa_algorithm_t alg, const uint8_t *want, size_t want_len)
 {
     uint8_t h[64];
     size_t n = 0;
-    return psa_hash_compute(alg, (const uint8_t *)"abc", 3, h, sizeof(h), &n) == PSA_SUCCESS && n == want_len &&
-           !memcmp(h, want, n);
+    return psa_hash_compute(alg, (const uint8_t *)"abc", 3, h, sizeof(h), &n) == PSA_SUCCESS &&
+           n == want_len && !memcmp(h, want, n);
 }
 
-static bool verify_ok(psa_key_type_t type, size_t bits, psa_algorithm_t alg, const uint8_t *key, size_t key_len,
-                      const uint8_t *sig, size_t sig_len)
+static bool verify_ok(psa_key_type_t type, size_t bits, psa_algorithm_t alg, const uint8_t *key,
+                      size_t key_len, const uint8_t *sig, size_t sig_len)
 {
     psa_key_attributes_t a = PSA_KEY_ATTRIBUTES_INIT;
     psa_set_key_type(&a, type);
@@ -93,7 +93,8 @@ static bool verify_ok(psa_key_type_t type, size_t bits, psa_algorithm_t alg, con
     if (psa_import_key(&a, key, key_len, &id) != PSA_SUCCESS) {
         return false;
     }
-    const bool ok = psa_verify_message(id, alg, (const uint8_t *)MSG, strlen(MSG), sig, sig_len) == PSA_SUCCESS;
+    const bool ok =
+        psa_verify_message(id, alg, (const uint8_t *)MSG, strlen(MSG), sig, sig_len) == PSA_SUCCESS;
     psa_destroy_key(id);
     return ok;
 }
@@ -102,10 +103,12 @@ int crypto_check(char *text, size_t size)
 {
     const bool s256 = hash_ok(PSA_ALG_SHA_256, SHA256_ABC, sizeof(SHA256_ABC));
     const bool s384 = hash_ok(PSA_ALG_SHA_384, SHA384_ABC, sizeof(SHA384_ABC));
-    const bool ec = verify_ok(PSA_KEY_TYPE_ECC_PUBLIC_KEY(PSA_ECC_FAMILY_SECP_R1), 384,
-                              PSA_ALG_ECDSA(PSA_ALG_SHA_384), EC_PUB, sizeof(EC_PUB), EC_SIG, sizeof(EC_SIG));
-    const bool rsa = verify_ok(PSA_KEY_TYPE_RSA_PUBLIC_KEY, 2048, PSA_ALG_RSA_PKCS1V15_SIGN(PSA_ALG_SHA_256),
-                               RSA_PUB, sizeof(RSA_PUB), RSA_SIG, sizeof(RSA_SIG));
+    const bool ec =
+        verify_ok(PSA_KEY_TYPE_ECC_PUBLIC_KEY(PSA_ECC_FAMILY_SECP_R1), 384,
+                  PSA_ALG_ECDSA(PSA_ALG_SHA_384), EC_PUB, sizeof(EC_PUB), EC_SIG, sizeof(EC_SIG));
+    const bool rsa =
+        verify_ok(PSA_KEY_TYPE_RSA_PUBLIC_KEY, 2048, PSA_ALG_RSA_PKCS1V15_SIGN(PSA_ALG_SHA_256),
+                  RSA_PUB, sizeof(RSA_PUB), RSA_SIG, sizeof(RSA_SIG));
     snprintf(text, size, "sha256 %s, sha384 %s, ecdsa p384 %s, rsa 2048 %s", s256 ? "ok" : "BAD",
              s384 ? "ok" : "BAD", ec ? "ok" : "BAD", rsa ? "ok" : "BAD");
     return (s256 ? 0 : 1) | (s384 ? 0 : 2) | (ec ? 0 : 4) | (rsa ? 0 : 8);

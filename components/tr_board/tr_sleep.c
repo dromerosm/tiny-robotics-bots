@@ -19,9 +19,10 @@
 
 static const char *TAG = "tr_sleep";
 
-#define TICK_MS     100
-#define TICK_ASLEEP 100    // asleep: the touch poll. A tap lasts about 100-200 ms, so a slower poll missed most
-#define TICK_DEAF   300    // asleep with the touch chip off (head-only sleep): nothing to poll that fast
+#define TICK_MS 100
+#define TICK_ASLEEP                                                                                \
+    100 // asleep: the touch poll. A tap lasts about 100-200 ms, so a slower poll missed most
+#define TICK_DEAF   300 // asleep with the touch chip off (head-only sleep): nothing to poll that fast
 #define KEY_US      500000 // asleep: how often to look at the power key (its press stays latched)
 #define POLL_US     300000 // poll the touch ourselves if no example did for this long
 #define BATTERY_MAH 550    // StackChan's battery (M5Stack's docs)
@@ -165,11 +166,11 @@ static void battery_tick(void)
     }
 }
 
-// The power key (the AXP2101's PWRON): a press wakes the robot, and awake it counts as a touch. The chip
-// keeps a press in its IRQ status (REG 0x49: bit 3 short, bit 2 long) until a 1 is written there; nothing else
-// is written to it.
-// The AXP2101's power key: IRQ status 2 (0x49), short or long press, latched until written back as 1s. Its own
-// I2C device, kept: the sleep task reads it twice a second asleep.
+// The power key (the AXP2101's PWRON): a press wakes the robot, and awake it counts as a touch. The
+// chip keeps a press in its IRQ status (REG 0x49: bit 3 short, bit 2 long) until a 1 is written
+// there; nothing else is written to it. The AXP2101's power key: IRQ status 2 (0x49), short or long
+// press, latched until written back as 1s. Its own I2C device, kept: the sleep task reads it twice
+// a second asleep.
 static bool power_key(void)
 {
     static i2c_master_dev_handle_t axp;
@@ -309,7 +310,9 @@ static void sleep_task(void *arg)
             }
         }
         // Wait for the next tick, or less if someone asks to wake or sleep.
-        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(!asleep ? TICK_MS : touch_asleep ? TICK_DEAF : TICK_ASLEEP));
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(!asleep        ? TICK_MS
+                                               : touch_asleep ? TICK_DEAF
+                                                              : TICK_ASLEEP));
     }
 }
 

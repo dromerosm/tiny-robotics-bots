@@ -20,8 +20,8 @@ esp_err_t live_init(void);
 // Start or end a talk.
 void live_start(void);
 void live_stop(void);
-// The check screen takes the audio and the camera (on) and gives them back (off). On fails while a talk runs
-// or closes; while held, live_start() starts nothing.
+// The check screen takes the audio and the camera (on) and gives them back (off). On fails while a
+// talk runs or closes; while held, live_start() starts nothing.
 bool live_hold(bool on);
 live_state_t live_state(void);
 // Send the camera during the talk (off at start: OpenAI bills video time).

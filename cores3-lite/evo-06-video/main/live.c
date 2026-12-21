@@ -1,11 +1,15 @@
 // live: see live.h.
 //
 // The pieces, and where they run:
-// - webrtc.c, our own WebRTC: the offer, ICE, DTLS, SRTP and the data channel over one UDP socket. Its network
-//   task (core 0) reads the socket: their voice goes to audio_rx(), the data channel's text to on_text().
-// - "talk" task (core 0, 16 KB of stack in PSRAM for mbedTLS): the session's steps (offer through the Worker,
+// - webrtc.c, our own WebRTC: the offer, ICE, DTLS, SRTP and the data channel over one UDP socket.
+// Its network
+//   task (core 0) reads the socket: their voice goes to audio_rx(), the data channel's text to
+//   on_text().
+// - "talk" task (core 0, 16 KB of stack in PSRAM for mbedTLS): the session's steps (offer through
+// the Worker,
 //   connect, the end) and the camera on and off.
-// - audio.c's task (core 0): every 20 ms the microphones, the echo canceller and 160 bytes of PCMU to send.
+// - audio.c's task (core 0): every 20 ms the microphones, the echo canceller and 160 bytes of PCMU
+// to send.
 // - video.c's task (core 1) gives each H.264 frame to video_out().
 //
 // No STUN or TURN server: OpenAI's side has a public address, so our host candidates are enough.
@@ -40,15 +44,17 @@
 
 static const char *TAG = "live";
 
-#define MAX_TALK_US  (5 * 60 * 1000000LL) // a talk ends after 5 minutes
-#define CONNECT_US   (20 * 1000000LL)     // tap to session.started, at most
-// On standby for this long (the Worker sets OpenAI's idle timeout): the talk was forgotten, so end it.
+#define MAX_TALK_US (5 * 60 * 1000000LL) // a talk ends after 5 minutes
+#define CONNECT_US  (20 * 1000000LL)     // tap to session.started, at most
+// On standby for this long (the Worker sets OpenAI's idle timeout): the talk was forgotten, so end
+// it.
 #define STANDBY_END_US (2 * 60 * 1000000LL)
 
 static volatile live_state_t state = LIVE_OFF;
 static volatile bool close_asked, restart_asked, cam_on;
-static volatile bool held;                // Check owns the audio and the camera: no talk
-static portMUX_TYPE state_lock = portMUX_INITIALIZER_UNLOCKED; // state, restart_asked and held together
+static volatile bool held; // Check owns the audio and the camera: no talk
+static portMUX_TYPE state_lock =
+    portMUX_INITIALIZER_UNLOCKED; // state, restart_asked and held together
 static volatile bool talked; // a talk went live since the boot: its numbers are on the Info pages
 // The session is on standby (session.paused) since t_standby.
 static volatile bool standby;
@@ -153,8 +159,8 @@ static volatile int64_t t_tap, t_connected, t_live;
 static volatile int64_t window;
 static EXT_RAM_BSS_ATTR char connect_why[112];
 static int connect_rc;
-static int cert_fails;         // the Worker's certificate check failed, in a row
-static bool restart_wanted;    // twice: restart once the talk is over
+static int cert_fails;      // the Worker's certificate check failed, in a row
+static bool restart_wanted; // twice: restart once the talk is over
 
 static EXT_RAM_BSS_ATTR char boot_marks[400];
 
@@ -177,7 +183,8 @@ static void set_error(const char *fmt, ...)
 // ---------------------------------------------------------------------------
 // The session's events, on the data channel
 
-// The types of the events received, in order, a repeat written once: to see what the API sends (GET /video).
+// The types of the events received, in order, a repeat written once: to see what the API sends (GET
+// /video).
 #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
 static void cpu_mark(void);
 #endif
@@ -315,7 +322,8 @@ static void video_discard(const uint8_t *h264, int len, int64_t ts_us)
 // ---------------------------------------------------------------------------
 // The session
 
-// The Worker's address: TALK_URL is 04-talk's wss://.../live; ours is https://.../rtc on the same Worker.
+// The Worker's address: TALK_URL is 04-talk's wss://.../live; ours is https://.../rtc on the same
+// Worker.
 static void live_url(char *url, size_t size)
 {
     const char *u = CONFIG_TALK_URL;
@@ -327,8 +335,9 @@ static void live_url(char *url, size_t size)
 }
 
 #if CONFIG_EVO06_DEBUG
-// TLS alone, for tests: n HTTPS GETs of the Worker's / (no /rtc: nothing reaches OpenAI), from a task with its
-// stack in PSRAM as the talk's. Counts the handshakes that passed the certificate check.
+// TLS alone, for tests: n HTTPS GETs of the Worker's / (no /rtc: nothing reaches OpenAI), from a
+// task with its stack in PSRAM as the talk's. Counts the handshakes that passed the certificate
+// check.
 static volatile int tls_ok, tls_fail, tls_left;
 
 static void tls_task(void *arg)
@@ -341,15 +350,20 @@ static void tls_task(void *arg)
     memset(body, 'v', sizeof(body) - 1);
     while (tls_left > 0) {
         // As webrtc.c's https_post(), to / with no token.
-        esp_http_client_config_t c = {.url = url, .method = HTTP_METHOD_POST, .timeout_ms = 15000,
-                                      .crt_bundle_attach = esp_crt_bundle_attach, .disable_auto_redirect = true,
-                                      .buffer_size = 1536, .buffer_size_tx = 1024};
+        esp_http_client_config_t c = {.url = url,
+                                      .method = HTTP_METHOD_POST,
+                                      .timeout_ms = 15000,
+                                      .crt_bundle_attach = esp_crt_bundle_attach,
+                                      .disable_auto_redirect = true,
+                                      .buffer_size = 1536,
+                                      .buffer_size_tx = 1024};
         esp_http_client_handle_t h = esp_http_client_init(&c);
         bool ok = false;
         if (h) {
             esp_http_client_set_header(h, "Content-Type", "application/sdp");
             const int len = strlen(body);
-            ok = esp_http_client_open(h, len) == ESP_OK && esp_http_client_write(h, body, len) == len;
+            ok = esp_http_client_open(h, len) == ESP_OK &&
+                 esp_http_client_write(h, body, len) == len;
             esp_http_client_close(h);
             esp_http_client_cleanup(h);
         }
@@ -365,8 +379,8 @@ static void tls_task(void *arg)
 }
 #endif
 
-// In this order: nothing sends (the camera, then the microphones), then the network task goes (nothing calls
-// our sinks), then their voice stops.
+// In this order: nothing sends (the camera, then the microphones), then the network task goes
+// (nothing calls our sinks), then their voice stops.
 static void session_end(void)
 {
     state = LIVE_CLOSING;
@@ -374,7 +388,8 @@ static void session_end(void)
     if (audio_mine) { // not once the server has answered
         audio_send_stop();
     }
-    if (connected && webrtc_channel_open() && !session_closed && send_event("{\"type\":\"session.close\"}")) {
+    if (connected && webrtc_channel_open() && !session_closed &&
+        send_event("{\"type\":\"session.close\"}")) {
         for (int i = 0; i < 20 && !session_closed; i++) { // 1 s at most
             vTaskDelay(pdMS_TO_TICKS(50));
         }
@@ -391,7 +406,8 @@ static void session_end(void)
 #endif
     log_clear();
     esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
-    ESP_LOGI(TAG, "talk ended after %lld s; internal RAM lowest %u KB", (esp_timer_get_time() - t_tap) / 1000000,
+    ESP_LOGI(TAG, "talk ended after %lld s; internal RAM lowest %u KB",
+             (esp_timer_get_time() - t_tap) / 1000000,
              (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024);
 }
 
@@ -402,23 +418,26 @@ static bool session_open(void)
     webrtc_sinks(on_audio, on_text); // before connecting: the channel can open and talk at once
     connect_rc = webrtc_connect(url, CONFIG_TALK_TOKEN, connect_why, sizeof(connect_why));
     if (connect_rc) {
-        static const char *steps[] = {"",    "network", "the Worker", "the answer", "ICE",
+        static const char *steps[] = {"",     "network", "the Worker", "the answer", "ICE",
                                       "DTLS", "SRTP",    "cancelled",  "this board"};
         if (close_asked) { // Cancel: not an error
             return false;
         }
         if (webrtc_cert_failed()) {
-            // A valid chain has failed this check, until a restart (2026-12-21): test the crypto units, and
-            // after the second failure in a row restart, which cleared it every time.
+            // A valid chain has failed this check, until a restart (2026-12-21): test the crypto
+            // units, and after the second failure in a row restart, which cleared it every time.
             char check[96];
             crypto_check(check, sizeof(check));
             cert_fails++;
-            ESP_LOGW(TAG, "the Worker's certificate check failed (%d in a row); self-test: %s", cert_fails, check);
-            set_error("certificate check failed; self-test: %s%s", check, cert_fails >= 2 ? "; restarting" : "");
+            ESP_LOGW(TAG, "the Worker's certificate check failed (%d in a row); self-test: %s",
+                     cert_fails, check);
+            set_error("certificate check failed; self-test: %s%s", check,
+                      cert_fails >= 2 ? "; restarting" : "");
             if (cert_fails >= 2) {
                 restart_wanted = true;
                 char note[160];
-                snprintf(note, sizeof(note), "certificate check failed twice; self-test: %s", check);
+                snprintf(note, sizeof(note), "certificate check failed twice; self-test: %s",
+                         check);
                 crash_note(note);
             }
             return false;
@@ -454,7 +473,8 @@ static void talk_task(void *arg)
         last_event[0] = last_heard_event[0] = 0;
 #endif
         log_clear();
-        session_closed = connected = false; // close_asked: cleared by live_start(), so an early Cancel counts
+        session_closed = connected =
+            false; // close_asked: cleared by live_start(), so an early Cancel counts
         t_connected = t_live = 0;
         delegations = dc_msgs = 0;
         tx_count = rx_count = 0;
@@ -466,8 +486,8 @@ static void talk_task(void *arg)
             talk_loop();
         }
         session_end();
-        // Off, and a tap on Home while it was closing starts the next talk: both under the lock, so that tap
-        // is either seen here or finds the state off.
+        // Off, and a tap on Home while it was closing starts the next talk: both under the lock, so
+        // that tap is either seen here or finds the state off.
         taskENTER_CRITICAL(&state_lock);
         state = LIVE_OFF;
         const bool again = restart_asked;
@@ -488,9 +508,9 @@ static void talk_loop(void)
 {
     bool video_sending = false;
     while (!close_asked && esp_timer_get_time() - t_tap < MAX_TALK_US) {
-        // The video runs only while it is wanted: CAM on, the session started and not on standby. OpenAI
-        // bills video by the minute, so off means off: the camera and the encoder stop. On again starts
-        // with a key frame.
+        // The video runs only while it is wanted: CAM on, the session started and not on standby.
+        // OpenAI bills video by the minute, so off means off: the camera and the encoder stop. On
+        // again starts with a key frame.
         const bool want_video = state == LIVE_TALKING && cam_on && !standby;
         if (want_video != video_sending) {
             if (want_video) {
@@ -534,10 +554,11 @@ esp_err_t live_init(void)
         ESP_LOGE(TAG, "no DTLS identity");
     }
     live_mark("cert");
-    // Without it a talk cannot work: live_start() then refuses (an error here would stop the boot, and with it
-    // the updates over Wi-Fi). Its stack in PSRAM: mbedTLS needs a lot of it, internal RAM is what runs out.
-    if (xTaskCreatePinnedToCoreWithCaps(talk_task, "talk", 16384, NULL, 4, &talk_task_h, 0, MALLOC_CAP_SPIRAM) !=
-        pdPASS) {
+    // Without it a talk cannot work: live_start() then refuses (an error here would stop the boot,
+    // and with it the updates over Wi-Fi). Its stack in PSRAM: mbedTLS needs a lot of it, internal
+    // RAM is what runs out.
+    if (xTaskCreatePinnedToCoreWithCaps(talk_task, "talk", 16384, NULL, 4, &talk_task_h, 0,
+                                        MALLOC_CAP_SPIRAM) != pdPASS) {
         talk_task_h = NULL;
         ESP_LOGE(TAG, "no memory for the talk task");
     }
@@ -597,7 +618,8 @@ void live_stop(void)
     }
 }
 
-// Once Cancel or End is asked the talk is over for the screen: LIVE_CLOSING (shown as Home) while it winds down.
+// Once Cancel or End is asked the talk is over for the screen: LIVE_CLOSING (shown as Home) while
+// it winds down.
 live_state_t live_state(void)
 {
     return close_asked && state != LIVE_OFF ? LIVE_CLOSING : state;
@@ -778,9 +800,10 @@ esp_err_t live_get(httpd_req_t *req)
              "audio packets per second: sent %d, received %d\n"
              "data channel: %s, %d messages, %d handed to gpt-6-luna\n"
              "event types: %s\n",
-             names[state], live_standby() ? " (standby)" : "", last_error[0] ? ", last error: " : "", last_error,
-             voice, cam_on ? "on" : "off", ms_since(t_connected), ms_since(t_live), connect_rc, connect_why,
-             audio_tx, audio_rx_n, webrtc_channel_open() ? "open" : "closed", dc_msgs, delegations, event_types);
+             names[state], live_standby() ? " (standby)" : "",
+             last_error[0] ? ", last error: " : "", last_error, voice, cam_on ? "on" : "off",
+             ms_since(t_connected), ms_since(t_live), connect_rc, connect_why, audio_tx, audio_rx_n,
+             webrtc_channel_open() ? "open" : "closed", dc_msgs, delegations, event_types);
     httpd_resp_set_type(req, "text/plain; charset=utf-8");
     httpd_resp_sendstr_chunk(req, text);
     if (connected) {
@@ -821,7 +844,8 @@ esp_err_t live_get(httpd_req_t *req)
 #if CONFIG_EVO06_DEBUG
     {
         char tls_line[80];
-        snprintf(tls_line, sizeof(tls_line), "tls test: %d ok, %d failed, %d to go\n", tls_ok, tls_fail, tls_left);
+        snprintf(tls_line, sizeof(tls_line), "tls test: %d ok, %d failed, %d to go\n", tls_ok,
+                 tls_fail, tls_left);
         httpd_resp_sendstr_chunk(req, tls_line);
     }
     httpd_resp_sendstr_chunk(req, "last input transcript event: ");
@@ -839,7 +863,8 @@ esp_err_t live_get(httpd_req_t *req)
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024);
     httpd_resp_sendstr_chunk(req, text);
     snprintf(text, sizeof(text), "stack left (bytes): talk %u, network %d\n",
-             talk_task_h ? (unsigned)uxTaskGetStackHighWaterMark(talk_task_h) : 0u, webrtc_stack_free());
+             talk_task_h ? (unsigned)uxTaskGetStackHighWaterMark(talk_task_h) : 0u,
+             webrtc_stack_free());
     httpd_resp_sendstr_chunk(req, text);
     crash_text(text, sizeof(text));
     if (text[0]) {
@@ -905,8 +930,8 @@ esp_err_t live_post(httpd_req_t *req)
         if (httpd_query_key_value(query, "tls", value, sizeof(value)) == ESP_OK && tls_left <= 0) {
             tls_ok = tls_fail = 0;
             tls_left = atoi(value) > 0 ? atoi(value) : 1;
-            if (xTaskCreatePinnedToCoreWithCaps(tls_task, "tls", 16384, NULL, 4, NULL, 0, MALLOC_CAP_SPIRAM) !=
-                pdPASS) {
+            if (xTaskCreatePinnedToCoreWithCaps(tls_task, "tls", 16384, NULL, 4, NULL, 0,
+                                                MALLOC_CAP_SPIRAM) != pdPASS) {
                 tls_left = 0;
             }
         }

@@ -1,8 +1,9 @@
 // video: see video.h.
 //
-// One task (core 1, priority 3) runs while the video is on: it waits for each camera frame (cam_next: the DMA
-// writes the other buffer meanwhile, no copy), drops those that come faster than the fps asked, converts YUYV
-// to I420 and encodes it (h264cam). The camera is in reset and its capture off whenever the video is off.
+// One task (core 1, priority 3) runs while the video is on: it waits for each camera frame
+// (cam_next: the DMA writes the other buffer meanwhile, no copy), drops those that come faster than
+// the fps asked, converts YUYV to I420 and encodes it (h264cam). The camera is in reset and its
+// capture off whenever the video is off.
 #include "video.h"
 
 #include <stdio.h>
@@ -44,8 +45,9 @@ static uint8_t *preview;
 static volatile unsigned preview_n;
 static SemaphoreHandle_t preview_lock;
 
-// Encoder memory, internal RAM first: the persistent state (1), scratch (2) and the frame (4). Taken once at
-// boot, before Wi-Fi and the screen, and kept: with its frame in PSRAM a P frame took 58 ms, not 40.
+// Encoder memory, internal RAM first: the persistent state (1), scratch (2) and the frame (4).
+// Taken once at boot, before Wi-Fi and the screen, and kept: with its frame in PSRAM a P frame took
+// 58 ms, not 40.
 static int enc_alloc(const h264cam_config_t *c)
 {
     static const int order[] = {7, 5, 3, 6, 1, 4, 2, 0};
@@ -53,9 +55,9 @@ static int enc_alloc(const h264cam_config_t *c)
     h264cam_sizeof(c, &sz[0], &sz[1], &sz[2]);
     for (int t = 0; t < 8; t++) {
         for (int i = 0; i < 3; i++) {
-            mem[i] = heap_caps_aligned_alloc(16, sz[i],
-                                             (order[t] >> i & 1) ? (MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)
-                                                                 : MALLOC_CAP_SPIRAM);
+            mem[i] = heap_caps_aligned_alloc(
+                16, sz[i],
+                (order[t] >> i & 1) ? (MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) : MALLOC_CAP_SPIRAM);
         }
         if (mem[0] && mem[1] && mem[2]) {
             return order[t];
@@ -84,7 +86,8 @@ static void video_task(void *arg);
 
 esp_err_t video_init(void)
 {
-    esp_err_t err = tr_cam_power(); // the AXP2101's camera LDOs (and AW9523 P1_0, which cam.c then drives)
+    esp_err_t err =
+        tr_cam_power(); // the AXP2101's camera LDOs (and AW9523 P1_0, which cam.c then drives)
     if (err != ESP_OK) {
         snprintf(error, sizeof(error), "camera power: %s", esp_err_to_name(err));
         return err;
@@ -94,7 +97,8 @@ esp_err_t video_init(void)
         snprintf(error, sizeof(error), "camera setup");
         return err != ESP_OK ? err : ESP_FAIL;
     }
-    const h264cam_config_t c = {.width = VIDEO_W, .height = VIDEO_H, .gop = 24, .qp = 30, .speed = 10};
+    const h264cam_config_t c = {
+        .width = VIDEO_W, .height = VIDEO_H, .gop = 24, .qp = 30, .speed = 10};
     mem_mask = enc_alloc(&c);
     preview = heap_caps_malloc(VIDEO_W * VIDEO_H * 3 / 2, MALLOC_CAP_SPIRAM);
     preview_lock = xSemaphoreCreateMutex();
@@ -103,10 +107,10 @@ esp_err_t video_init(void)
         snprintf(error, sizeof(error), "no memory for the encoder");
         return ESP_ERR_NO_MEM;
     }
-    // Core 1, under the audio (6, core 0) and the network: the voice must never wait for a frame. The encoder
-    // needs about 4 KB of stack; in PSRAM, as it never writes the flash.
-    if (xTaskCreatePinnedToCoreWithCaps(video_task, "video", 6144, NULL, 3, &task, 1, MALLOC_CAP_SPIRAM) !=
-        pdPASS) {
+    // Core 1, under the audio (6, core 0) and the network: the voice must never wait for a frame.
+    // The encoder needs about 4 KB of stack; in PSRAM, as it never writes the flash.
+    if (xTaskCreatePinnedToCoreWithCaps(video_task, "video", 6144, NULL, 3, &task, 1,
+                                        MALLOC_CAP_SPIRAM) != pdPASS) {
         task = NULL;
         snprintf(error, sizeof(error), "no memory for the video task");
         return ESP_ERR_NO_MEM;
@@ -134,7 +138,8 @@ static void count_second(int64_t now)
 static void run(void)
 {
     const int f = fps;
-    const h264cam_config_t c = {.width = VIDEO_W, .height = VIDEO_H, .gop = 2 * f, .qp = qp, .speed = 10};
+    const h264cam_config_t c = {
+        .width = VIDEO_W, .height = VIDEO_H, .gop = 2 * f, .qp = qp, .speed = 10};
     if (h264cam_init(&enc, &c, mem[0], mem[1], mem[2])) {
         snprintf(error, sizeof(error), "encoder");
         return;
@@ -154,7 +159,8 @@ static void run(void)
         int64_t ts;
         uint32_t seq;
         if (gcam_next(&frame, &ts, &seq)) {
-            vTaskDelay(pdMS_TO_TICKS(10)); // no frame (timeout or capture gone): want_on is checked again
+            vTaskDelay(
+                pdMS_TO_TICKS(10)); // no frame (timeout or capture gone): want_on is checked again
             continue;
         }
         cam_n++;
@@ -185,15 +191,17 @@ static void run(void)
         }
         sent_n++;
         // enc.yuv now holds the frame as the decoder will see it.
-        // Every frame (about 0.6 MB/s of PSRAM): a copy only on the screen's request saved that, but a lost
-        // request froze the preview (2026-12-21). Copied each time, a missed one is made up by the next.
+        // Every frame (about 0.6 MB/s of PSRAM): a copy only on the screen's request saved that,
+        // but a lost request froze the preview (2026-12-21). Copied each time, a missed one is made
+        // up by the next.
         if (xSemaphoreTake(preview_lock, 0) == pdTRUE) { // busy: skip this one
             memcpy(preview, enc.yuv, VIDEO_W * VIDEO_H * 3 / 2);
             preview_n++;
             xSemaphoreGive(preview_lock);
         }
     }
-    gcam_stop(); // cam_fps, sent_fps and enc_ms keep the last numbers: Info shows them after the talk
+    gcam_stop(); // cam_fps, sent_fps and enc_ms keep the last numbers: Info shows them after the
+                 // talk
 }
 
 static void video_task(void *arg)
@@ -225,8 +233,8 @@ void video_on(video_sink_fn to)
     xTaskNotifyGive(task);
 }
 
-// Waits for the task to stop the camera (a frame and the reset: under 200 ms), so a caller can tear down
-// what the sink uses.
+// Waits for the task to stop the camera (a frame and the reset: under 200 ms), so a caller can tear
+// down what the sink uses.
 void video_off(void)
 {
     sink = NULL;
@@ -281,11 +289,13 @@ const char *video_error(void)
 
 void video_stats(char *text, size_t size)
 {
-    snprintf(text, size,
-             "video: %s, %d x %d, %d fps asked, qp %d; camera %.1f fps, sent %.1f fps, encode %d ms, "
-             "%d frames skipped by the sensor; encoder memory mask %d; stack left %u%s%s\n",
-             running ? "on" : "off", VIDEO_W, VIDEO_H, fps, qp, cam_fps, sent_fps, enc_ms, skipped_n, mem_mask,
-             task ? (unsigned)uxTaskGetStackHighWaterMark(task) : 0u, error[0] ? ", error: " : "", error);
+    snprintf(
+        text, size,
+        "video: %s, %d x %d, %d fps asked, qp %d; camera %.1f fps, sent %.1f fps, encode %d ms, "
+        "%d frames skipped by the sensor; encoder memory mask %d; stack left %u%s%s\n",
+        running ? "on" : "off", VIDEO_W, VIDEO_H, fps, qp, cam_fps, sent_fps, enc_ms, skipped_n,
+        mem_mask, task ? (unsigned)uxTaskGetStackHighWaterMark(task) : 0u,
+        error[0] ? ", error: " : "", error);
 }
 
 #if CONFIG_EVO06_DEBUG
@@ -334,7 +344,8 @@ unsigned video_preview_count(void)
     return preview_n;
 }
 
-// I420 to RGB565 in the screen's byte order (BT.601, limited range), with the nearest pixel for the size asked.
+// I420 to RGB565 in the screen's byte order (BT.601, limited range), with the nearest pixel for the
+// size asked.
 bool video_preview(uint16_t *dst, int w, int h)
 {
     if (!preview || !preview_n || xSemaphoreTake(preview_lock, pdMS_TO_TICKS(50)) != pdTRUE) {
@@ -344,10 +355,12 @@ bool video_preview(uint16_t *dst, int w, int h)
     for (int j = 0; j < h; j++) {
         const int sy = j * VIDEO_H / h;
         for (int i = 0; i < w; i++) {
-            const int sx = VIDEO_W - 1 - i * VIDEO_W / w; // mirrored, as a selfie (what is sent is not)
+            const int sx =
+                VIDEO_W - 1 - i * VIDEO_W / w; // mirrored, as a selfie (what is sent is not)
             const int c = (py[sy * VIDEO_W + sx] - 16) * 298;
             const int k = (sy / 2) * (VIDEO_W / 2) + sx / 2, d = pu[k] - 128, e = pv[k] - 128;
-            int r = (c + 409 * e + 128) >> 8, g = (c - 100 * d - 208 * e + 128) >> 8, b = (c + 516 * d + 128) >> 8;
+            int r = (c + 409 * e + 128) >> 8, g = (c - 100 * d - 208 * e + 128) >> 8,
+                b = (c + 516 * d + 128) >> 8;
             r = r < 0 ? 0 : r > 255 ? 255 : r;
             g = g < 0 ? 0 : g > 255 ? 255 : g;
             b = b < 0 ? 0 : b > 255 ? 255 : b;

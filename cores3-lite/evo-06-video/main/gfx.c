@@ -65,7 +65,10 @@ void gfx_image(int x, int y, int w, int h, const uint16_t *pixels)
 
 static const font_t *font_of(gfx_font_t f)
 {
-    return f == GFX_BOLD ? &inter_bold : f == GFX_MID ? &inter_mid : f == GFX_BIG ? &inter_big : &inter_text;
+    return f == GFX_BOLD  ? &inter_bold
+           : f == GFX_MID ? &inter_mid
+           : f == GFX_BIG ? &inter_big
+                          : &inter_text;
 }
 
 int gfx_line_h(gfx_font_t font)
@@ -196,8 +199,9 @@ void gfx_shade(int x, int y, int w, int h, int keep)
         for (int i = x < 0 ? 0 : x; i < x + w && i < GFX_W; i++) {
             uint16_t *p = &canvas[j * GFX_W + i];
             const uint16_t v = (uint16_t)(*p >> 8 | *p << 8);
-            const uint16_t o = (uint16_t)(((v >> 11) * keep >> 8) << 11 | ((v >> 5 & 63) * keep >> 8) << 5 |
-                                          ((v & 31) * keep >> 8));
+            const uint16_t o =
+                (uint16_t)(((v >> 11) * keep >> 8) << 11 | ((v >> 5 & 63) * keep >> 8) << 5 |
+                           ((v & 31) * keep >> 8));
             *p = (uint16_t)(o >> 8 | o << 8);
         }
     }

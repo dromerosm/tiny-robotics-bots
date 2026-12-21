@@ -16,13 +16,14 @@
 
 static const char *TAG = "audio";
 
-#define BLOCK   (AUDIO_RATE / 50) // 20 ms
-#define MIC_GAIN_DB 30            // ES7210 gain: what the echo canceller and the uplink gain were tuned with
+#define BLOCK       (AUDIO_RATE / 50) // 20 ms
+#define MIC_GAIN_DB 30 // ES7210 gain: what the echo canceller and the uplink gain were tuned with
 
 static i2c_master_bus_handle_t bus;
 static bool ready;
 static volatile bool running;
-static volatile bool talking; // the codec and voice.c are on (from audio_talk_start to audio_talk_stop)
+static volatile bool
+    talking; // the codec and voice.c are on (from audio_talk_start to audio_talk_stop)
 static volatile int volume = 85, aec_mode = 2; // 85 %: 6 dB under the loudest, checked by ear
 static volatile float mic_level, spk_level;
 static volatile bool muted;
@@ -30,7 +31,8 @@ static volatile int blocks, late;
 static audio_send_fn send_fn;
 static TaskHandle_t task;
 static SemaphoreHandle_t done;
-static SemaphoreHandle_t lock; // one start or stop at a time: the talk and the Check screen both use the audio
+static SemaphoreHandle_t
+    lock; // one start or stop at a time: the talk and the Check screen both use the audio
 static int16_t *lr, *ref;
 static uint8_t *ulaw;
 
@@ -81,8 +83,9 @@ static void audio_task(void *arg)
         if (muted) {
             memset(ulaw, 0xFF, n); // u-law silence
         }
-        // Loudness for the screen, on a log scale: -50 dBFS is 0, -10 dBFS is 1. What we send (decoded
-        // u-law: the cleaned voice) and what the speaker plays (the amplifier output, the echo reference).
+        // Loudness for the screen, on a log scale: -50 dBFS is 0, -10 dBFS is 1. What we send
+        // (decoded u-law: the cleaned voice) and what the speaker plays (the amplifier output, the
+        // echo reference).
         float sq = 0, sr = 0;
         for (int i = 0; i < n; i++) {
             const int s = ulaw_dec(ulaw[i]);
@@ -123,9 +126,10 @@ static esp_err_t talk_start(audio_send_fn send)
     send_fn = send;
     blocks = late = 0;
     running = true;
-    // Core 0, above the network task (4) and below the playback (7): the echo canceller takes 1 to 4 ms of
-    // each 20. Its stack in PSRAM: it never writes the flash.
-    if (xTaskCreatePinnedToCoreWithCaps(audio_task, "audio", 4096, NULL, 6, &task, 0, MALLOC_CAP_SPIRAM) != pdPASS) {
+    // Core 0, above the network task (4) and below the playback (7): the echo canceller takes 1 to
+    // 4 ms of each 20. Its stack in PSRAM: it never writes the flash.
+    if (xTaskCreatePinnedToCoreWithCaps(audio_task, "audio", 4096, NULL, 6, &task, 0,
+                                        MALLOC_CAP_SPIRAM) != pdPASS) {
         running = false;
         task = NULL;
         talk_stop();
@@ -134,8 +138,8 @@ static esp_err_t talk_start(audio_send_fn send)
     return ESP_OK;
 }
 
-// Whoever is second waits for the first to finish: a start then finds the audio in use (and fails), a stop finds
-// it off (and returns once everything is released).
+// Whoever is second waits for the first to finish: a start then finds the audio in use (and fails),
+// a stop finds it off (and returns once everything is released).
 esp_err_t audio_talk_start(audio_send_fn send)
 {
     if (!ready) {
@@ -252,6 +256,8 @@ void audio_stats(char *text, size_t size)
     if (talking) {
         voice_stats(v, sizeof(v));
     }
-    snprintf(text, size, "audio: %s, volume %d %%, echo canceller %d, blocks %d, late %d, playback stack %d; %s\n",
-             talking ? "on (talk)" : "off", volume, aec_mode, blocks, late, voice_stack_free(), v);
+    snprintf(
+        text, size,
+        "audio: %s, volume %d %%, echo canceller %d, blocks %d, late %d, playback stack %d; %s\n",
+        talking ? "on (talk)" : "off", volume, aec_mode, blocks, late, voice_stack_free(), v);
 }

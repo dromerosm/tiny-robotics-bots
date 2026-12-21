@@ -1,4 +1,5 @@
-// ui: the screen and the touch, after the mockups in cores3-lite/h264/mockups (made with Codex's imagegen).
+// ui: the screen and the touch, after the mockups in cores3-lite/h264/mockups (made with Codex's
+// imagegen).
 //
 // Screens (320 x 240), each with the status bar on top (Wi-Fi, clock, battery):
 //
@@ -6,26 +7,29 @@
 //   Connecting   a ring and four steps (Server, Network, Secure link, Assistant); Cancel
 //   Talk         LIVE and the time, the voice as bars, the newest words; End, Camera, Mute, Info.
 //                With the camera on, the frame sent goes in a window at the top right
-//   Standby      the session sleeps until someone speaks, and ends by itself in 2 minutes; the same buttons
-//   Info         five pages (Network, Power, Camera, Audio, System); arrows or a swipe change page.
-//                Bottom left goes back (Home, or Back to talk); bottom right Talk starts one, or on System
-//                Turn off, which asks first
+//   Standby      the session sleeps until someone speaks, and ends by itself in 2 minutes; the same
+//   buttons Info         five pages (Network, Power, Camera, Audio, System); arrows or a swipe
+//   change page.
+//                Bottom left goes back (Home, or Back to talk); bottom right Talk starts one, or on
+//                System Turn off, which asks first
 //   Settings     the screen's brightness and the volume, kept in NVS; Check opens
 //   Check        a live preview: the camera large and the microphone's level; Tone plays a chime
 //   Error        why the last talk failed; Home, and Retry
 //
-// The flows and the rules (the way out is always bottom left, a button keeps its place) are in UX.md.
+// The flows and the rules (the way out is always bottom left, a button keeps its place) are in
+// UX.md.
 //
-// Few refreshes, as little as changes: everything is drawn on gfx's canvas in PSRAM, and only the block
-// that changed goes to the screen. A screen is drawn whole only when it changes (or its layout does, as
-// the camera window coming or going). Then: the clock once a minute, the battery and Wi-Fi when their
-// numbers change, the talk's time once a second, the voice bars 8 times a second and only when they move
-// (silence draws nothing), the newest words at most 4 times a second, the camera window 5 times a second,
-// the info values once a second and only the rows that changed.
+// Few refreshes, as little as changes: everything is drawn on gfx's canvas in PSRAM, and only the
+// block that changed goes to the screen. A screen is drawn whole only when it changes (or its
+// layout does, as the camera window coming or going). Then: the clock once a minute, the battery
+// and Wi-Fi when their numbers change, the talk's time once a second, the voice bars 8 times a
+// second and only when they move (silence draws nothing), the newest words at most 4 times a
+// second, the camera window 5 times a second, the info values once a second and only the rows that
+// changed.
 //
-// Low power (tr_sleep, set up in main.c): after 1 minute with no touch and no talk, the screen goes off
-// with the rest. This task then waits, and a touch on the screen or the power key wakes the robot: that
-// touch only wakes it, and the screen comes back on Home.
+// Low power (tr_sleep, set up in main.c): after 1 minute with no touch and no talk, the screen goes
+// off with the rest. This task then waits, and a touch on the screen or the power key wakes the
+// robot: that touch only wakes it, and the screen comes back on Home.
 #include "ui.h"
 #include "tr_ota.h"
 
@@ -67,33 +71,44 @@
 #define AMBER   GFX_RGB(255, 180, 26)
 #define SLATE   GFX_RGB(80, 92, 112)
 
-#define BAR_H   22  // the status bar
-#define BTN_Y   184 // the buttons along the bottom
-#define BTN_H   53
-#define PAGES   5
-#define SWIPE   40  // pixels sideways to change page
+#define BAR_H 22  // the status bar
+#define BTN_Y 184 // the buttons along the bottom
+#define BTN_H 53
+#define PAGES 5
+#define SWIPE 40 // pixels sideways to change page
 
 // The talk screen's camera window and voice bars.
-#define PIP_W   104
-#define PIP_H   78
-#define PIP_X   (GFX_W - PIP_W - 6)
-#define PIP_Y   27
-#define BARS    31
+#define PIP_W 104
+#define PIP_H 78
+#define PIP_X (GFX_W - PIP_W - 6)
+#define PIP_Y 27
+#define BARS  31
 
-typedef enum { S_NONE, S_HOME, S_CONNECTING, S_TALK, S_STANDBY, S_INFO, S_SETTINGS, S_CHECK, S_ASK, S_ERROR } screen_t;
+typedef enum {
+    S_NONE,
+    S_HOME,
+    S_CONNECTING,
+    S_TALK,
+    S_STANDBY,
+    S_INFO,
+    S_SETTINGS,
+    S_CHECK,
+    S_ASK,
+    S_ERROR
+} screen_t;
 
 static screen_t shown = S_NONE;
-static bool info;          // Info asked (over Home or a talk)
-static bool settings;      // Settings asked (from Home)
-static bool checking;      // Check open (from Settings): the camera and the audio run
-static int page;           // the info page
-static int64_t asking;     // when "Turn off?" opened; 0 when it is not open
-static bool error_seen;    // the last error was dismissed
+static bool info;       // Info asked (over Home or a talk)
+static bool settings;   // Settings asked (from Home)
+static bool checking;   // Check open (from Settings): the camera and the audio run
+static int page;        // the info page
+static int64_t asking;  // when "Turn off?" opened; 0 when it is not open
+static bool error_seen; // the last error was dismissed
 static EXT_RAM_BSS_ATTR char last_err[120]; // the error the Error screen shows
-static uint16_t *pip;      // the camera window's pixels, PSRAM
-static int vol_step = 2;   // 0..3, the Volume button
+static uint16_t *pip;                       // the camera window's pixels, PSRAM
+static int vol_step = 2;                    // 0..3, the Volume button
 static const int vol_steps[4] = {45, 65, 85, 100};
-static int bright = 20;    // the backlight, 10..100 %: Settings
+static int bright = 20; // the backlight, 10..100 %: Settings
 
 // ---------------------------------------------------------------------------
 // Small drawing helpers
@@ -109,11 +124,30 @@ static void text_right(int xr, int y, gfx_font_t f, uint16_t c, const char *s)
     gfx_text(xr - gfx_text_width(f, s), y, GFX_W, f, c, s);
 }
 
-// Buttons. Every screen registers its buttons as it draws them, so a touch finds the one under the finger, a
-// pressed button lights up (only it is drawn again), and the button acts when the finger lets go.
+// Buttons. Every screen registers its buttons as it draws them, so a touch finds the one under the
+// finger, a pressed button lights up (only it is drawn again), and the button acts when the finger
+// lets go.
 typedef enum {
-    B_CAMERA, B_VOLUME, B_SETTINGS, B_INFO, B_END, B_MUTE, B_CANCEL, B_BACK, B_TALK, B_TURN_OFF, B_HOME,
-    B_RETRY, B_ASK_NO, B_ASK_OFF, B_BRIGHT_DOWN, B_BRIGHT_UP, B_VOL_DOWN, B_VOL_UP, B_CHECK, B_TONE,
+    B_CAMERA,
+    B_VOLUME,
+    B_SETTINGS,
+    B_INFO,
+    B_END,
+    B_MUTE,
+    B_CANCEL,
+    B_BACK,
+    B_TALK,
+    B_TURN_OFF,
+    B_HOME,
+    B_RETRY,
+    B_ASK_NO,
+    B_ASK_OFF,
+    B_BRIGHT_DOWN,
+    B_BRIGHT_UP,
+    B_VOL_DOWN,
+    B_VOL_UP,
+    B_CHECK,
+    B_TONE,
 } btn_id_t;
 
 typedef struct {
@@ -138,13 +172,15 @@ static void btn_draw(const btn_t *b, bool pressed)
         gfx_round_corners(b->x, b->y, b->w, b->h, b->r, b->under);
     }
     if (b->wide) {
-        const int tw = b->label ? gfx_text_width(GFX_MID, b->label) : 0, iw = b->icon ? b->icon->w + (tw ? 10 : 0) : 0;
+        const int tw = b->label ? gfx_text_width(GFX_MID, b->label) : 0,
+                  iw = b->icon ? b->icon->w + (tw ? 10 : 0) : 0;
         const int x = b->x + (b->w - tw - iw) / 2;
         if (b->icon) {
             gfx_icon(x, b->y + (b->h - b->icon->h) / 2, b->icon, b->fg);
         }
         if (b->label) {
-            gfx_text(x + iw, b->y + (b->h - gfx_line_h(GFX_MID)) / 2, GFX_W, GFX_MID, b->fg, b->label);
+            gfx_text(x + iw, b->y + (b->h - gfx_line_h(GFX_MID)) / 2, GFX_W, GFX_MID, b->fg,
+                     b->label);
         }
     } else {
         gfx_icon(b->x + (b->w - b->icon->w) / 2, b->y + 5, b->icon, b->fg);
@@ -202,18 +238,39 @@ static void btn_set(btn_id_t id, const icon_t *icon, const char *label, uint16_t
 }
 
 // The i-th of n buttons across the bottom: an icon over its label.
-static void button(btn_id_t id, int i, int n, const icon_t *icon, const char *label, uint16_t bg, uint16_t fg)
+static void button(btn_id_t id, int i, int n, const icon_t *icon, const char *label, uint16_t bg,
+                   uint16_t fg)
 {
     const int gap = 4, w = (GFX_W - gap * (n + 1)) / n;
-    btn_put(&(btn_t){.id = id, .x = gap + i * (w + gap), .y = BTN_Y, .w = w, .h = BTN_H, .r = 10, .icon = icon,
-                     .label = label, .bg = bg, .fg = fg, .under = BG});
+    btn_put(&(btn_t){.id = id,
+                     .x = gap + i * (w + gap),
+                     .y = BTN_Y,
+                     .w = w,
+                     .h = BTN_H,
+                     .r = 10,
+                     .icon = icon,
+                     .label = label,
+                     .bg = bg,
+                     .fg = fg,
+                     .under = BG});
 }
 
 // One button across the bottom, the icon (optional) beside the label.
-static void wide_button(btn_id_t id, const icon_t *icon, const char *label, uint16_t bg, uint16_t fg)
+static void wide_button(btn_id_t id, const icon_t *icon, const char *label, uint16_t bg,
+                        uint16_t fg)
 {
-    btn_put(&(btn_t){.id = id, .x = 4, .y = BTN_Y, .w = GFX_W - 8, .h = BTN_H, .r = 12, .icon = icon, .label = label,
-                     .bg = bg, .fg = fg, .under = BG, .wide = true});
+    btn_put(&(btn_t){.id = id,
+                     .x = 4,
+                     .y = BTN_Y,
+                     .w = GFX_W - 8,
+                     .h = BTN_H,
+                     .r = 12,
+                     .icon = icon,
+                     .label = label,
+                     .bg = bg,
+                     .fg = fg,
+                     .under = BG,
+                     .wide = true});
 }
 
 // A pill: a round rectangle around a label, with a dot before it if dot. Returns its width.
@@ -241,9 +298,10 @@ typedef struct {
 
 static bar_t bar_now, bar_drawn;
 
-// Battery time left. The CoreS3 Lite has no current sensor, so it comes from how fast the fuel gauge falls:
-// the times of its last drops of 1 % (the gauge only moves in whole percent), and the percent left at that
-// pace. Only on battery; USB power starts it again. Until the second drop it cannot tell.
+// Battery time left. The CoreS3 Lite has no current sensor, so it comes from how fast the fuel
+// gauge falls: the times of its last drops of 1 % (the gauge only moves in whole percent), and the
+// percent left at that pace. Only on battery; USB power starts it again. Until the second drop it
+// cannot tell.
 #define DROPS 8 // the pace over the last 7 % at most: it follows what the robot does now
 
 static int64_t drop_t[DROPS];
@@ -256,13 +314,15 @@ static void battery_track(const tr_power_t *p)
         lowest = -1;
         return;
     }
-    if (lowest >= 0 && p->percent < lowest) { // a rise is the gauge settling, not a charge: only falls count
+    if (lowest >= 0 &&
+        p->percent < lowest) { // a rise is the gauge settling, not a charge: only falls count
         if (n_drops == DROPS) {
             memmove(drop_t, drop_t + 1, (DROPS - 1) * sizeof(*drop_t));
             memmove(drop_p, drop_p + 1, (DROPS - 1) * sizeof(*drop_p));
             n_drops--;
         }
-        drop_t[n_drops] = esp_timer_get_time(); // runs on in light sleep: the pace includes the sleep
+        drop_t[n_drops] =
+            esp_timer_get_time(); // runs on in light sleep: the pace includes the sleep
         drop_p[n_drops] = p->percent;
         n_drops++;
     }
@@ -277,7 +337,8 @@ static int battery_minutes(int percent)
     if (n_drops < 2) {
         return -1;
     }
-    const float minutes = (drop_t[n_drops - 1] - drop_t[0]) / 60e6f, fell = drop_p[0] - drop_p[n_drops - 1];
+    const float minutes = (drop_t[n_drops - 1] - drop_t[0]) / 60e6f,
+                fell = drop_p[0] - drop_p[n_drops - 1];
     return minutes > 0 && fell > 0 ? (int)(percent * minutes / fell) : -1;
 }
 
@@ -330,7 +391,9 @@ static void bar_draw(void)
         gfx_round_rect(bx + 2, by + 2, 19, 8, 2, BG);
         const int fill = bar_now.percent * 17 / 100;
         gfx_rect(bx + 3, by + 3, fill < 1 ? 1 : fill, 6,
-                 bar_now.percent < 20 ? RED : bar_now.charging ? GREEN : fg);
+                 bar_now.percent < 20 ? RED
+                 : bar_now.charging   ? GREEN
+                                      : fg);
         gfx_rect(bx + 23, by + 4, 2, 4, fg);
         char s[8];
         snprintf(s, sizeof(s), "%d%%", bar_now.percent);
@@ -371,7 +434,8 @@ static void draw_home(void)
     gfx_icon(HOME_CX - icon_mic_big.w / 2, HOME_CY - 44, &icon_mic_big, DARK);
     text_center(HOME_CX, HOME_CY + 8, GFX_BOLD, DARK, "Tap to talk");
     const bool cam = live_camera_on();
-    button(B_CAMERA, 0, 4, cam ? &icon_cam : &icon_cam_off, "Camera", cam ? TEAL : CARD, cam ? DARK : WHITE);
+    button(B_CAMERA, 0, 4, cam ? &icon_cam : &icon_cam_off, "Camera", cam ? TEAL : CARD,
+           cam ? DARK : WHITE);
     button(B_VOLUME, 1, 4, vol_icons[vol_step], "Volume", CARD, WHITE);
     button(B_SETTINGS, 2, 4, &icon_gear, "Settings", CARD, WHITE);
     button(B_INFO, 3, 4, &icon_info, "Info", CARD, WHITE);
@@ -475,8 +539,9 @@ static void draw_time(void)
     time_drawn = s;
 }
 
-// The voice: bars in a bell shape, as high as the louder side (you or the bot), each moving a little on its
-// own. Heights in steps of 2 px, so tiny changes draw nothing; silence gives the same short bars every time.
+// The voice: bars in a bell shape, as high as the louder side (you or the bot), each moving a
+// little on its own. Heights in steps of 2 px, so tiny changes draw nothing; silence gives the same
+// short bars every time.
 static void bars_compute(uint8_t *h)
 {
     const float mic = audio_muted() ? 0 : audio_mic_level(), spk = audio_speaker_level();
@@ -501,7 +566,8 @@ static void bars_compute(uint8_t *h)
 
 static void bars_draw(const uint8_t *h)
 {
-    const int pitch = (GFX_W - 12) / BARS, x0 = (GFX_W - pitch * BARS) / 2, cy = bars_y + bars_h / 2;
+    const int pitch = (GFX_W - 12) / BARS, x0 = (GFX_W - pitch * BARS) / 2,
+              cy = bars_y + bars_h / 2;
     gfx_rect(0, bars_y, GFX_W, bars_h, BG);
     for (int i = 0; i < BARS; i++) {
         gfx_round_rect(x0 + i * pitch + (pitch - 5) / 2, cy - h[i] / 2, 5, h[i], 2, TEAL);
@@ -557,8 +623,9 @@ static unsigned pip_count;
 
 static void pip_draw(void)
 {
-    // The count before the read: a copy made during the read shows as new, so it is drawn next time. Taken
-    // after, it would be marked as drawn, and video.c makes no copy until the screen reads again: frozen.
+    // The count before the read: a copy made during the read shows as new, so it is drawn next
+    // time. Taken after, it would be marked as drawn, and video.c makes no copy until the screen
+    // reads again: frozen.
     pip_count = video_preview_count();
     if (video_preview(pip, PIP_W, PIP_H)) {
         gfx_image(PIP_X, PIP_Y, PIP_W, PIP_H, pip);
@@ -575,8 +642,10 @@ static void talk_buttons(bool standby)
 {
     const bool cam = live_camera_on(), m = audio_muted();
     button(B_END, 0, 4, &icon_end, "End", standby ? DARKRED : RED, WHITE);
-    button(B_CAMERA, 1, 4, cam ? &icon_cam : &icon_cam_off, "Camera", cam ? TEAL : CARD, cam ? DARK : WHITE);
-    button(B_MUTE, 2, 4, m ? &icon_mic_off : &icon_mic, m ? "Muted" : "Mute", m ? AMBER : CARD, m ? DARK : WHITE);
+    button(B_CAMERA, 1, 4, cam ? &icon_cam : &icon_cam_off, "Camera", cam ? TEAL : CARD,
+           cam ? DARK : WHITE);
+    button(B_MUTE, 2, 4, m ? &icon_mic_off : &icon_mic, m ? "Muted" : "Mute", m ? AMBER : CARD,
+           m ? DARK : WHITE);
     button(B_INFO, 3, 4, &icon_info, "Info", CARD, WHITE);
 }
 
@@ -701,12 +770,15 @@ static void row(const icon_t *icon, const char *label, int bar, uint16_t dot, co
     r->dim = stale;
 }
 
-// The first row of Camera and Audio: whose numbers these are. Their talk numbers are live only in a talk;
-// after it they keep the last talk's, in grey.
+// The first row of Camera and Audio: whose numbers these are. Their talk numbers are live only in a
+// talk; after it they keep the last talk's, in grey.
 static void data_row(void)
 {
     const bool live = live_state() == LIVE_TALKING;
-    row(&icon_r_clock, "Data", -1, live ? GREEN : 0, live ? "Live" : live_talked() ? "Last talk" : "No talk yet");
+    row(&icon_r_clock, "Data", -1, live ? GREEN : 0,
+        live            ? "Live"
+        : live_talked() ? "Last talk"
+                        : "No talk yet");
     stale = !live;
 }
 
@@ -735,7 +807,8 @@ static void info_read(void)
         case 0: {
             wifi_ap_record_t ap;
             const bool on = esp_wifi_sta_get_ap_info(&ap) == ESP_OK;
-            row(&icon_r_wifi, "Wi-Fi", -1, 0, "%.24s", on ? (const char *)ap.ssid : "Not connected");
+            row(&icon_r_wifi, "Wi-Fi", -1, 0, "%.24s",
+                on ? (const char *)ap.ssid : "Not connected");
             if (on) {
                 row(&icon_r_signal, "Signal", -1, 0, "%s  %d dBm", signal_word(ap.rssi), ap.rssi);
             } else {
@@ -753,8 +826,11 @@ static void info_read(void)
             h = h ? h + 3 : CONFIG_TALK_URL;
             const int hl = (int)strcspn(h, "./:");
             const live_state_t s = live_state();
-            row(&icon_r_server, "Server", -1, s == LIVE_TALKING ? GREEN : live_error()[0] ? RED : GRAY, "%.*s",
-                hl > 24 ? 24 : hl, h);
+            row(&icon_r_server, "Server", -1,
+                s == LIVE_TALKING ? GREEN
+                : live_error()[0] ? RED
+                                  : GRAY,
+                "%.*s", hl > 24 ? 24 : hl, h);
             break;
         }
         case 1:
@@ -774,8 +850,10 @@ static void info_read(void)
                 row(&icon_r_battery, "Battery", -1, 0, have_power ? "None" : "No answer");
             }
             if (have_power) {
-                row(&icon_r_plug, "USB", -1, power.usb ? GREEN : 0, power.usb ? "Plugged in" : "Not plugged in");
-                row(&icon_r_bolt, "System", -1, 0, "%d.%02d V", power.system_mv / 1000, power.system_mv % 1000 / 10);
+                row(&icon_r_plug, "USB", -1, power.usb ? GREEN : 0,
+                    power.usb ? "Plugged in" : "Not plugged in");
+                row(&icon_r_bolt, "System", -1, 0, "%d.%02d V", power.system_mv / 1000,
+                    power.system_mv % 1000 / 10);
             }
             break;
         case 2:
@@ -786,7 +864,10 @@ static void info_read(void)
             stale = false;
             row(&icon_r_cam, "Size", -1, 0, "%d × %d H.264", VIDEO_W, VIDEO_H);
             if (have_light) {
-                row(&icon_r_sun, "Light", -1, 0, "%s  %d", light < 10 ? "Dark" : light < 200 ? "Dim" : "Bright",
+                row(&icon_r_sun, "Light", -1, 0, "%s  %d",
+                    light < 10    ? "Dark"
+                    : light < 200 ? "Dim"
+                                  : "Bright",
                     light);
             }
             break;
@@ -797,15 +878,20 @@ static void info_read(void)
             row(&icon_r_down, "Audio down", -1, 0, "%d packets/s", live_audio_rx());
             stale = false;
             row(&icon_r_mic, "Microphone", talking ? (int)(audio_mic_level() * 100) : -1, 0, "%s",
-                !talking ? "Off" : audio_muted() ? "Muted" : "On");
+                !talking        ? "Off"
+                : audio_muted() ? "Muted"
+                                : "On");
             row(&icon_r_speaker, "Volume", audio_get_volume(), 0, "%d%%", audio_get_volume());
-            row(&icon_r_wave, "Codec", -1, 0, audio_rx_is_opus() ? "Opus in, PCMU out" : "PCMU 8 kHz");
+            row(&icon_r_wave, "Codec", -1, 0,
+                audio_rx_is_opus() ? "Opus in, PCMU out" : "PCMU 8 kHz");
             break;
         }
         default: {
-            row(&icon_r_chip, "Firmware", -1, 0, "evo-06 %.10s", esp_app_get_description()->version);
+            row(&icon_r_chip, "Firmware", -1, 0, "evo-06 %.10s",
+                esp_app_get_description()->version);
             const int64_t m = now / 60000000;
-            row(&icon_r_clock, "Uptime", -1, 0, "%lldh %02lldm", (long long)(m / 60), (long long)(m % 60));
+            row(&icon_r_clock, "Uptime", -1, 0, "%lldh %02lldm", (long long)(m / 60),
+                (long long)(m % 60));
             const size_t ifree = heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
                          itot = heap_caps_get_total_size(MALLOC_CAP_INTERNAL);
             row(&icon_r_ram, "RAM", (int)(ifree * 100 / (itot ? itot : 1)), 0, "%u KB free",
@@ -845,7 +931,8 @@ static void row_draw(int i)
         gfx_disc(GFX_W - 8 - vw - 10, y + (row_h - 1) / 2.0f, 4, r->dot, 255);
     }
     if (r->bar >= 0) { // between the label and the value
-        const int lw = 36 + gfx_text_width(GFX_BOLD, r->label) + 12, bx = lw > 118 ? lw : 118, bw = GFX_W - 8 - vw - 12 - bx, bh = 8, by = y + (row_h - 1 - bh) / 2;
+        const int lw = 36 + gfx_text_width(GFX_BOLD, r->label) + 12, bx = lw > 118 ? lw : 118,
+                  bw = GFX_W - 8 - vw - 12 - bx, bh = 8, by = y + (row_h - 1 - bh) / 2;
         if (bw > 20) {
             gfx_round_rect(bx, by, bw, bh, 4, CARD);
             const int fw = bw * (r->bar > 100 ? 100 : r->bar) / 100;
@@ -872,8 +959,8 @@ static void draw_info(void)
     for (int i = 0; i < n_rows; i++) {
         row_draw(i);
     }
-    // Bottom left goes back where Info came from: Home, or the talk going on (it never stops for Info).
-    // Bottom right: Talk starts one (only with no talk); on System, Turn off.
+    // Bottom left goes back where Info came from: Home, or the talk going on (it never stops for
+    // Info). Bottom right: Talk starts one (only with no talk); on System, Turn off.
     const bool talk = live_state() == LIVE_TALKING;
     if (talk) {
         button(B_BACK, 0, 2, &icon_mic, "Back to talk", GREEN, DARK);
@@ -927,17 +1014,36 @@ static void settings_row(int i)
     const int y = SET_Y0 + i * SET_DY;
     gfx_round_rect(4, y, GFX_W - 8, SET_H, 12, CARD);
     gfx_icon(16, y + (SET_H - 20) / 2, i ? &icon_r_speaker : &icon_r_sun, TEAL);
-    gfx_text(46, y + (SET_H - gfx_line_h(GFX_MID)) / 2, GFX_W, GFX_MID, WHITE, i ? "Volume" : "Brightness");
+    gfx_text(46, y + (SET_H - gfx_line_h(GFX_MID)) / 2, GFX_W, GFX_MID, WHITE,
+             i ? "Volume" : "Brightness");
     const int v = i ? vol_steps[vol_step] : bright;
     const bool low = i ? vol_step == 0 : bright <= 10, high = i ? vol_step == 3 : bright >= 100;
     char s[8];
     snprintf(s, sizeof(s), "%d%%", v);
     text_center(232, y + (SET_H - gfx_line_h(GFX_MID)) / 2, GFX_MID, WHITE, s);
     const int by = y + (SET_H - 38) / 2;
-    btn_put(&(btn_t){.id = i ? B_VOL_DOWN : B_BRIGHT_DOWN, .x = 156, .y = by, .w = 48, .h = 38, .r = 10,
-                     .icon = &icon_minus, .bg = SLATE, .fg = low ? GRAY : WHITE, .under = CARD, .wide = true});
-    btn_put(&(btn_t){.id = i ? B_VOL_UP : B_BRIGHT_UP, .x = GFX_W - 12 - 48, .y = by, .w = 48, .h = 38, .r = 10,
-                     .icon = &icon_plus, .bg = SLATE, .fg = high ? GRAY : WHITE, .under = CARD, .wide = true});
+    btn_put(&(btn_t){.id = i ? B_VOL_DOWN : B_BRIGHT_DOWN,
+                     .x = 156,
+                     .y = by,
+                     .w = 48,
+                     .h = 38,
+                     .r = 10,
+                     .icon = &icon_minus,
+                     .bg = SLATE,
+                     .fg = low ? GRAY : WHITE,
+                     .under = CARD,
+                     .wide = true});
+    btn_put(&(btn_t){.id = i ? B_VOL_UP : B_BRIGHT_UP,
+                     .x = GFX_W - 12 - 48,
+                     .y = by,
+                     .w = 48,
+                     .h = 38,
+                     .r = 10,
+                     .icon = &icon_plus,
+                     .bg = SLATE,
+                     .fg = high ? GRAY : WHITE,
+                     .under = CARD,
+                     .wide = true});
 }
 
 static void draw_settings(void)
@@ -949,7 +1055,8 @@ static void draw_settings(void)
     button(B_CHECK, 1, 2, &icon_cam, "Check", CARD, WHITE);
 }
 
-// NVS writes the flash, which a task with its stack in PSRAM (this one) must not do: a small task saves.
+// NVS writes the flash, which a task with its stack in PSRAM (this one) must not do: a small task
+// saves.
 static void save_task(void *arg)
 {
     nvs_handle_t h;
@@ -998,10 +1105,11 @@ static void settings_close(void)
 }
 
 // ---------------------------------------------------------------------------
-// Check: is everything working, without a talk (nothing goes to OpenAI). The camera runs as in a talk (its
-// frames are thrown away) and shows large, live. The audio runs as in a talk, echo canceller included, and
-// the microphone's level moves live. The microphone is not played on the speaker: so close to it, that
-// would howl. Tone plays a short chime through the same path as their voice instead.
+// Check: is everything working, without a talk (nothing goes to OpenAI). The camera runs as in a
+// talk (its frames are thrown away) and shows large, live. The audio runs as in a talk, echo
+// canceller included, and the microphone's level moves live. The microphone is not played on the
+// speaker: so close to it, that would howl. Tone plays a short chime through the same path as their
+// voice instead.
 
 #define CHK_W    192
 #define CHK_H    144
@@ -1009,11 +1117,11 @@ static void settings_close(void)
 #define CHK_Y    28
 #define TONE_LEN 8000 // 1 s of u-law at 8 kHz
 
-static uint16_t *chk_px;     // the camera, CHK_W x CHK_H, PSRAM
-static uint8_t *tone;        // the chime, PSRAM
-static int tone_n = -1;      // bytes of it played; -1 not playing
+static uint16_t *chk_px; // the camera, CHK_W x CHK_H, PSRAM
+static uint8_t *tone;    // the chime, PSRAM
+static int tone_n = -1;  // bytes of it played; -1 not playing
 static int64_t tone_at;
-static bool chk_audio;       // the audio started
+static bool chk_audio; // the audio started
 static unsigned chk_count;
 static int chk_mic_drawn = -1, chk_spk_drawn = -1, chk_text_drawn = -1;
 
@@ -1032,14 +1140,16 @@ static void tone_make(void)
 {
     for (int i = 0; i < TONE_LEN; i++) {
         const int half = TONE_LEN / 2, j = i % half;
-        const float f = i < half ? 880 : 1320, env = expf(-4.0f * j / half) * (j < 80 ? j / 80.0f : 1);
+        const float f = i < half ? 880 : 1320,
+                    env = expf(-4.0f * j / half) * (j < 80 ? j / 80.0f : 1);
         tone[i] = ulaw_enc((int)(12000 * env * sinf(6.2831853f * f * j / 8000)));
     }
 }
 
 static void check_open(void)
 {
-    // A talk that is closing (End a moment ago) still has the audio and the camera: up to about 2 s.
+    // A talk that is closing (End a moment ago) still has the audio and the camera: up to about 2
+    // s.
     for (int i = 0; i < 50 && !live_hold(true); i++) {
         vTaskDelay(pdMS_TO_TICKS(50));
     }
@@ -1109,7 +1219,8 @@ static int chk_state(void)
 
 static void chk_text(void)
 {
-    static const char *const lines[3][2] = {{"Speak: the", "Mic bar moves"}, {"Playing", "the tone"}, {"No audio", ""}};
+    static const char *const lines[3][2] = {
+        {"Speak: the", "Mic bar moves"}, {"Playing", "the tone"}, {"No audio", ""}};
     const int s = chk_state(), x = CHK_X + CHK_W + 10;
     gfx_rect(x, 118, GFX_W - x, 50, BG);
     gfx_text(x, 120, GFX_W - 4, GFX_TEXT, GRAY, lines[s][0]);
@@ -1185,14 +1296,32 @@ static void draw_ask(void)
     gfx_round_rect(30, 54, 260, 150, 16, CARD);
     gfx_icon(160 - icon_power_big.w / 2, 63, &icon_power_big, RED);
     text_center(GFX_W / 2, 102, GFX_BIG, WHITE, "Turn off?");
-    btn_put(&(btn_t){.id = B_ASK_NO, .x = 40, .y = ASK_Y, .w = 114, .h = ASK_H, .r = 12, .label = "Cancel",
-                     .bg = SLATE, .fg = WHITE, .under = CARD, .wide = true});
-    btn_put(&(btn_t){.id = B_ASK_OFF, .x = 166, .y = ASK_Y, .w = 114, .h = ASK_H, .r = 12, .label = "Off",
-                     .bg = RED, .fg = WHITE, .under = CARD, .wide = true});
+    btn_put(&(btn_t){.id = B_ASK_NO,
+                     .x = 40,
+                     .y = ASK_Y,
+                     .w = 114,
+                     .h = ASK_H,
+                     .r = 12,
+                     .label = "Cancel",
+                     .bg = SLATE,
+                     .fg = WHITE,
+                     .under = CARD,
+                     .wide = true});
+    btn_put(&(btn_t){.id = B_ASK_OFF,
+                     .x = 166,
+                     .y = ASK_Y,
+                     .w = 114,
+                     .h = ASK_H,
+                     .r = 12,
+                     .label = "Off",
+                     .bg = RED,
+                     .fg = WHITE,
+                     .under = CARD,
+                     .wide = true});
 }
 
-// Ends the talk (2 s at most), then the backlight, then the power: the AXP2101's REG 10 bit 0, as 04-talk's
-// power_off().
+// Ends the talk (2 s at most), then the backlight, then the power: the AXP2101's REG 10 bit 0, as
+// 04-talk's power_off().
 static void power_off(void)
 {
     if (live_state() != LIVE_OFF) {
@@ -1218,8 +1347,10 @@ static void error_words(const char *e, const char **title, const char **hint)
 {
     if (strstr(e, "the Worker") || strstr(e, "socket") || strstr(e, "no ip")) {
         *title = "Can't reach the server";
-        *hint = strstr(e, "http 4") ? "The robot's key was refused" : "Check the Wi-Fi and try again";
-    } else if (strstr(e, "ICE") || strstr(e, "DTLS") || strstr(e, "SRTP") || strstr(e, "the answer")) {
+        *hint =
+            strstr(e, "http 4") ? "The robot's key was refused" : "Check the Wi-Fi and try again";
+    } else if (strstr(e, "ICE") || strstr(e, "DTLS") || strstr(e, "SRTP") ||
+               strstr(e, "the answer")) {
         *title = "Can't connect the call";
         *hint = "The network may be blocking it";
     } else if (strstr(e, "connection lost")) {
@@ -1298,7 +1429,7 @@ static uint32_t layout_key(screen_t s)
 static void draw_all(screen_t s)
 {
     shown = s;
-    n_btns = 0; // the screen drawn registers its own
+    n_btns = 0;       // the screen drawn registers its own
     if (s != S_ASK) { // the question goes over what was there
         gfx_rect(0, 0, GFX_W, GFX_H, BG);
         bar_read();
@@ -1342,8 +1473,10 @@ static void on_button(btn_id_t id)
         case B_CAMERA: {
             const bool cam = !live_camera_on();
             live_camera(cam);
-            if (shown != S_TALK) { // in a talk the picture comes and goes: layout_key() draws it all
-                btn_set(B_CAMERA, cam ? &icon_cam : &icon_cam_off, "Camera", cam ? TEAL : CARD, cam ? DARK : WHITE);
+            if (shown !=
+                S_TALK) { // in a talk the picture comes and goes: layout_key() draws it all
+                btn_set(B_CAMERA, cam ? &icon_cam : &icon_cam_off, "Camera", cam ? TEAL : CARD,
+                        cam ? DARK : WHITE);
             }
             break;
         }
@@ -1366,7 +1499,8 @@ static void on_button(btn_id_t id)
         case B_MUTE: {
             const bool m = !audio_muted();
             audio_mute(m);
-            btn_set(B_MUTE, m ? &icon_mic_off : &icon_mic, m ? "Muted" : "Mute", m ? AMBER : CARD, m ? DARK : WHITE);
+            btn_set(B_MUTE, m ? &icon_mic_off : &icon_mic, m ? "Muted" : "Mute", m ? AMBER : CARD,
+                    m ? DARK : WHITE);
             break;
         }
         case B_BACK: // Info, Settings or Check: back where they came from
@@ -1456,7 +1590,8 @@ static void ui_task(void *arg)
     int64_t second_at = 0, fast_at = 0;
     live_state_t state_was = LIVE_OFF;
     for (;;) {
-        if (tr_sleep_asleep()) { // the panel is off: wait for the touch that wakes it, then draw it all
+        if (tr_sleep_asleep()) { // the panel is off: wait for the touch that wakes it, then draw it
+                                 // all
             tr_sleep_wait_awake();
             // Awake again on Home: an old Info page or error is no use after a pause.
             was_down = false;
@@ -1489,7 +1624,8 @@ static void ui_task(void *arg)
                 if (abs(dx) < SWIPE && shown == s) {
                     on_button(btns[pressed].id);
                 }
-            } else if (s == S_INFO && abs(dx) >= SWIPE && y0 < BTN_Y) { // a swipe: next or previous page
+            } else if (s == S_INFO && abs(dx) >= SWIPE &&
+                       y0 < BTN_Y) { // a swipe: next or previous page
                 page = (page + (dx < 0 ? 1 : PAGES - 1)) % PAGES;
             } else if (abs(dx) < SWIPE) {
                 tap(s, x0, y0);
@@ -1554,7 +1690,8 @@ static void ui_task(void *arg)
                 tick_check(now);
             }
         }
-        // 20 ms while touched, 40 ms in a talk or a check (the bars move 8 times a second), else 50 ms.
+        // 20 ms while touched, 40 ms in a talk or a check (the bars move 8 times a second), else 50
+        // ms.
         vTaskDelay(pdMS_TO_TICKS(down ? 20 : s == S_TALK || s == S_CHECK ? 40 : 50));
     }
 }
@@ -1576,10 +1713,11 @@ esp_err_t ui_start(void)
     settings_load();
     audio_volume(vol_steps[vol_step]);
     tr_lcd_brightness(bright);
-    // Low priority, on core 0: drawing must not slow the audio or the encoder (core 1). Its stack in PSRAM, to
-    // keep internal RAM for talks: this task never writes the flash, and the screen's DMA copies from
-    // tr_lcd's own bands, not from this stack.
-    return xTaskCreatePinnedToCoreWithCaps(ui_task, "ui", 4096, NULL, 2, NULL, 0, MALLOC_CAP_SPIRAM) == pdPASS
+    // Low priority, on core 0: drawing must not slow the audio or the encoder (core 1). Its stack
+    // in PSRAM, to keep internal RAM for talks: this task never writes the flash, and the screen's
+    // DMA copies from tr_lcd's own bands, not from this stack.
+    return xTaskCreatePinnedToCoreWithCaps(ui_task, "ui", 4096, NULL, 2, NULL, 0,
+                                           MALLOC_CAP_SPIRAM) == pdPASS
                ? ESP_OK
                : ESP_ERR_NO_MEM;
 }

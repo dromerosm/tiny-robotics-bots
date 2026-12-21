@@ -31,7 +31,8 @@ void app_main(void)
     ESP_ERROR_CHECK(tr_ota_add_status(tr_board_status));
     live_mark("start");
     {
-        char why[256]; // a panic or a restart we asked for, read once here: a later update restart clears it
+        char why[256]; // a panic or a restart we asked for, read once here: a later update restart
+                       // clears it
         crash_text(why, sizeof(why));
         if (why[0]) {
             ESP_LOGW(TAG, "%s", why);
@@ -47,8 +48,8 @@ void app_main(void)
     }
     live_mark("camera");
     ESP_ERROR_CHECK(tr_ota_start()); // home Wi-Fi, POST /update, rollback
-    // The clock on the screen: Cloudflare's time server (the robot talks only to the Mac and Cloudflare),
-    // Madrid's time zone.
+    // The clock on the screen: Cloudflare's time server (the robot talks only to the Mac and
+    // Cloudflare), Madrid's time zone.
     setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3", 1);
     tzset();
     esp_sntp_config_t sntp = ESP_NETIF_SNTP_DEFAULT_CONFIG("time.cloudflare.com");

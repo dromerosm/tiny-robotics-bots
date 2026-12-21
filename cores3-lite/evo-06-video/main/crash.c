@@ -78,7 +78,8 @@ void crash_note(const char *why)
 
 void crash_text(char *text, size_t size)
 {
-    // The note is for the restart just after it only (an update restarts the same way): taken once, then cleared.
+    // The note is for the restart just after it only (an update restarts the same way): taken once,
+    // then cleared.
     static char noted[sizeof(note.why)];
     static bool taken;
     if (!taken) {
