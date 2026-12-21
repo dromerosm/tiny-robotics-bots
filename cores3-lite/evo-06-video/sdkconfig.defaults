@@ -91,9 +91,3 @@ CONFIG_PM_POWER_DOWN_CPU_IN_LIGHT_SLEEP=n
 # PSRAM, to keep internal RAM for talks.
 CONFIG_MDNS_TASK_CREATE_FROM_SPIRAM=y
 CONFIG_MDNS_MEMORY_ALLOC_SPIRAM=y
-
-# SHA in software. With the SHA hardware (DMA from PSRAM, where all of mbedTLS's memory is) the Worker's
-# certificate check failed now and then, sometimes every time ("PSA signature verification failed", -149),
-# although the chain is valid (checked with openssl). Software SHA: 4 of 4 connects, against 0 of 6 just
-# before (2026-12-21). It costs little: the handshake, and SRTP's HMAC-SHA1 on small packets.
-CONFIG_MBEDTLS_HARDWARE_SHA=n

@@ -1,5 +1,5 @@
 idf_component_register(SRCS "main.c" "audio.c" "codec.c" "voice.c" "video.c" "cam.c" "h264cam.c"
-                            "live.c" "webrtc.c" "srtp.c" "sctp.c" "ui.c" "gfx.c" "crash.c" "json_text.c"
+                            "live.c" "webrtc.c" "srtp.c" "sctp.c" "ui.c" "gfx.c" "crash.c" "json_text.c" "crypto_check.c"
                        PRIV_REQUIRES tr_ota tr_board esp_http_server esp_http_client esp_wifi esp_netif
                                      esp_timer mbedtls vfs esp_system esp_app_format esp_driver_i2c
                                      esp_driver_i2s esp_driver_cam esp_psram heap lwip nvs_flash espressif__esp_audio_codec)

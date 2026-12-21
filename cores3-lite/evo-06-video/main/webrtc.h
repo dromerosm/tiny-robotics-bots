@@ -5,6 +5,7 @@
 // (PCMU or Opus) goes to the audio sink; one data channel ("oai-events", SCTP over the same DTLS) carries text
 // both ways.
 #pragma once
+#include <stdbool.h>
 #include <stdint.h>
 
 // Generates the DTLS key and certificate (once; kept until reboot).
@@ -40,6 +41,8 @@ int webrtc_want_key(void);
 int webrtc_stats(char *line, int size);
 // 1 while the peer answers our consent checks, 0 once it has not for 30 s (RFC 7675). Cheap: call it often.
 int webrtc_alive(void);
+// The last connect failed at the Worker's certificate check (not the network, not the Worker).
+bool webrtc_cert_failed(void);
 // The network task's unused stack (bytes) as that task last measured it (each second and as it ends); -1 before
 // the first talk.
 int webrtc_stack_free(void);

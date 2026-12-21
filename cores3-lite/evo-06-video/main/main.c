@@ -13,6 +13,7 @@
 //            in, H.264 video, the oai-events channel, and the offer and answer through
 //            our Worker (workers/talk-key, POST /rtc)
 #include "audio.h"
+#include "crash.h"
 #include "esp_log.h"
 #include "esp_netif_sntp.h"
 #include <stdlib.h>
@@ -29,6 +30,13 @@ void app_main(void)
 {
     ESP_ERROR_CHECK(tr_ota_add_status(tr_board_status));
     live_mark("start");
+    {
+        char why[256]; // a panic or a restart we asked for, read once here: a later update restart clears it
+        crash_text(why, sizeof(why));
+        if (why[0]) {
+            ESP_LOGW(TAG, "%s", why);
+        }
+    }
     // The camera and the encoder first: the encoder takes its memory in
     // internal RAM while there is most of it (before Wi-Fi). If this new
     // app crashes here, it was never marked valid: the bootloader goes back

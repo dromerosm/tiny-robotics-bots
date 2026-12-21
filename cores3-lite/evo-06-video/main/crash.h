@@ -6,3 +6,6 @@
 
 // The last panic as text (empty if the last restart was not a panic).
 void crash_text(char *text, size_t size);
+
+// Why we restart on purpose (esp_restart), kept across it: crash_text() shows it after a software restart.
+void crash_note(const char *why);

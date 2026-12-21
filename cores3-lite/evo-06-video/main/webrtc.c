@@ -258,10 +258,15 @@ static int stun_in(uint8_t *b, int n, const struct sockaddr_in *from)
 
 // --- Signalling ---
 
+static bool cert_failed; // the last POST failed at the certificate check
+
+bool webrtc_cert_failed(void) { return cert_failed; }
+
 // HTTPS POST of the offer to the Worker, its certificate checked against the CA bundle; the token names the
 // robot. 15 s in all. Returns the HTTP status (the answer in out), or -1.
 static int https_post(const char *url, const char *token, const char *body, char *out, int size)
 {
+    cert_failed = false;
     esp_http_client_config_t c = { .url = url, .method = HTTP_METHOD_POST, .timeout_ms = 15000,
                                    .crt_bundle_attach = esp_crt_bundle_attach, .disable_auto_redirect = true,
                                    .buffer_size = 1536, .buffer_size_tx = 1024 };
@@ -281,6 +286,9 @@ static int https_post(const char *url, const char *token, const char *body, char
         }
     }
     out[n] = 0;
+    int tls_code = 0, tls_flags = 0;
+    esp_http_client_get_and_clear_last_tls_error(h, &tls_code, &tls_flags);
+    cert_failed = tls_flags != 0 || tls_code == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED;
     esp_http_client_close(h);
     esp_http_client_cleanup(h);
     return st;

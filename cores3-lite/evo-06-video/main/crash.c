@@ -5,6 +5,7 @@
 //   xtensa-esp32s3-elf-addr2line -pfiaC -e build/video.elf <addresses>
 #include "crash.h"
 
+#include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
 #include "esp_attr.h"
@@ -29,6 +30,10 @@ typedef struct {
 } crash_t;
 
 static RTC_NOINIT_ATTR crash_t last;
+static RTC_NOINIT_ATTR struct {
+    uint32_t magic;
+    char why[160];
+} note;
 
 static void copy(char *to, size_t size, const char *from)
 {
@@ -65,9 +70,29 @@ void IRAM_ATTR __wrap_esp_panic_handler(panic_info_t *info)
     __real_esp_panic_handler(info);
 }
 
+void crash_note(const char *why)
+{
+    copy(note.why, sizeof(note.why), why);
+    note.magic = MAGIC;
+}
+
 void crash_text(char *text, size_t size)
 {
+    // The note is for the restart just after it only (an update restarts the same way): taken once, then cleared.
+    static char noted[sizeof(note.why)];
+    static bool taken;
+    if (!taken) {
+        taken = true;
+        if (note.magic == MAGIC && esp_reset_reason() == ESP_RST_SW) {
+            copy(noted, sizeof(noted), note.why);
+        }
+        note.magic = 0;
+    }
     text[0] = 0;
+    if (noted[0]) {
+        snprintf(text, size, "last restart (asked): %s", noted);
+        return;
+    }
     if (last.magic != MAGIC || esp_reset_reason() != ESP_RST_PANIC) {
         return;
     }

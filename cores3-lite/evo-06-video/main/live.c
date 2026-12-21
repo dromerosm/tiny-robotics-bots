@@ -18,6 +18,7 @@
 #include <string.h>
 #include "audio.h"
 #include "crash.h"
+#include "crypto_check.h"
 #include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -32,6 +33,10 @@
 #include "ui.h"
 #include "video.h"
 #include "webrtc.h"
+#if CONFIG_EVO06_DEBUG
+#include "esp_crt_bundle.h"
+#include "esp_http_client.h"
+#endif
 
 static const char *TAG = "live";
 
@@ -148,6 +153,8 @@ static volatile int64_t t_tap, t_connected, t_live;
 static volatile int64_t window;
 static EXT_RAM_BSS_ATTR char connect_why[112];
 static int connect_rc;
+static int cert_fails;         // the Worker's certificate check failed, in a row
+static bool restart_wanted;    // twice: restart once the talk is over
 
 static EXT_RAM_BSS_ATTR char boot_marks[400];
 
@@ -319,6 +326,45 @@ static void live_url(char *url, size_t size)
     snprintf(url, size, "https://%.*s/rtc?voice=%s", host_len, host, voice);
 }
 
+#if CONFIG_EVO06_DEBUG
+// TLS alone, for tests: n HTTPS GETs of the Worker's / (no /rtc: nothing reaches OpenAI), from a task with its
+// stack in PSRAM as the talk's. Counts the handshakes that passed the certificate check.
+static volatile int tls_ok, tls_fail, tls_left;
+
+static void tls_task(void *arg)
+{
+    char url[160];
+    live_url(url, sizeof(url));
+    *strstr(url, "/rtc") = 0;
+    strcat(url, "/");
+    static EXT_RAM_BSS_ATTR char body[1500];
+    memset(body, 'v', sizeof(body) - 1);
+    while (tls_left > 0) {
+        // As webrtc.c's https_post(), to / with no token.
+        esp_http_client_config_t c = {.url = url, .method = HTTP_METHOD_POST, .timeout_ms = 15000,
+                                      .crt_bundle_attach = esp_crt_bundle_attach, .disable_auto_redirect = true,
+                                      .buffer_size = 1536, .buffer_size_tx = 1024};
+        esp_http_client_handle_t h = esp_http_client_init(&c);
+        bool ok = false;
+        if (h) {
+            esp_http_client_set_header(h, "Content-Type", "application/sdp");
+            const int len = strlen(body);
+            ok = esp_http_client_open(h, len) == ESP_OK && esp_http_client_write(h, body, len) == len;
+            esp_http_client_close(h);
+            esp_http_client_cleanup(h);
+        }
+        if (ok) {
+            tls_ok++;
+        } else {
+            tls_fail++;
+        }
+        tls_left--;
+        tr_sleep_activity();
+    }
+    vTaskDeleteWithCaps(NULL);
+}
+#endif
+
 // In this order: nothing sends (the camera, then the microphones), then the network task goes (nothing calls
 // our sinks), then their voice stops.
 static void session_end(void)
@@ -361,9 +407,27 @@ static bool session_open(void)
         if (close_asked) { // Cancel: not an error
             return false;
         }
+        if (webrtc_cert_failed()) {
+            // A valid chain has failed this check, until a restart (2026-12-21): test the crypto units, and
+            // after the second failure in a row restart, which cleared it every time.
+            char check[96];
+            crypto_check(check, sizeof(check));
+            cert_fails++;
+            ESP_LOGW(TAG, "the Worker's certificate check failed (%d in a row); self-test: %s", cert_fails, check);
+            set_error("certificate check failed; self-test: %s%s", check, cert_fails >= 2 ? "; restarting" : "");
+            if (cert_fails >= 2) {
+                restart_wanted = true;
+                char note[160];
+                snprintf(note, sizeof(note), "certificate check failed twice; self-test: %s", check);
+                crash_note(note);
+            }
+            return false;
+        }
+        cert_fails = 0;
         set_error("%s: %s", -connect_rc < 9 ? steps[-connect_rc] : "connect", connect_why);
         return false;
     }
+    cert_fails = 0;
     t_connected = esp_timer_get_time();
     connected = true;
     ESP_LOGI(TAG, "connected %lld ms after the tap", (t_connected - t_tap) / 1000);
@@ -409,6 +473,10 @@ static void talk_task(void *arg)
         const bool again = restart_asked;
         restart_asked = false;
         taskEXIT_CRITICAL(&state_lock);
+        if (restart_wanted) {
+            vTaskDelay(pdMS_TO_TICKS(4000)); // the error on the screen for a moment
+            esp_restart();
+        }
         if (again) {
             live_start();
         }
@@ -751,6 +819,11 @@ esp_err_t live_get(httpd_req_t *req)
         httpd_resp_sendstr_chunk(req, "\n");
     }
 #if CONFIG_EVO06_DEBUG
+    {
+        char tls_line[80];
+        snprintf(tls_line, sizeof(tls_line), "tls test: %d ok, %d failed, %d to go\n", tls_ok, tls_fail, tls_left);
+        httpd_resp_sendstr_chunk(req, tls_line);
+    }
     httpd_resp_sendstr_chunk(req, "last input transcript event: ");
     httpd_resp_sendstr_chunk(req, last_heard_event);
     httpd_resp_sendstr_chunk(req, "\n");
@@ -822,6 +895,21 @@ esp_err_t live_post(httpd_req_t *req)
         }
         // ask=1: in a talk, asks the model by text what the camera shows, to
         // check the video without speaking to the robot.
+        if (httpd_query_key_value(query, "crypto", value, sizeof(value)) == ESP_OK) {
+            char text[96];
+            crypto_check(text, sizeof(text));
+            httpd_resp_set_type(req, "text/plain");
+            strcat(text, "\n");
+            return httpd_resp_sendstr(req, text);
+        }
+        if (httpd_query_key_value(query, "tls", value, sizeof(value)) == ESP_OK && tls_left <= 0) {
+            tls_ok = tls_fail = 0;
+            tls_left = atoi(value) > 0 ? atoi(value) : 1;
+            if (xTaskCreatePinnedToCoreWithCaps(tls_task, "tls", 16384, NULL, 4, NULL, 0, MALLOC_CAP_SPIRAM) !=
+                pdPASS) {
+                tls_left = 0;
+            }
+        }
         if (httpd_query_key_value(query, "ask", value, sizeof(value)) == ESP_OK &&
             state == LIVE_TALKING) {
             send_event("{\"type\":\"response.item.create\",\"item\":{\"type\":\"message\","
