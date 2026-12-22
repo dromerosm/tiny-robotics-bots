@@ -427,15 +427,28 @@ static int https_post(const char *url, const char *token, const char *body, char
         esp_http_client_cleanup(h);
         h = NULL;
     }
+    if (h) {
+        // Closed by the server meanwhile? It sends nothing on an idle connection, so anything to
+        // read (its close, or a reset) means closed. Checked before the offer goes, not after.
+        const int fd = esp_http_client_get_socket(h);
+        fd_set rd;
+        FD_ZERO(&rd);
+        struct timeval now = {0};
+        if (fd >= 0)
+            FD_SET(fd, &rd);
+        if (fd < 0 || select(fd + 1, &rd, NULL, NULL, &now) != 0) {
+            esp_http_client_cleanup(h);
+            h = NULL;
+            warm_used = false;
+        }
+    }
     int st = -2;
     if (h) {
-        const int64_t t1 = esp_timer_get_time();
         st = post_on(h, token, body, out, size);
         ESP_LOGI("webrtc", "prewarmed connection: %d", st);
-        // The server closed it meanwhile (the write fails, or the reply ends at once): a new
-        // connection, as without one. Under 1 s with no reply, the Worker cannot have asked
-        // OpenAI for a session (that alone takes longer), so nothing is made twice.
-        if (st == -2 || (st < 0 && !cancel && esp_timer_get_time() - t1 < 1000000)) {
+        // The write failed: the offer did not reach the Worker whole, so it cannot have made a
+        // session; a new connection, as without one. Once the offer is sent, never again.
+        if (st == -2) {
             esp_http_client_cleanup(h);
             h = NULL;
             warm_used = false;
