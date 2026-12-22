@@ -18,28 +18,29 @@ static int failures = 0;
 
 #define FP                                                                                         \
     "a=fingerprint:sha-256 "                                                                       \
-    "0A:1B:2C:3D:4E:5F:60:71:82:93:A4:B5:C6:D7:E8:F9:0A:1B:2C:3D:4E:5F:60:71:82:93:A4:B5:C6:D7:"  \
+    "0A:1B:2C:3D:4E:5F:60:71:82:93:A4:B5:C6:D7:E8:F9:0A:1B:2C:3D:4E:5F:60:71:82:93:A4:B5:C6:D7:"   \
     "E8:F9\r\n"
 
 // The shape of a GPT-Live answer (addresses from the documentation ranges).
-static const char *ANSWER = "v=0\r\n"
-                            "o=- 1 2 IN IP4 127.0.0.1\r\n"
-                            "s=-\r\n"
-                            "t=0 0\r\n"
-                            "a=group:BUNDLE 0 1 2\r\n"
-                            "m=audio 9 UDP/TLS/RTP/SAVPF 111 0\r\n"
-                            "c=IN IP4 0.0.0.0\r\n"
-                            "a=ice-ufrag:AbCd\r\n"
-                            "a=ice-pwd:0123456789abcdefghijkl\r\n" FP "a=setup:passive\r\n"
-                            "a=candidate:1 1 udp 2130706431 203.0.113.7 3478 typ host\r\n"
-                            "a=candidate:2 1 tcp 1518280447 203.0.113.7 443 typ host tcptype passive\r\n"
-                            "a=candidate:3 1 udp 2130706431 2001:db8::1 3478 typ host\r\n"
-                            "a=candidate:4 2 udp 2130706430 203.0.113.8 3479 typ host\r\n"
-                            "a=candidate:5 1 UDP 2130706429 198.51.100.4 3478 typ host\r\n"
-                            "m=video 9 UDP/TLS/RTP/SAVPF 102\r\n"
-                            "a=setup:passive\r\n"
-                            "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n"
-                            "a=setup:passive\r\n";
+static const char *ANSWER =
+    "v=0\r\n"
+    "o=- 1 2 IN IP4 127.0.0.1\r\n"
+    "s=-\r\n"
+    "t=0 0\r\n"
+    "a=group:BUNDLE 0 1 2\r\n"
+    "m=audio 9 UDP/TLS/RTP/SAVPF 111 0\r\n"
+    "c=IN IP4 0.0.0.0\r\n"
+    "a=ice-ufrag:AbCd\r\n"
+    "a=ice-pwd:0123456789abcdefghijkl\r\n" FP "a=setup:passive\r\n"
+    "a=candidate:1 1 udp 2130706431 203.0.113.7 3478 typ host\r\n"
+    "a=candidate:2 1 tcp 1518280447 203.0.113.7 443 typ host tcptype passive\r\n"
+    "a=candidate:3 1 udp 2130706431 2001:db8::1 3478 typ host\r\n"
+    "a=candidate:4 2 udp 2130706430 203.0.113.8 3479 typ host\r\n"
+    "a=candidate:5 1 UDP 2130706429 198.51.100.4 3478 typ host\r\n"
+    "m=video 9 UDP/TLS/RTP/SAVPF 102\r\n"
+    "a=setup:passive\r\n"
+    "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n"
+    "a=setup:passive\r\n";
 
 static int parse(const char *text, sdp_answer_t *a, char *why)
 {
@@ -109,7 +110,8 @@ static void test_limits(void)
     // Twenty candidates: only SDP_MAX_CAND are kept. A very long ufrag is cut, not overflowed.
     static char buf[16384];
     char *p = buf, *end = buf + sizeof buf;
-    p += snprintf(p, end - p, "m=audio 9 UDP/TLS/RTP/SAVPF 111 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\r\n");
+    p += snprintf(p, end - p,
+                  "m=audio 9 UDP/TLS/RTP/SAVPF 111 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\r\n");
     p += snprintf(p, end - p, "a=ice-ufrag:");
     for (int i = 0; i < 500; i++)
         *p++ = 'u'; // well under sizeof buf
@@ -118,7 +120,8 @@ static void test_limits(void)
         *p++ = 'p';
     p += snprintf(p, end - p, "\r\n" FP "a=setup:passive\r\n");
     for (int i = 0; i < 20; i++)
-        p += snprintf(p, end - p, "a=candidate:%d 1 udp 1 192.0.2.%d %d typ host\r\n", i, i + 1, 1000 + i);
+        p += snprintf(p, end - p, "a=candidate:%d 1 udp 1 192.0.2.%d %d typ host\r\n", i, i + 1,
+                      1000 + i);
     sdp_answer_t a;
     char why[64];
     CHECK(parse(buf, &a, why) == 0, "a long answer is read");

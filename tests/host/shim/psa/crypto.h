@@ -12,10 +12,10 @@ typedef uint16_t psa_key_type_t;
 typedef uint32_t psa_key_usage_t;
 
 #define PSA_SUCCESS                 ((psa_status_t)0)
-#define PSA_ERROR_GENERIC_ERROR     ((psa_status_t)-132)
-#define PSA_ERROR_INVALID_ARGUMENT  ((psa_status_t)-135)
-#define PSA_ERROR_INVALID_SIGNATURE ((psa_status_t)-149)
-#define PSA_ERROR_BAD_STATE         ((psa_status_t)-137)
+#define PSA_ERROR_GENERIC_ERROR     ((psa_status_t) - 132)
+#define PSA_ERROR_INVALID_ARGUMENT  ((psa_status_t) - 135)
+#define PSA_ERROR_INVALID_SIGNATURE ((psa_status_t) - 149)
+#define PSA_ERROR_BAD_STATE         ((psa_status_t) - 137)
 
 #define PSA_KEY_TYPE_AES  ((psa_key_type_t)0x2400)
 #define PSA_KEY_TYPE_HMAC ((psa_key_type_t)0x1100)
@@ -24,9 +24,9 @@ typedef uint32_t psa_key_usage_t;
 #define PSA_ALG_HMAC(h) ((psa_algorithm_t)(0x03800000 | ((h) & 0xff)))
 #define PSA_ALG_CTR     ((psa_algorithm_t)0x04c01000)
 
-#define PSA_KEY_USAGE_ENCRYPT      ((psa_key_usage_t)0x0100)
-#define PSA_KEY_USAGE_DECRYPT      ((psa_key_usage_t)0x0200)
-#define PSA_KEY_USAGE_SIGN_MESSAGE ((psa_key_usage_t)0x0400)
+#define PSA_KEY_USAGE_ENCRYPT        ((psa_key_usage_t)0x0100)
+#define PSA_KEY_USAGE_DECRYPT        ((psa_key_usage_t)0x0200)
+#define PSA_KEY_USAGE_SIGN_MESSAGE   ((psa_key_usage_t)0x0400)
 #define PSA_KEY_USAGE_VERIFY_MESSAGE ((psa_key_usage_t)0x0800)
 
 typedef struct {
@@ -74,8 +74,7 @@ psa_status_t psa_cipher_abort(psa_cipher_operation_t *op);
 
 psa_status_t psa_mac_sign_setup(psa_mac_operation_t *op, psa_key_id_t key, psa_algorithm_t alg);
 psa_status_t psa_mac_update(psa_mac_operation_t *op, const uint8_t *in, size_t n);
-psa_status_t psa_mac_sign_finish(psa_mac_operation_t *op, uint8_t *mac, size_t size,
-                                 size_t *mac_n);
+psa_status_t psa_mac_sign_finish(psa_mac_operation_t *op, uint8_t *mac, size_t size, size_t *mac_n);
 psa_status_t psa_mac_abort(psa_mac_operation_t *op);
 psa_status_t psa_mac_compute(psa_key_id_t key, psa_algorithm_t alg, const uint8_t *in, size_t n,
                              uint8_t *mac, size_t size, size_t *mac_n);

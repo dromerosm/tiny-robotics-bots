@@ -194,8 +194,7 @@ psa_status_t psa_cipher_update(psa_cipher_operation_t *op, const uint8_t *in, si
     return PSA_SUCCESS;
 }
 
-psa_status_t psa_cipher_finish(psa_cipher_operation_t *op, uint8_t *out, size_t size,
-                               size_t *out_n)
+psa_status_t psa_cipher_finish(psa_cipher_operation_t *op, uint8_t *out, size_t size, size_t *out_n)
 {
     (void)out;
     (void)size;
@@ -318,8 +317,7 @@ psa_status_t psa_mac_update(psa_mac_operation_t *op, const uint8_t *in, size_t n
     return PSA_SUCCESS;
 }
 
-psa_status_t psa_mac_sign_finish(psa_mac_operation_t *op, uint8_t *mac, size_t size,
-                                 size_t *mac_n)
+psa_status_t psa_mac_sign_finish(psa_mac_operation_t *op, uint8_t *mac, size_t size, size_t *mac_n)
 {
     if (!op->live || size < 20)
         return PSA_ERROR_BAD_STATE;

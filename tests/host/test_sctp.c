@@ -1,7 +1,8 @@
-// Host unit tests for evo-06-video's sctp.c (one WebRTC data channel over SCTP, RFC 8831/8832/9260).
-// A fake peer here does the handshake, opens the channel, sends whole and fragmented messages, and
-// checks retransmission, then many mutated packets with a valid checksum reach the chunk parser.
-// Run with scripts/test-host.sh (AddressSanitizer and UndefinedBehaviorSanitizer).
+// Host unit tests for evo-06-video's sctp.c (one WebRTC data channel over SCTP, RFC
+// 8831/8832/9260). A fake peer here does the handshake, opens the channel, sends whole and
+// fragmented messages, and checks retransmission, then many mutated packets with a valid checksum
+// reach the chunk parser. Run with scripts/test-host.sh (AddressSanitizer and
+// UndefinedBehaviorSanitizer).
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -172,7 +173,8 @@ static int connect(void)
     p_sack(board_tsn);
     uint8_t ack = 0x02;
     p_data(peer_tsn, 3, PPID_DCEP, &ack, 1);
-    CHECK(last_type() == SACK && rd32(last() + 16) == peer_tsn, "the board acknowledges the DCEP ACK");
+    CHECK(last_type() == SACK && rd32(last() + 16) == peer_tsn,
+          "the board acknowledges the DCEP ACK");
     CHECK(sctp_open(), "the channel is open");
     return sctp_open();
 }
@@ -185,8 +187,8 @@ static void test_handshake_and_messages(void)
     p_data(tsn++, 3, PPID_TEXT, "hello", 5);
     CHECK(nmsgs == 1 && got_n == 5 && !strcmp(got, "hello") && !got_bin, "a text message");
 
-    p_data(tsn++, 2, PPID_TEXT, "one ", 4); // B
-    p_data(tsn++, 0, PPID_TEXT, "two ", 4); // middle
+    p_data(tsn++, 2, PPID_TEXT, "one ", 4);  // B
+    p_data(tsn++, 0, PPID_TEXT, "two ", 4);  // middle
     p_data(tsn++, 1, PPID_TEXT, "three", 5); // E
     CHECK(nmsgs == 2 && !strcmp(got, "one two three"), "a message in three fragments");
 
@@ -303,7 +305,7 @@ static void test_robustness(void)
                 p[k] = (uint8_t)rnd();
             // Make most of them look like chunks, so the parser goes deep.
             for (int at = 12; at + 4 <= n && rnd() % 4;) {
-                static const uint8_t types[] = {DATA, INIT, INIT_ACK, SACK, HB, COOKIE_ECHO,
+                static const uint8_t types[] = {DATA,       INIT,  INIT_ACK, SACK, HB,  COOKIE_ECHO,
                                                 COOKIE_ACK, ABORT, SHUTDOWN, 0xc0, 0x82};
                 p[at] = types[rnd() % sizeof types];
                 int left = n - at, cl = (int)(rnd() % 3 ? 4 + rnd() % (left - 3) : rnd() % 70000);
