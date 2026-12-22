@@ -105,23 +105,35 @@ static void test_refused(void)
           "ports out of range are not taken");
 }
 
+// Appends s to buf (n bytes used of size); never writes past the end. Returns the new length.
+static size_t put(char *buf, size_t size, size_t n, const char *s)
+{
+    size_t l = strlen(s);
+    if (n + l >= size)
+        return n;
+    memcpy(buf + n, s, l + 1);
+    return n + l;
+}
+
 static void test_limits(void)
 {
     // Twenty candidates: only SDP_MAX_CAND are kept. A very long ufrag is cut, not overflowed.
-    static char buf[16384];
-    char *p = buf, *end = buf + sizeof buf;
-    p += snprintf(p, end - p,
-                  "m=audio 9 UDP/TLS/RTP/SAVPF 111 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\r\n");
-    p += snprintf(p, end - p, "a=ice-ufrag:");
-    for (int i = 0; i < 500; i++)
-        *p++ = 'u'; // well under sizeof buf
-    p += snprintf(p, end - p, "\r\na=ice-pwd:");
-    for (int i = 0; i < 900; i++)
-        *p++ = 'p';
-    p += snprintf(p, end - p, "\r\n" FP "a=setup:passive\r\n");
-    for (int i = 0; i < 20; i++)
-        p += snprintf(p, end - p, "a=candidate:%d 1 udp 1 192.0.2.%d %d typ host\r\n", i, i + 1,
-                      1000 + i);
+    static char buf[16384], u[501], w[901];
+    memset(u, 'u', 500);
+    memset(w, 'p', 900);
+    size_t n = put(buf, sizeof buf, 0,
+                   "m=audio 9 UDP/TLS/RTP/SAVPF 111 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\r\n");
+    n = put(buf, sizeof buf, n, "a=ice-ufrag:");
+    n = put(buf, sizeof buf, n, u);
+    n = put(buf, sizeof buf, n, "\r\na=ice-pwd:");
+    n = put(buf, sizeof buf, n, w);
+    n = put(buf, sizeof buf, n, "\r\n" FP "a=setup:passive\r\n");
+    for (int i = 0; i < 20; i++) {
+        char line[96];
+        snprintf(line, sizeof line, "a=candidate:%d 1 udp 1 192.0.2.%d %d typ host\r\n", i, i + 1,
+                 1000 + i);
+        n = put(buf, sizeof buf, n, line);
+    }
     sdp_answer_t a;
     char why[64];
     CHECK(parse(buf, &a, why) == 0, "a long answer is read");
