@@ -101,8 +101,7 @@ static void audio_task(void *arg)
         if (s) {
             s(ulaw, n);
         }
-        blocks++;
-        if ((blocks & 255) == 1) { // about every 5 s; by the task itself, never on a deleted one
+        if ((++blocks & 255) == 1) { // about every 5 s; by the task itself, never on a deleted one
             task_stack = (int)uxTaskGetStackHighWaterMark(NULL);
         }
     }

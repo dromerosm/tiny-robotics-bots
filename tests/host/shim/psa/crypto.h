@@ -30,10 +30,7 @@ typedef uint32_t psa_key_usage_t;
 #define PSA_KEY_USAGE_VERIFY_MESSAGE ((psa_key_usage_t)0x0800)
 
 typedef struct {
-    psa_key_type_t type;
-    size_t bits;
-    psa_key_usage_t usage;
-    psa_algorithm_t alg;
+    psa_key_type_t type; // the only attribute the shim needs; the other setters do nothing
 } psa_key_attributes_t;
 #define PSA_KEY_ATTRIBUTES_INIT {0}
 
@@ -54,7 +51,6 @@ typedef struct {
 } psa_mac_operation_t;
 #define PSA_MAC_OPERATION_INIT {0}
 
-psa_status_t psa_crypto_init(void);
 void psa_set_key_type(psa_key_attributes_t *a, psa_key_type_t t);
 void psa_set_key_bits(psa_key_attributes_t *a, size_t bits);
 void psa_set_key_usage_flags(psa_key_attributes_t *a, psa_key_usage_t u);

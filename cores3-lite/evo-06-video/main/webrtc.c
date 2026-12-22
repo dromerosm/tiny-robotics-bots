@@ -21,7 +21,6 @@
 #include "psa/crypto.h"
 #include <stdarg.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 #include "esp_http_client.h"
 #include "esp_crt_bundle.h"
@@ -75,7 +74,7 @@ static int a_have, a_pkts, a_lost, a_bad;
 // is dropped. a_late40: late by at most 40 ms after the gap opened (a reorder buffer of that depth
 // would have saved it); a_late_max: the latest one, in ms. Measured to decide whether such a buffer
 // is worth its memory.
-static int a_late, a_late40, a_late_max, a_dup;
+static EXT_RAM_BSS_ATTR int a_late, a_late40, a_late_max, a_dup;
 // Each missing sequence number and when its gap opened (the last GAP_MAX of them), so a late packet
 // is timed against its own gap, even when another gap opens before it comes. In PSRAM: touched
 // only on a gap or a late packet.
@@ -120,13 +119,14 @@ static psa_key_id_t hmac_key(const char *k)
 static esp_http_client_handle_t warm;
 static int64_t warm_t;
 static SemaphoreHandle_t warm_lock;
-static char warm_url[160];
+static EXT_RAM_BSS_ATTR char warm_url[160];
 static const char *warm_token;
 #if CONFIG_EVO06_DEBUG
 bool webrtc_warm_dead; // debug: warm up on / instead, which Cloudflare answers and closes
 #endif
 static volatile bool warm_busy;
-static bool warm_used; // the last https_post went over a prewarmed connection
+static TaskHandle_t warm_waiter; // the task that closes the warm connection if no talk takes it
+static bool warm_used;           // the last https_post went over a prewarmed connection
 
 int webrtc_init(void)
 {
@@ -311,10 +311,15 @@ static esp_http_client_handle_t https_client(const char *url, esp_http_client_me
 static void warm_task(void *arg)
 {
     xSemaphoreTake(warm_lock, portMAX_DELAY);
-    if (warm && esp_timer_get_time() - warm_t > WARM_MAX_US / 2) {
-        esp_http_client_cleanup(warm); // old: make a new one
+    // One still good for 15 s or more is kept; an older one is replaced, and its waiter let go.
+    if (warm && esp_timer_get_time() - warm_t > WARM_MAX_US - 15000000LL) {
+        esp_http_client_cleanup(warm);
         warm = NULL;
+        if (warm_waiter)
+            xTaskNotifyGive(warm_waiter);
+        warm_waiter = NULL;
     }
+    bool mine = false;
     if (!warm) {
         // A POST to the talk's path, with the token, that is not an SDP offer: the Worker answers
         // 400 at once and calls no one; only the connection is wanted. (The zone lets only POSTs
@@ -340,19 +345,24 @@ static void warm_task(void *arg)
         if (ok) {
             warm = h;
             warm_t = esp_timer_get_time();
+            warm_waiter = xTaskGetCurrentTaskHandle();
+            mine = true;
         } else if (h) {
             esp_http_client_cleanup(h);
         }
     }
-    const int64_t mine = warm ? warm_t : 0;
     xSemaphoreGive(warm_lock);
     warm_busy = false;
-    if (mine) { // not used in time: close it, so it holds no RAM or socket while the robot idles
-        vTaskDelay(pdMS_TO_TICKS(WARM_MAX_US / 1000 + 1000));
+    if (mine) {
+        // Wait until a talk takes it or a new one replaces it (both notify), or until it is too
+        // old: then close it, so it holds no RAM or socket while the robot idles.
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(WARM_MAX_US / 1000 + 1000));
         xSemaphoreTake(warm_lock, portMAX_DELAY);
-        if (warm && warm_t == mine) {
-            esp_http_client_cleanup(warm);
+        if (warm_waiter == xTaskGetCurrentTaskHandle()) { // still ours: nobody took it
+            if (warm)
+                esp_http_client_cleanup(warm);
             warm = NULL;
+            warm_waiter = NULL;
         }
         xSemaphoreGive(warm_lock);
     }
@@ -361,8 +371,7 @@ static void warm_task(void *arg)
 
 void webrtc_prewarm(const char *url, const char *token)
 {
-    const char *host = strstr(url, "://");
-    if (!warm_lock || warm_busy || !host || strncmp(url, "https://", 8))
+    if (!warm_lock || warm_busy || strncmp(url, "https://", 8))
         return;
     const char *q = strchr(url, '?');
     const int n = q ? (int)(q - url) : (int)strlen(url); // the URL without its query
@@ -394,7 +403,7 @@ static int post_on(esp_http_client_handle_t h, const char *token, const char *bo
     esp_http_client_set_header(h, "X-Robot-Token", token);
     int len = strlen(body), n = 0, st = -1;
     out[0] = 0;
-    if (cancel)
+    if (cancel && connecting)
         return -1;
     if (esp_http_client_open(h, len) != ESP_OK || esp_http_client_write(h, body, len) != len)
         return -2;
@@ -403,7 +412,7 @@ static int post_on(esp_http_client_handle_t h, const char *token, const char *bo
         st = esp_http_client_get_status_code(h);
         int64_t end = esp_timer_get_time() + 15000000;
         int r;
-        while (n < size - 1 && !cancel && esp_timer_get_time() < end &&
+        while (n < size - 1 && !(cancel && connecting) && esp_timer_get_time() < end &&
                (r = esp_http_client_read(h, out + n, size - 1 - n)) > 0)
             n += r;
     }
@@ -420,12 +429,15 @@ static int https_post(const char *url, const char *token, const char *body, char
     // A handshake going on holds warm_lock: wait for it (quicker than a new one), but give up at
     // once on Cancel, and after 5 s.
     bool locked = false;
-    for (int i = 0; warm_lock && !locked && !cancel && i < 50; i++)
+    for (int i = 0; warm_lock && !locked && !(cancel && connecting) && i < 50; i++)
         locked = xSemaphoreTake(warm_lock, pdMS_TO_TICKS(100)) == pdTRUE;
     if (locked) {
         if (warm && esp_timer_get_time() - warm_t < WARM_MAX_US) {
             h = warm;
             warm = NULL;
+            if (warm_waiter)
+                xTaskNotifyGive(warm_waiter); // taken: its waiter can end now
+            warm_waiter = NULL;
         }
         xSemaphoreGive(warm_lock);
     }
@@ -434,6 +446,7 @@ static int https_post(const char *url, const char *token, const char *body, char
               esp_http_client_set_method(h, HTTP_METHOD_POST) != ESP_OK)) {
         esp_http_client_cleanup(h);
         h = NULL;
+        warm_used = false;
     }
     if (h) {
         // Closed by the server meanwhile? It sends nothing on an idle connection, so anything to

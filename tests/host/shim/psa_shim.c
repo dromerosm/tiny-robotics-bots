@@ -12,25 +12,21 @@ static struct {
     size_t n;
 } shim_keys[SHIM_KEYS];
 
-psa_status_t psa_crypto_init(void)
-{
-    return PSA_SUCCESS;
-}
 void psa_set_key_type(psa_key_attributes_t *a, psa_key_type_t t)
 {
     a->type = t;
 }
 void psa_set_key_bits(psa_key_attributes_t *a, size_t bits)
 {
-    a->bits = bits;
+    (void)a, (void)bits;
 }
 void psa_set_key_usage_flags(psa_key_attributes_t *a, psa_key_usage_t u)
 {
-    a->usage = u;
+    (void)a, (void)u;
 }
 void psa_set_key_algorithm(psa_key_attributes_t *a, psa_algorithm_t alg)
 {
-    a->alg = alg;
+    (void)a, (void)alg;
 }
 
 psa_status_t psa_import_key(const psa_key_attributes_t *a, const uint8_t *data, size_t n,

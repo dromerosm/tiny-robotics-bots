@@ -1,6 +1,4 @@
 // libFuzzer target for evo-06-video's stun.c: any bytes as a STUN message to check.
-#include <stdlib.h>
-#include <string.h>
 #include "../host/shim/psa_shim.c"
 #include "../../cores3-lite/evo-06-video/main/stun.c"
 
@@ -17,9 +15,6 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     }
     if (size > 2048)
         return 0;
-    uint8_t *p = malloc(size ? size : 1);
-    memcpy(p, data, size);
-    stun_ok(p, (int)size, k);
-    free(p);
+    stun_ok(data, (int)size, k); // libFuzzer's buffer is exactly size long; stun_ok only reads
     return 0;
 }

@@ -91,6 +91,7 @@ jobs:
 
   # evo-06-video's network parsers: a differential test against libSRTP, then coverage-guided
   # fuzzing (libFuzzer), 30 s per target. Longer runs: scripts/fuzz.sh 300 in a Linux container.
+  # Only when the change touches the parsers, their tests or this setup (always on a manual run).
   fuzz:
     name: Fuzz the WebRTC parsers
     runs-on: ubuntu-24.04
@@ -98,11 +99,27 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0 # the history, to see what changed
+      - name: Does this change touch the parsers?
+        id: touch
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event_name == 'push' && github.event.before || '' }}
+        run: |
+          paths='^(cores3-lite/evo-06-video/main/(srtp|sctp|stun|sdp)\.[ch]|tests/(host|fuzz)/|scripts/(fuzz|test-host)\.sh|\.github/workflows/ci\.yml)'
+          if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null ||
+             git diff --name-only "$BASE" HEAD | grep -Eq "$paths"; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "No parser change: fuzzing skipped."
+          fi
       - name: Install clang and libSRTP
+        if: steps.touch.outputs.run == 'true'
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq clang-18 libclang-rt-18-dev libsrtp2-dev
       - name: Fuzz
+        if: steps.touch.outputs.run == 'true'
         run: CC=clang-18 scripts/fuzz.sh 30
 
   build:
