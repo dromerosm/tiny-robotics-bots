@@ -10,7 +10,7 @@
 int stun_attr(uint8_t *b, int n, int type, const void *v, int len);
 // Appends MESSAGE-INTEGRITY with key, then FINGERPRINT, and sets the header's length field.
 // Returns the new length. b must have room for n + 32 bytes.
-int stun_seal(uint8_t *b, int n, psa_key_id_t key);
+int stun_seal(uint8_t *b, int n, psa_key_id_t key); // the new length, or -1 if the MAC failed
 // 1 when the message's MESSAGE-INTEGRITY matches key, else 0. n is the datagram's length.
 int stun_ok(const uint8_t *b, int n, psa_key_id_t key);
 // CRC-32 (IEEE), as FINGERPRINT uses it before the XOR.

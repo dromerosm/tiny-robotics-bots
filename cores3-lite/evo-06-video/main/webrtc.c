@@ -19,6 +19,7 @@
 #include "mbedtls/platform_util.h"
 #include "mbedtls/x509_crt.h"
 #include "psa/crypto.h"
+#include <errno.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -53,7 +54,11 @@ static volatile int rx_run, want_key;
 static volatile int cancel;      // webrtc_cancel(): give up the connect going on
 static volatile int connecting;  // in webrtc_connect(): only there does cancel count
 static volatile int64_t last_ok; // last STUN success from the peer (consent)
-static uint32_t rtcp_idx;        // highest SRTCP index seen from the peer
+// Why the transport ended before consent expired: the peer closed DTLS or the data channel, or
+// the channel could not start. NULL while it is up. Set by the rx task only.
+static const char *volatile ended;
+static volatile int send_lost; // datagrams a full Wi-Fi queue refused, taken as lost on the way
+static uint32_t rtcp_idx;      // highest SRTCP index seen from the peer
 static int rtcp_have;
 static volatile int rx_stack = -1; // the rx task's unused stack, as it last saw it; -1 never ran
 static EXT_RAM_BSS_ATTR struct stream { // one per media; buf: the packet being sent (PSRAM, not a
@@ -241,7 +246,8 @@ static void stun_request(const struct sockaddr_in *to, uint8_t what, int nominat
     if (nominate)
         n = stun_attr(b, n, 0x0025, NULL, 0); // USE-CANDIDATE
     n = stun_seal(b, n, k_rpwd);
-    sendto(sock, b, n, 0, (const struct sockaddr *)to, sizeof *to);
+    if (n > 0)
+        sendto(sock, b, n, 0, (const struct sockaddr *)to, sizeof *to);
 }
 
 // Answers a binding request from the peer, or takes note of a success response. Returns what the
@@ -263,7 +269,8 @@ static int stun_in(uint8_t *b, int n, const struct sockaddr_in *from)
         put32(x + 4, ntohl(from->sin_addr.s_addr) ^ COOKIE);
         m = stun_attr(r, m, 0x0020, x, 8);
         m = stun_seal(r, m, k_lpwd);
-        sendto(sock, r, m, 0, (const struct sockaddr *)from, sizeof *from);
+        if (m > 0)
+            sendto(sock, r, m, 0, (const struct sockaddr *)from, sizeof *from);
     } else if (type == 0x0101 && stun_ok(b, n, k_rpwd)) {
         for (int i = 0; i < NPEND; i++) {
             if (!pend[i].live || memcmp(pend[i].id, b + 8, 12) ||
@@ -396,6 +403,8 @@ void webrtc_prewarm(const char *url, const char *token)
         __atomic_store_n(&warm_busy, false, __ATOMIC_RELEASE);
 }
 
+static bool reply_whole; // the last reply read to its end (its length or last chunk), not cut
+
 // The POST on h. Returns the HTTP status (the answer in out), -2 if the request could not be
 // sent (a prewarmed connection the server has closed), or -1.
 static int post_on(esp_http_client_handle_t h, const char *token, const char *body, char *out,
@@ -405,6 +414,7 @@ static int post_on(esp_http_client_handle_t h, const char *token, const char *bo
     esp_http_client_set_header(h, "X-Robot-Token", token);
     int len = strlen(body), n = 0, st = -1;
     out[0] = 0;
+    reply_whole = false;
     if (cancel && connecting)
         return -1;
     if (esp_http_client_open(h, len) != ESP_OK || esp_http_client_write(h, body, len) != len)
@@ -417,6 +427,7 @@ static int post_on(esp_http_client_handle_t h, const char *token, const char *bo
         while (n < size - 1 && !(cancel && connecting) && esp_timer_get_time() < end &&
                (r = esp_http_client_read(h, out + n, size - 1 - n)) > 0)
             n += r;
+        reply_whole = esp_http_client_is_complete_data_received(h);
     }
     out[n] = 0; // sent but no reply: not sent again, the Worker may have made a session
     return st;
@@ -564,10 +575,18 @@ static int t_get(void *c)
     return ms >= timer.f ? 2 : ms >= timer.i ? 1 : 0;
 }
 
+// A datagram that the Wi-Fi queue has no room for is lost, as on the network: DTLS and SCTP send
+// it again. Not WANT_WRITE: Mbed TLS would keep the record and send it with the next write, and
+// report that next one as sent when it is not.
 static int d_send(void *c, const unsigned char *b, size_t n)
 {
-    int r = sendto(sock, b, n, 0, (struct sockaddr *)&peer, sizeof peer);
-    return r < 0 ? MBEDTLS_ERR_SSL_WANT_WRITE : r;
+    if (sendto(sock, b, n, 0, (struct sockaddr *)&peer, sizeof peer) >= 0)
+        return n;
+    if (errno == ENOMEM || errno == ENOBUFS || errno == EAGAIN || errno == EWOULDBLOCK) {
+        send_lost++;
+        return n;
+    }
+    return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
 }
 
 // Waits for a datagram up to ms; answers STUN on the way. Returns its length, 0 on timeout.
@@ -758,6 +777,8 @@ static void rtcp_in_pkt(uint8_t *b, int n)
     rtcp_in++;
     for (int i = 0; i + 4 <= n;) {
         int pt = b[i + 1], fmt = b[i] & 31, len = 4 * ((b[i + 2] << 8 | b[i + 3]) + 1);
+        if (len > n - i)
+            break;
         if (pt == 206 && (fmt == 1 || fmt == 4)) {
             want_key = 1;
             pli_in++;
@@ -853,14 +874,19 @@ static void dtls_rx(uint8_t *b, int n)
     while ((r = mbedtls_ssl_read(&ssl, app, APP_SIZE)) > 0)
         sctp_input(app, r);
     dtls_in_n = 0;
+    // A record that does not decrypt is dropped by Mbed TLS (DTLS); only these end the session.
+    if (r == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY || r == MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE)
+        ended = "the peer closed DTLS";
 }
 
 static void rx_loop(void *arg)
 {
     static EXT_RAM_BSS_ATTR uint8_t b[1500];
     int64_t next_check = 0, next_stack = 0;
+    bool was_open = false;
     mbedtls_ssl_set_bio(&ssl, NULL, d_send, d_pending, NULL);
-    sctp_start("oai-events", sctp_out, sctp_msg);
+    if (sctp_start("oai-events", sctp_out, sctp_msg))
+        ended = "no memory for the data channel";
     while (rx_run) {
         struct sockaddr_in from;
         int n = wait_pkt(b, sizeof b, 20, &from);
@@ -882,7 +908,11 @@ static void rx_loop(void *arg)
             mbox_n = 0;
         }
         sctp_tick();
-        if (esp_timer_get_time() > next_check) { // consent freshness (RFC 7675)
+        if (sctp_open())
+            was_open = true;
+        else if (was_open && !ended)
+            ended = "the peer closed the data channel"; // its ABORT or SHUTDOWN
+        if (esp_timer_get_time() > next_check) {        // consent freshness (RFC 7675)
             stun_request(&peer, 0xff, 1);
             next_check = esp_timer_get_time() + 2000000;
         }
@@ -903,10 +933,11 @@ int webrtc_stack_free(void)
     return rx_stack;
 }
 
+// Consent expires after 30 s (RFC 7675); a close from the peer ends it at once.
 int webrtc_alive(void)
 {
-    return esp_timer_get_time() - last_ok < 30000000;
-} // consent expires after 30 s (RFC 7675)
+    return !ended && esp_timer_get_time() - last_ok < 30000000;
+}
 
 int webrtc_stats(char *line, int size)
 {
@@ -914,9 +945,10 @@ int webrtc_stats(char *line, int size)
     int n = snprintf(
         line, size,
         "video=%d pkt %lld B audio=%d pkt rtcp=%d pli=%d peer=%s in_audio=%d lost=%d bad=%d "
-        "late=%d (<=40ms %d, max %d ms) dup=%d ",
+        "late=%d (<=40ms %d, max %d ms) dup=%d send_lost=%d %s%s",
         vs.pkts, vs.bytes, as.pkts, rtcp_in, pli_in, alive ? "alive" : "silent", a_pkts, a_lost,
-        a_bad, a_late, a_late40, a_late_max, a_dup);
+        a_bad, a_late, a_late40, a_late_max, a_dup, send_lost, ended ? ended : "",
+        ended ? " " : "");
     if (n < size)
         sctp_stats(line + n, size - n);
     return alive ? 0 : -1;
@@ -958,6 +990,18 @@ void webrtc_cancel(int on)
 
 static int connect_steps(const char *url, const char *token, char *why, int ws);
 
+#define ANSWER_MAX 8192 // OpenAI's SDK takes up to 8 KB too
+#define OFFER_MAX  3072
+
+// The offer and answer hold ICE passwords: wiped before the memory goes back.
+static void wipe_free(char *b)
+{
+    if (b) {
+        mbedtls_platform_zeroize(b, ANSWER_MAX + OFFER_MAX);
+        heap_caps_free(b);
+    }
+}
+
 int webrtc_connect(const char *url, const char *token, char *why, int ws)
 {
     connecting = 1;
@@ -969,6 +1013,8 @@ int webrtc_connect(const char *url, const char *token, char *why, int ws)
 static int connect_steps(const char *url, const char *token, char *why, int ws)
 {
     step_done = 0;
+    ended = NULL;
+    send_lost = 0;
     const int64_t tc0 = esp_timer_get_time(); // each step's time goes into why on success
     int64_t tc_post = 0, tc_answer = 0, tc_ice = 0;
     int ret = -8; // this board: identity, memory, the rx task
@@ -984,11 +1030,11 @@ static int connect_steps(const char *url, const char *token, char *why, int ws)
     memset(&as, 0, sizeof as);
     vs.ssrc = esp_random();
     vs.ts0 = esp_random();
-    vs.seq = esp_random();
+    vs.seq = esp_random() & 0x7fff; // far from 65535: the peer's first ROC guess stays right
     vs.pt = PT_H264;
     as.ssrc = esp_random();
     as.ts0 = esp_random();
-    as.seq = esp_random();
+    as.seq = esp_random() & 0x7fff;
     as.pt = PT_PCMU;
     rtcp_in = pli_in = want_key = 0;
     memset(&a_rx, 0, sizeof a_rx);
@@ -1024,24 +1070,28 @@ static int connect_steps(const char *url, const char *token, char *why, int ws)
     char ips[16];
     esp_ip4addr_ntoa(&ip.ip, ips, sizeof ips);
 
-    buf = heap_caps_malloc(8192, MALLOC_CAP_SPIRAM); // the answer (5 KB) and the offer (3 KB)
+    buf = heap_caps_malloc(ANSWER_MAX + OFFER_MAX, MALLOC_CAP_SPIRAM); // answer, then offer
     if (!buf) {
         snprintf(why, ws, "memory");
         ret = -8;
         goto fail;
     }
     ret = -2;
-    if (offer(buf + 5120, 3072, ips, ntohs(me.sin_port))) {
+    if (offer(buf + ANSWER_MAX, OFFER_MAX, ips, ntohs(me.sin_port))) {
         snprintf(why, ws, "offer too big");
         goto fail;
     }
     tc_post = esp_timer_get_time();
-    int st = post_offer(url, token, buf + 5120, buf, 5120);
+    int st = post_offer(url, token, buf + ANSWER_MAX, buf, ANSWER_MAX);
     tc_answer = esp_timer_get_time();
     if (cancel)
         goto cancelled;
     if (st != 200 && st != 201) {
         snprintf(why, ws, "http %d", st);
+        goto fail;
+    }
+    if (!reply_whole) { // a cut answer could still parse, with a candidate or a line missing
+        snprintf(why, ws, "answer cut short (%d B)", (int)strlen(buf));
         goto fail;
     }
     step_done = 1;
@@ -1161,7 +1211,7 @@ static int connect_steps(const char *url, const char *token, char *why, int ws)
              warm_used ? " (prewarmed)" : "", (int)((tc_answer - tc_post) / 1000),
              (int)((tc_ice - tc_answer) / 1000), (int)((esp_timer_get_time() - t0) / 1000),
              ans.audio);
-    heap_caps_free(buf);
+    wipe_free(buf);
     buf = NULL;
     last_ok = esp_timer_get_time();
     rx_run = 1;
@@ -1177,17 +1227,19 @@ cancelled:
     snprintf(why, ws, "cancelled");
     ret = -7;
 fail:
-    heap_caps_free(buf);
+    wipe_free(buf);
     webrtc_close();
     return ret;
 }
 
 #if CONFIG_EVO06_DEBUG
-int webrtc_https_test(const char *url, const char *body, bool *prewarmed)
+int webrtc_https_test(const char *url, const char *body, bool *prewarmed, bool *whole, int *len)
 {
-    static EXT_RAM_BSS_ATTR char out[256];
+    static EXT_RAM_BSS_ATTR char out[16384]; // Cloudflare's 403 page fits whole
     const int st = https_post(url, "", body, out, sizeof out);
     *prewarmed = warm_used;
+    *whole = reply_whole;
+    *len = (int)strlen(out);
     return st;
 }
 #endif

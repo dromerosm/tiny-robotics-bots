@@ -16,7 +16,7 @@ int webrtc_init(void);
 void webrtc_prewarm(const char *url, const char *token);
 #if CONFIG_EVO06_DEBUG
 // Debug: https_post of body to url with no token (the Worker answers 404), as a talk's POST.
-int webrtc_https_test(const char *url, const char *body, bool *prewarmed);
+int webrtc_https_test(const char *url, const char *body, bool *prewarmed, bool *whole, int *len);
 extern bool webrtc_warm_dead;
 #endif
 // Offer to url, connectivity checks and DTLS. 0 when media can flow, or a negative step:

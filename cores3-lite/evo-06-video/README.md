@@ -12,7 +12,7 @@ board  <== WebRTC: PCMU up, Opus down, H.264 video up, "oai-events" data channel
 
 | Part | Files | What it does |
 | --- | --- | --- |
-| WebRTC | `webrtc.c`, `srtp.c`, `sctp.c`, `sdp.c`, `stun.c` | Our own stack over one UDP socket (BUNDLE, rtcp-mux). The board makes the offer. ICE with host candidates only (no STUN or TURN), the board controlling, a consent check every 2 s (RFC 7675). DTLS 1.2 client in mbedTLS, with a self-signed certificate made at boot; the peer's certificate must match the fingerprint in the answer. SRTP with AES_CM_128_HMAC_SHA1_80. SCTP and DCEP for one data channel, `oai-events` |
+| WebRTC | `webrtc.c`, `srtp.c`, `sctp.c`, `sdp.c`, `stun.c` | Our own stack over one UDP socket (BUNDLE, rtcp-mux). The board makes the offer. ICE with host candidates only (no STUN or TURN), the board controlling, a consent check every 2 s (RFC 7675). DTLS 1.2 client in mbedTLS, with a self-signed certificate made at boot; the peer's certificate must match the fingerprint in the answer. SRTP with AES_CM_128_HMAC_SHA1_80. SCTP and DCEP for one data channel, `oai-events`. The answer must arrive whole (up to 8 KB). A datagram the Wi-Fi queue refuses counts as lost, and DTLS or SCTP sends it again. A close from the peer (DTLS close_notify or a fatal alert, SCTP ABORT or SHUTDOWN) ends the talk at once, without waiting 30 s for consent to expire |
 | Talk | `live.c` | The session: the offer through the Worker, the events on the data channel, the talk log, standby, the time limits, and `GET`/`POST /video` |
 | Audio | `audio.c`, `codec.c`, `voice.c` | The ES7210 microphones and the AW88298 speaker on one I2S port, full duplex, only during a talk. Our own echo canceller (NLMS, with residual suppression) and an automatic gain on the uplink. See [Audio](#audio) |
 | Video | `video.c`, `cam.c`, `h264cam.c` | The GC0308 at 256 x 192, H.264 in software (minih264). See [Video](#video) |
@@ -127,7 +127,7 @@ Only in the debug build (`CONFIG_EVO06_DEBUG`, set by `sdkconfig.debug`):
 | `GET /video` | Also the last events and the CPU per task since the talk went live |
 | `POST /video?test=cam\|encode\|off` | With no talk: the camera alone, or the camera and the encoder, with nothing sent |
 | `POST /video?ask=1` | In a talk: asks the model by text what the camera shows |
-| `POST /video?tls=10` | 10 HTTPS POSTs to the Worker's `/`, with no token, as a talk's POST (over the warm connection if there is one): the certificate check alone, nothing reaches OpenAI. `GET /video` counts them and shows the last one's time |
+| `POST /video?tls=10` | 10 HTTPS POSTs to the Worker's `/`, with no token, as a talk's POST (over the warm connection if there is one): the certificate check alone, nothing reaches OpenAI. `GET /video` counts them and shows the last one's time, its size and whether it arrived whole |
 | `POST /video?warm=1\|2` | Opens the Worker's connection ahead, as when the screen wakes; 2 opens one Cloudflare has already closed, to test the fallback |
 | `POST /video?crypto=1\|2` | Runs the crypto self-test now and returns its result (2: from a task with its stack in PSRAM, as a talk's) |
 | `POST /video?check=1\|0` | Opens Check (as Settings, then Check) or closes it |
