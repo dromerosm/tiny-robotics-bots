@@ -343,7 +343,8 @@ static void live_url(char *url, size_t size)
 // TLS alone, for tests: n HTTPS GETs of the Worker's / (no /rtc: nothing reaches OpenAI), from a
 // task with its stack in PSRAM as the talk's. Counts the handshakes that passed the certificate
 // check.
-static volatile int tls_ok, tls_fail, tls_left, tls_ms, tls_warm, tls_st;
+static volatile int tls_ok, tls_fail, tls_left, tls_ms, tls_warm, tls_st, tls_len;
+static volatile bool tls_whole;
 static char crypto_text[96];
 
 static void no_audio_out(const uint8_t *ulaw, int n)
@@ -371,7 +372,11 @@ static void tls_task(void *arg)
         // prewarmed connection (POST /video?warm=1) as a talk would.
         bool warm = false;
         const int64_t t0 = esp_timer_get_time();
-        tls_st = webrtc_https_test(url, body, &warm);
+        bool whole = false;
+        int len = 0;
+        tls_st = webrtc_https_test(url, body, &warm, &whole, &len);
+        tls_whole = whole;
+        tls_len = len;
         const bool ok = tls_st > 0; // any answer: Cloudflare says 403, no token
         tls_ms = (int)((esp_timer_get_time() - t0) / 1000);
         tls_warm += warm;
@@ -877,10 +882,12 @@ esp_err_t live_get(httpd_req_t *req)
     }
 #if CONFIG_EVO06_DEBUG
     {
-        char tls_line[120];
+        char tls_line[160];
         snprintf(tls_line, sizeof(tls_line),
-                 "tls test: %d ok, %d failed, %d to go, last %d ms (HTTP %d), %d prewarmed\n",
-                 tls_ok, tls_fail, tls_left, tls_ms, tls_st, tls_warm);
+                 "tls test: %d ok, %d failed, %d to go, last %d ms (HTTP %d, %d B, %s), %d "
+                 "prewarmed\n",
+                 tls_ok, tls_fail, tls_left, tls_ms, tls_st, tls_len, tls_whole ? "whole" : "cut",
+                 tls_warm);
         send_text(req, tls_line);
     }
     send_text(req, "last input transcript event: ");

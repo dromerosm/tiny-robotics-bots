@@ -42,7 +42,10 @@ int stun_seal(uint8_t *b, int n, psa_key_id_t key)
     uint8_t mac[20];
     size_t ml;
     put16(b + 2, n - 20 + 24);
-    psa_mac_compute(key, PSA_ALG_HMAC(PSA_ALG_SHA_1), b, n, mac, sizeof mac, &ml);
+    if (psa_mac_compute(key, PSA_ALG_HMAC(PSA_ALG_SHA_1), b, n, mac, sizeof mac, &ml) !=
+            PSA_SUCCESS ||
+        ml != 20)
+        return -1; // never a message with a MAC that was not made
     n = stun_attr(b, n, 0x0008, mac, 20);
     put16(b + 2, n - 20 + 8);
     uint8_t f[4];

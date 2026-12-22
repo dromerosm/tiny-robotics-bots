@@ -50,6 +50,8 @@ static void test_rfc5769(void)
     int n = stun_seal(b, 76, k);
     CHECK(n == 108 && !memcmp(b, SAMPLE, 108),
           "stun_seal makes RFC 5769's MESSAGE-INTEGRITY and FINGERPRINT byte for byte");
+    memcpy(b, SAMPLE, 76);
+    CHECK(stun_seal(b, 76, 0) == -1, "stun_seal refuses to seal when the MAC cannot be made");
 
     psa_key_id_t wrong = key_of("VOkJxbRl1RmTxUk/WvJxBu");
     CHECK(!stun_ok(SAMPLE, sizeof SAMPLE, wrong), "a wrong password fails");
