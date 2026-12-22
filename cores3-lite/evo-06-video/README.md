@@ -12,7 +12,7 @@ board  <== WebRTC: PCMU up, Opus down, H.264 video up, "oai-events" data channel
 
 | Part | Files | What it does |
 | --- | --- | --- |
-| WebRTC | `webrtc.c`, `srtp.c`, `sctp.c` | Our own stack over one UDP socket (BUNDLE, rtcp-mux). The board makes the offer. ICE with host candidates only (no STUN or TURN), the board controlling, a consent check every 2 s (RFC 7675). DTLS 1.2 client in mbedTLS, with a self-signed certificate made at boot; the peer's certificate must match the fingerprint in the answer. SRTP with AES_CM_128_HMAC_SHA1_80. SCTP and DCEP for one data channel, `oai-events` |
+| WebRTC | `webrtc.c`, `srtp.c`, `sctp.c`, `sdp.c`, `stun.c` | Our own stack over one UDP socket (BUNDLE, rtcp-mux). The board makes the offer. ICE with host candidates only (no STUN or TURN), the board controlling, a consent check every 2 s (RFC 7675). DTLS 1.2 client in mbedTLS, with a self-signed certificate made at boot; the peer's certificate must match the fingerprint in the answer. SRTP with AES_CM_128_HMAC_SHA1_80. SCTP and DCEP for one data channel, `oai-events` |
 | Talk | `live.c` | The session: the offer through the Worker, the events on the data channel, the talk log, standby, the time limits, and `GET`/`POST /video` |
 | Audio | `audio.c`, `codec.c`, `voice.c` | The ES7210 microphones and the AW88298 speaker on one I2S port, full duplex, only during a talk. Our own echo canceller (NLMS, with residual suppression) and an automatic gain on the uplink. See [Audio](#audio) |
 | Video | `video.c`, `cam.c`, `h264cam.c` | The GC0308 at 256 x 192, H.264 in software (minih264). See [Video](#video) |
@@ -101,6 +101,7 @@ Anyone on the home network can reach the board, so:
 - **The words of a talk never go to the log.** They stay in a talk log in PSRAM, cleared when the talk ends. The raw events (debug build) are cleared at the start and end of each talk.
 - **The bench tools are in the debug build only.** They need the token too.
 - `voice=` takes lowercase letters only, because it goes into the Worker's URL.
+- **The parsers that read the network have host tests.** `tests/host/test_srtp.c`, `test_sctp.c`, `test_stun.c` and `test_sdp.c` run on the computer and in CI, built with AddressSanitizer and UndefinedBehaviorSanitizer. They check known answers from the RFCs (RFC 3711 key derivation and keystream, libsrtp's reference packet, RFC 5769's STUN message). They also check tampering, sequence rollover, a fake SCTP peer, and about 700,000 random or mutated packets, each in a buffer of exactly its size. The first run found one bug: `srtp_protect` read the header extension's length before checking that the packet held it.
 
 Still open: updates are not signed, the flash is not encrypted, and the update token travels in plain HTTP on the home network.
 
@@ -161,3 +162,5 @@ The `WIFI_ENV` file needs `TALK_URL` and `TALK_TOKEN`, as in 04-talk. Over the a
 - Compare our echo canceller with esp-sr's (04-talk) in a real talk.
 - Cancel cannot cut the HTTPS call to the Worker (`esp_http_client`). The screen goes back to Home at once, but the next talk waits for the answer or the call's 15 s timeout.
 - Replace `certs/globalsign_root_ca.pem` before 2028-01-28.
+- Coverage-guided fuzzing (libFuzzer) of the same parsers. The host tests use fixed random seeds for now.
+- A reorder buffer for incoming audio. A late packet is dropped today, as a lost one is.

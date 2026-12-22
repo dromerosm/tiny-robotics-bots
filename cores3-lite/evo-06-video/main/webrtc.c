@@ -1,6 +1,8 @@
 #include "webrtc.h"
 #include "srtp.h"
 #include "sctp.h"
+#include "sdp.h"
+#include "stun.h"
 #include "esp_heap_caps.h"
 #include "esp_attr.h"
 #include "esp_netif.h"
@@ -18,7 +20,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <ctype.h>
 #include "esp_http_client.h"
 #include "esp_crt_bundle.h"
 
@@ -27,7 +28,7 @@
 #define PT_OPUS  111 // their voice only: we send PCMU, they may send Opus
 #define PT_H264  102
 #define COOKIE   0x2112A442u
-#define MAX_CAND 8
+#define MAX_CAND SDP_MAX_CAND
 
 // DTLS identity, made once.
 static EXT_RAM_BSS_ATTR mbedtls_x509_crt crt; // PSRAM: read only in the handshake
@@ -36,10 +37,10 @@ static EXT_RAM_BSS_ATTR char fp_hex[32 * 3];
 
 // Session.
 static int sock = -1;
-static struct sockaddr_in peer, cand[MAX_CAND];
-static int ncand;
-static EXT_RAM_BSS_ATTR char lufrag[9], lpwd[25], rufrag[64], rpwd[128];
-static uint8_t rfp[32];
+static struct sockaddr_in peer;
+static EXT_RAM_BSS_ATTR sdp_answer_t
+    ans; // the peer's answer: ICE credentials, fingerprint, candidates
+static EXT_RAM_BSS_ATTR char lufrag[9], lpwd[25];
 static psa_key_id_t k_lpwd, k_rpwd; // HMAC-SHA1 keys for STUN message integrity
 static uint8_t tiebreak[8];
 static EXT_RAM_BSS_ATTR mbedtls_ssl_context ssl;
@@ -148,17 +149,6 @@ int webrtc_init(void)
 
 // --- STUN (RFC 5389) for ICE (RFC 8445) ---
 
-static uint32_t crc32(const uint8_t *p, int n)
-{
-    uint32_t c = 0xffffffff;
-    while (n--) {
-        c ^= *p++;
-        for (int k = 0; k < 8; k++)
-            c = c >> 1 ^ (0xedb88320 & -(c & 1));
-    }
-    return ~c;
-}
-
 static void put16(uint8_t *p, int v)
 {
     p[0] = v >> 8;
@@ -174,49 +164,6 @@ static void put32(uint8_t *p, uint32_t v)
 static uint32_t get32(const uint8_t *p)
 {
     return (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3];
-}
-
-static int attr(uint8_t *b, int n, int type, const void *v, int len)
-{
-    put16(b + n, type);
-    put16(b + n + 2, len);
-    memcpy(b + n + 4, v, len);
-    int pad = (4 - len % 4) % 4;
-    memset(b + n + 4 + len, 0, pad);
-    return n + 4 + len + pad;
-}
-
-// Appends MESSAGE-INTEGRITY (key) and FINGERPRINT; the length field counts each as it is computed.
-static int seal(uint8_t *b, int n, psa_key_id_t key)
-{
-    uint8_t mac[20];
-    size_t ml;
-    put16(b + 2, n - 20 + 24);
-    psa_mac_compute(key, PSA_ALG_HMAC(PSA_ALG_SHA_1), b, n, mac, sizeof mac, &ml);
-    n = attr(b, n, 0x0008, mac, 20);
-    put16(b + 2, n - 20 + 8);
-    uint8_t f[4];
-    put32(f, crc32(b, n) ^ 0x5354554e);
-    return attr(b, n, 0x8028, f, 4);
-}
-
-// Checks MESSAGE-INTEGRITY with key. Returns 1 when it matches.
-static int stun_ok(const uint8_t *b, int n, psa_key_id_t key)
-{
-    for (int i = 20; i + 4 <= n;) {
-        int t = b[i] << 8 | b[i + 1], l = b[i + 2] << 8 | b[i + 3];
-        if (t == 0x0008 && l == 20 && i + 24 <= n) {
-            uint8_t c[20 + 512];
-            if (i > (int)sizeof c)
-                return 0;
-            memcpy(c, b, i);
-            put16(c + 2, i - 20 + 24);
-            return psa_mac_verify(key, PSA_ALG_HMAC(PSA_ALG_SHA_1), c, i, b + i + 4, 20) ==
-                   PSA_SUCCESS;
-        }
-        i += 4 + l + (4 - l % 4) % 4;
-    }
-    return 0;
 }
 
 // Our requests waiting for an answer: each success response is taken once, and only when its whole
@@ -255,14 +202,14 @@ static void stun_request(const struct sockaddr_in *to, uint8_t what, int nominat
     }
     memcpy(b + 8, pend[k].id, 12);
     char user[200];
-    int ul = snprintf(user, sizeof user, "%s:%s", rufrag, lufrag);
-    n = attr(b, n, 0x0006, user, ul);
+    int ul = snprintf(user, sizeof user, "%s:%s", ans.ufrag, lufrag);
+    n = stun_attr(b, n, 0x0006, user, ul);
     put32(v, (110u << 24) | (65535u << 8) | 255); // PRIORITY of a peer-reflexive candidate
-    n = attr(b, n, 0x0024, v, 4);
-    n = attr(b, n, 0x802A, tiebreak, 8); // ICE-CONTROLLING
+    n = stun_attr(b, n, 0x0024, v, 4);
+    n = stun_attr(b, n, 0x802A, tiebreak, 8); // ICE-CONTROLLING
     if (nominate)
-        n = attr(b, n, 0x0025, NULL, 0); // USE-CANDIDATE
-    n = seal(b, n, k_rpwd);
+        n = stun_attr(b, n, 0x0025, NULL, 0); // USE-CANDIDATE
+    n = stun_seal(b, n, k_rpwd);
     sendto(sock, b, n, 0, (const struct sockaddr *)to, sizeof *to);
 }
 
@@ -283,8 +230,8 @@ static int stun_in(uint8_t *b, int n, const struct sockaddr_in *from)
         x[1] = 1;
         put16(x + 2, ntohs(from->sin_port) ^ (COOKIE >> 16));
         put32(x + 4, ntohl(from->sin_addr.s_addr) ^ COOKIE);
-        m = attr(r, m, 0x0020, x, 8);
-        m = seal(r, m, k_lpwd);
+        m = stun_attr(r, m, 0x0020, x, 8);
+        m = stun_seal(r, m, k_lpwd);
         sendto(sock, r, m, 0, (const struct sockaddr *)from, sizeof *from);
     } else if (type == 0x0101 && stun_ok(b, n, k_rpwd)) {
         for (int i = 0; i < NPEND; i++) {
@@ -403,57 +350,6 @@ static int offer(char *o, int size, const char *ip, int port)
 
 // Reads what the board needs from the answer: ICE credentials, the DTLS fingerprint, IPv4 UDP
 // candidates.
-static char ans_audio[40]; // the answer's audio formats ("UDP/TLS/RTP/SAVPF 111 0")
-
-static int answer(char *sdp, char *why, int ws)
-{
-    ans_audio[0] = 0;
-    int setup_ok = 1, have_fp = 0;
-    ncand = 0;
-    rufrag[0] = rpwd[0] = 0;
-    for (char *l = strtok(sdp, "\r\n"); l; l = strtok(NULL, "\r\n")) {
-        if (!strncmp(l, "m=audio ", 8) && !ans_audio[0])
-            strlcpy(ans_audio, l + 8, sizeof ans_audio);
-        else if (!strncmp(l, "a=ice-ufrag:", 12) && !rufrag[0])
-            strlcpy(rufrag, l + 12, sizeof rufrag);
-        else if (!strncmp(l, "a=ice-pwd:", 10) && !rpwd[0])
-            strlcpy(rpwd, l + 10, sizeof rpwd);
-        else if (!strncasecmp(l, "a=fingerprint:sha-256 ", 22) && !have_fp) {
-            const char *p = l + 22; // exactly 32 hex pairs separated by ':'
-            if (strlen(p) != 95)
-                return snprintf(why, ws, "fingerprint"), -1;
-            for (int i = 0; i < 32; i++, p += 3) {
-                if (!isxdigit((unsigned char)p[0]) || !isxdigit((unsigned char)p[1]) ||
-                    (i < 31 && p[2] != ':'))
-                    return snprintf(why, ws, "fingerprint"), -1;
-                sscanf(p, "%2hhx", &rfp[i]);
-            }
-            have_fp = 1;
-        } else if (!strncmp(l, "a=setup:", 8))
-            setup_ok &= !strcmp(l + 8, "passive");
-        else if (!strncmp(l, "a=candidate:", 12) && ncand < MAX_CAND) {
-            char proto[8], ip[48], typ[16];
-            int comp, port;
-            unsigned long prio;
-            if (sscanf(l + 12, "%*s %d %7s %lu %47s %d typ %15s", &comp, proto, &prio, ip, &port,
-                       typ) == 6 &&
-                comp == 1 && !strcasecmp(proto, "udp") &&
-                inet_pton(AF_INET, ip, &cand[ncand].sin_addr) == 1) {
-                cand[ncand].sin_family = AF_INET;
-                cand[ncand].sin_port = htons(port);
-                ncand++;
-            }
-        }
-    }
-    if (!rufrag[0] || !rpwd[0] || !have_fp)
-        return snprintf(why, ws, "no ice or fingerprint"), -1;
-    if (!setup_ok)
-        return snprintf(why, ws, "setup not passive"), -1;
-    if (!ncand)
-        return snprintf(why, ws, "no IPv4 UDP candidate"), -1;
-    return 0;
-}
-
 // --- DTLS over the same socket (RFC 7983 demux by first byte) ---
 
 static struct {
@@ -541,7 +437,7 @@ static int verify(void *c, mbedtls_x509_crt *x, int depth, uint32_t *flags)
     uint8_t h[32];
     size_t hl;
     if (psa_hash_compute(PSA_ALG_SHA_256, x->raw.p, x->raw.len, h, sizeof h, &hl) ||
-        memcmp(h, rfp, 32))
+        memcmp(h, ans.fp, 32))
         return MBEDTLS_ERR_X509_FATAL_ERROR;
     *flags = 0;
     fp_ok = 1;
@@ -929,10 +825,10 @@ static int connect_steps(const char *url, const char *token, char *why, int ws)
     }
     step_done = 1;
     ret = -3;
-    if (answer(buf, why, ws))
+    if (sdp_answer(buf, &ans, why, ws))
         goto fail;
     k_lpwd = hmac_key(lpwd);
-    k_rpwd = hmac_key(rpwd);
+    k_rpwd = hmac_key(ans.pwd);
 
     // ICE: check every candidate; the first that answers is nominated alone (USE-CANDIDATE), so
     // both ends use the same pair (a peer with several addresses would otherwise pick another
@@ -943,17 +839,17 @@ static int connect_steps(const char *url, const char *token, char *why, int ws)
     while (!nominated && !cancel && esp_timer_get_time() < end) {
         if (esp_timer_get_time() >= next) {
             if (got < 0)
-                for (int i = 0; i < ncand; i++)
-                    stun_request(&cand[i], i, 0);
+                for (int i = 0; i < ans.ncand; i++)
+                    stun_request(&ans.cand[i], i, 0);
             else
-                stun_request(&cand[got], 0xfe, 1);
+                stun_request(&ans.cand[got], 0xfe, 1);
             next = esp_timer_get_time() + 100000;
         }
         struct sockaddr_in from;
         int n = wait_pkt((uint8_t *)buf, 1500, 20, &from);
         if (n > 0 && buf[0] < 4) {
             int i = stun_in((uint8_t *)buf, n, &from);
-            if (got < 0 && i >= 0 && i < ncand) {
+            if (got < 0 && i >= 0 && i < ans.ncand) {
                 got = i;
                 next = 0;
             } else if (got >= 0 && i == 0xfe)
@@ -963,14 +859,14 @@ static int connect_steps(const char *url, const char *token, char *why, int ws)
     if (cancel)
         goto cancelled;
     if (got < 0) {
-        snprintf(why, ws, "no candidate answered (%d tried)", ncand);
+        snprintf(why, ws, "no candidate answered (%d tried)", ans.ncand);
         goto fail;
     }
     if (!nominated) {
         snprintf(why, ws, "nomination not answered");
         goto fail;
     }
-    peer = cand[got];
+    peer = ans.cand[got];
 
     step_done = 2;
     ret = -5; // DTLS client
@@ -1039,7 +935,7 @@ static int connect_steps(const char *url, const char *token, char *why, int ws)
     }
     mbedtls_platform_zeroize(km, sizeof km); // a plain memset may be optimized away
     snprintf(why, ws, "peer %s:%d dtls %d ms, audio %s", inet_ntoa(peer.sin_addr),
-             ntohs(peer.sin_port), (int)((esp_timer_get_time() - t0) / 1000), ans_audio);
+             ntohs(peer.sin_port), (int)((esp_timer_get_time() - t0) / 1000), ans.audio);
     heap_caps_free(buf);
     buf = NULL;
     last_ok = esp_timer_get_time();

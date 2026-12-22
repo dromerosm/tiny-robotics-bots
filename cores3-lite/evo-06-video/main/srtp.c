@@ -107,8 +107,11 @@ int srtp_protect(srtp_t *s, uint8_t *p, int len, uint32_t roc)
     if (len < 12)
         return -1;
     int h = 12 + 4 * (p[0] & 15);
-    if (p[0] & 0x10)
+    if (p[0] & 0x10) {
+        if (h + 4 > len) // the extension's length is past the end (found by test_srtp)
+            return -1;
         h += 4 + 4 * (p[h + 2] << 8 | p[h + 3]);
+    }
     if (len < h)
         return -1;
     uint64_t index = (uint64_t)roc << 16 | p[2] << 8 | p[3];
