@@ -157,7 +157,7 @@ static TaskHandle_t talk_task_h;
 static volatile int audio_tx, audio_rx_n, tx_count, rx_count, dc_msgs, delegations;
 static volatile int64_t t_tap, t_connected, t_live;
 static volatile int64_t window;
-static EXT_RAM_BSS_ATTR char connect_why[112];
+static EXT_RAM_BSS_ATTR char connect_why[160];
 static int connect_rc;
 static int cert_fails;      // the Worker's certificate check failed, in a row
 static bool restart_wanted; // twice: restart once the talk is over

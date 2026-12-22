@@ -68,6 +68,12 @@ static int rtcp_in, pli_in;
 static srtp_rx_t a_rx;
 static uint32_t a_ssrc;
 static int a_have, a_pkts, a_lost, a_bad;
+// Late audio: a packet older than the newest one. It was counted in a_lost when the gap opened, and
+// is dropped. a_late40: late by at most 40 ms after the gap opened (a reorder buffer of that depth
+// would have saved it); a_late_max: the latest one, in ms. Measured to decide whether such a buffer
+// is worth its memory.
+static int a_late, a_late40, a_late_max, a_dup;
+static int64_t t_gap; // when the last gap in the audio sequence opened
 static uint16_t a_seq;
 static webrtc_audio_cb on_audio;
 static webrtc_text_cb on_text;
@@ -589,8 +595,19 @@ static void rtp_in(uint8_t *b, int n)
     uint16_t seq = b[2] << 8 | b[3];
     if (same) {
         int16_t d = seq - a_seq;
-        if (d <= 0)
-            return; // late or repeated: already past it
+        if (d <= 0) { // late or repeated: already past it
+            if (d < 0) {
+                const int ms = (int)((esp_timer_get_time() - t_gap) / 1000);
+                a_late++;
+                a_late40 += ms <= 40;
+                if (ms > a_late_max)
+                    a_late_max = ms;
+            } else
+                a_dup++;
+            return;
+        }
+        if (d > 1)
+            t_gap = esp_timer_get_time();
         a_lost += d - 1;
     }
     a_rx = st;
@@ -699,9 +716,10 @@ int webrtc_stats(char *line, int size)
     int alive = webrtc_alive();
     int n = snprintf(
         line, size,
-        "video=%d pkt %lld B audio=%d pkt rtcp=%d pli=%d peer=%s in_audio=%d lost=%d bad=%d ",
+        "video=%d pkt %lld B audio=%d pkt rtcp=%d pli=%d peer=%s in_audio=%d lost=%d bad=%d "
+        "late=%d (<=40ms %d, max %d ms) dup=%d ",
         vs.pkts, vs.bytes, as.pkts, rtcp_in, pli_in, alive ? "alive" : "silent", a_pkts, a_lost,
-        a_bad);
+        a_bad, a_late, a_late40, a_late_max, a_dup);
     if (n < size)
         sctp_stats(line + n, size - n);
     return alive ? 0 : -1;
@@ -754,6 +772,8 @@ int webrtc_connect(const char *url, const char *token, char *why, int ws)
 static int connect_steps(const char *url, const char *token, char *why, int ws)
 {
     step_done = 0;
+    const int64_t tc0 = esp_timer_get_time(); // each step's time goes into why on success
+    int64_t tc_post = 0, tc_answer = 0, tc_ice = 0;
     int ret = -8; // this board: identity, memory, the rx task
     char *buf = NULL;
     snprintf(why, ws, "ok");
@@ -776,6 +796,7 @@ static int connect_steps(const char *url, const char *token, char *why, int ws)
     rtcp_in = pli_in = want_key = 0;
     memset(&a_rx, 0, sizeof a_rx);
     a_have = a_pkts = a_lost = a_bad = 0;
+    a_late = a_late40 = a_late_max = a_dup = 0;
     rtcp_have = 0;
     app = heap_caps_malloc(APP_SIZE, MALLOC_CAP_SPIRAM);
     mbox = heap_caps_malloc(MBOX_SIZE, MALLOC_CAP_SPIRAM);
@@ -816,7 +837,9 @@ static int connect_steps(const char *url, const char *token, char *why, int ws)
         snprintf(why, ws, "offer too big");
         goto fail;
     }
+    tc_post = esp_timer_get_time();
     int st = post_offer(url, token, buf + 5120, buf, 5120);
+    tc_answer = esp_timer_get_time();
     if (cancel)
         goto cancelled;
     if (st != 200 && st != 201) {
@@ -867,6 +890,7 @@ static int connect_steps(const char *url, const char *token, char *why, int ws)
         goto fail;
     }
     peer = ans.cand[got];
+    tc_ice = esp_timer_get_time();
 
     step_done = 2;
     ret = -5; // DTLS client
@@ -934,8 +958,10 @@ static int connect_steps(const char *url, const char *token, char *why, int ws)
         goto fail;
     }
     mbedtls_platform_zeroize(km, sizeof km); // a plain memset may be optimized away
-    snprintf(why, ws, "peer %s:%d dtls %d ms, audio %s", inet_ntoa(peer.sin_addr),
-             ntohs(peer.sin_port), (int)((esp_timer_get_time() - t0) / 1000), ans.audio);
+    snprintf(why, ws, "peer %s:%d prep %d, https %d, ice %d, dtls %d ms, audio %s",
+             inet_ntoa(peer.sin_addr), ntohs(peer.sin_port), (int)((tc_post - tc0) / 1000),
+             (int)((tc_answer - tc_post) / 1000), (int)((tc_ice - tc_answer) / 1000),
+             (int)((esp_timer_get_time() - t0) / 1000), ans.audio);
     heap_caps_free(buf);
     buf = NULL;
     last_ok = esp_timer_get_time();
