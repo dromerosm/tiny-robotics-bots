@@ -227,10 +227,10 @@ void gfx_flush_rect(int x, int y, int w, int h)
     if (w <= 0 || h <= 0) {
         return;
     }
-    if ((size_t)(w * h) > block_px) {
+    if ((size_t)w * h > block_px) {
         free(block);
-        block = heap_caps_malloc(w * h * sizeof(uint16_t), MALLOC_CAP_SPIRAM);
-        block_px = block ? (size_t)(w * h) : 0;
+        block = heap_caps_malloc((size_t)w * h * sizeof(uint16_t), MALLOC_CAP_SPIRAM);
+        block_px = block ? (size_t)w * h : 0;
         if (!block) {
             gfx_flush(y, h); // no memory: whole rows instead
             return;

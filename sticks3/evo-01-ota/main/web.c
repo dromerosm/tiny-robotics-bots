@@ -80,7 +80,7 @@ static esp_err_t state_get(httpd_req_t *req)
         "\"screen\":\"%s\","
         "\"wifi\":{\"online\":%s,\"ssid\":\"%s\",\"rssi\":%d,\"channel\":%d,\"ip\":\"%s\",\"mac\":"
         "\"%s\","
-        "\"host\":\"" CONFIG_TR_OTA_HOSTNAME ".local\"},"
+        "\"host\":\"%s.local\"},"
         "\"system\":{\"version\":\"%s\",\"built\":\"%s "
         "%s\",\"idf\":\"%s\",\"slot\":\"%s\",\"slot_state\":\"%s\","
         "\"last_restart\":\"%s\",\"uptime_s\":%lld,\"heap_free\":%u,\"heap_min\":%u,\"internal_"
@@ -90,10 +90,10 @@ static esp_err_t state_get(httpd_req_t *req)
         s.accel[1], s.accel[2], s.gyro[0], s.gyro[1], s.gyro[2], s.imu_temp, s.rotation * 90,
         s.key_down[0] ? "true" : "false", (unsigned long)s.key_presses[0],
         s.key_down[1] ? "true" : "false", (unsigned long)s.key_presses[1], screen_mode(),
-        online ? "true" : "false", ssid, rssi, channel, ip, mac, app->version, app->date, app->time,
-        app->idf_ver, esp_ota_get_running_partition()->label, tr_ota_state(), tr_ota_last_restart(),
-        esp_timer_get_time() / 1000000, (unsigned)esp_get_free_heap_size(),
-        (unsigned)esp_get_minimum_free_heap_size(),
+        online ? "true" : "false", ssid, rssi, channel, ip, mac, CONFIG_TR_OTA_HOSTNAME,
+        app->version, app->date, app->time, app->idf_ver, esp_ota_get_running_partition()->label,
+        tr_ota_state(), tr_ota_last_restart(), esp_timer_get_time() / 1000000,
+        (unsigned)esp_get_free_heap_size(), (unsigned)esp_get_minimum_free_heap_size(),
         (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
     if (n < 0 || n >= (int)sizeof json) {
         tr_ota_send_error(req, "500 Internal Server Error", "state too long\n");
