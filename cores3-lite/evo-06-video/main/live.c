@@ -37,10 +37,6 @@
 #include "ui.h"
 #include "video.h"
 #include "webrtc.h"
-#if CONFIG_EVO06_DEBUG
-#include "esp_crt_bundle.h"
-#include "esp_http_client.h"
-#endif
 
 static const char *TAG = "live";
 
@@ -370,7 +366,7 @@ static void tls_task(void *arg)
     strcat(url, "/");
     static EXT_RAM_BSS_ATTR char body[1500];
     memset(body, 'v', sizeof(body) - 1);
-    while (tls_left > 0) {
+    for (;;) {
         // webrtc.c's https_post(), to / with no token. It takes a
         // prewarmed connection (POST /video?warm=1) as a talk would.
         bool warm = false;
@@ -384,8 +380,12 @@ static void tls_task(void *arg)
         } else {
             tls_fail++;
         }
-        tls_left--;
         tr_sleep_activity();
+        // Ends when its own count runs out, without reading tls_left again: a new test may have
+        // set it meanwhile, and that one has its own task.
+        if (__atomic_sub_fetch(&tls_left, 1, __ATOMIC_ACQ_REL) <= 0) {
+            break;
+        }
     }
     vTaskDeleteWithCaps(NULL);
 }
@@ -980,6 +980,7 @@ esp_err_t live_post(httpd_req_t *req)
         if (httpd_query_key_value(query, "tls", value, sizeof(value)) == ESP_OK && tls_left <= 0) {
             tls_ok = tls_fail = 0;
             tls_left = atoi(value) > 0 ? atoi(value) : 1;
+            tls_warm = 0;
             if (xTaskCreatePinnedToCoreWithCaps(tls_task, "tls", 16384, NULL, 4, NULL, 0,
                                                 MALLOC_CAP_SPIRAM) != pdPASS) {
                 tls_left = 0;
