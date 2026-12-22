@@ -22,6 +22,8 @@ esp_err_t live_init(void);
 // Start or end a talk.
 void live_start(void);
 void live_stop(void);
+// Opens the Worker's connection ahead of a likely talk (the screen just woke on Home).
+void live_prewarm(void);
 // The check screen takes the audio and the camera (on) and gives them back (off). On fails while a
 // talk runs or closes; while held, live_start() starts nothing.
 bool live_hold(bool on);

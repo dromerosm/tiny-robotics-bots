@@ -347,7 +347,7 @@ static void live_url(char *url, size_t size)
 // TLS alone, for tests: n HTTPS GETs of the Worker's / (no /rtc: nothing reaches OpenAI), from a
 // task with its stack in PSRAM as the talk's. Counts the handshakes that passed the certificate
 // check.
-static volatile int tls_ok, tls_fail, tls_left;
+static volatile int tls_ok, tls_fail, tls_left, tls_ms, tls_warm, tls_st;
 static char crypto_text[96];
 
 static void no_audio_out(const uint8_t *ulaw, int n)
@@ -371,24 +371,14 @@ static void tls_task(void *arg)
     static EXT_RAM_BSS_ATTR char body[1500];
     memset(body, 'v', sizeof(body) - 1);
     while (tls_left > 0) {
-        // As webrtc.c's https_post(), to / with no token.
-        esp_http_client_config_t c = {.url = url,
-                                      .method = HTTP_METHOD_POST,
-                                      .timeout_ms = 15000,
-                                      .crt_bundle_attach = esp_crt_bundle_attach,
-                                      .disable_auto_redirect = true,
-                                      .buffer_size = 1536,
-                                      .buffer_size_tx = 1024};
-        esp_http_client_handle_t h = esp_http_client_init(&c);
-        bool ok = false;
-        if (h) {
-            esp_http_client_set_header(h, "Content-Type", "application/sdp");
-            const int len = strlen(body);
-            ok = esp_http_client_open(h, len) == ESP_OK &&
-                 esp_http_client_write(h, body, len) == len;
-            esp_http_client_close(h);
-            esp_http_client_cleanup(h);
-        }
+        // webrtc.c's https_post(), to / with no token. It takes a
+        // prewarmed connection (POST /video?warm=1) as a talk would.
+        bool warm = false;
+        const int64_t t0 = esp_timer_get_time();
+        tls_st = webrtc_https_test(url, body, &warm);
+        const bool ok = tls_st > 0; // any answer: Cloudflare says 403, no token
+        tls_ms = (int)((esp_timer_get_time() - t0) / 1000);
+        tls_warm += warm;
         if (ok) {
             tls_ok++;
         } else {
@@ -633,6 +623,18 @@ void live_start(void)
     xTaskNotifyGive(talk_task_h);
 }
 
+void live_prewarm(void)
+{
+    // Not in a talk, and only with room to spare: it holds a few KB of internal RAM until the tap.
+    if (state != LIVE_OFF || !CONFIG_TALK_URL[0] || !CONFIG_TALK_TOKEN[0] ||
+        heap_caps_get_free_size(MALLOC_CAP_INTERNAL) < 50 * 1024) {
+        return;
+    }
+    char url[160];
+    live_url(url, sizeof(url));
+    webrtc_prewarm(url, CONFIG_TALK_TOKEN);
+}
+
 void live_stop(void)
 {
     if (state == LIVE_CONNECTING || state == LIVE_TALKING) {
@@ -875,9 +877,10 @@ esp_err_t live_get(httpd_req_t *req)
     }
 #if CONFIG_EVO06_DEBUG
     {
-        char tls_line[80];
-        snprintf(tls_line, sizeof(tls_line), "tls test: %d ok, %d failed, %d to go\n", tls_ok,
-                 tls_fail, tls_left);
+        char tls_line[120];
+        snprintf(tls_line, sizeof(tls_line),
+                 "tls test: %d ok, %d failed, %d to go, last %d ms (HTTP %d), %d prewarmed\n",
+                 tls_ok, tls_fail, tls_left, tls_ms, tls_st, tls_warm);
         send_text(req, tls_line);
     }
     send_text(req, "last input transcript event: ");
@@ -969,6 +972,10 @@ esp_err_t live_post(httpd_req_t *req)
             httpd_resp_set_type(req, "text/plain");
             strcat(text, "\n");
             return httpd_resp_sendstr(req, text);
+        }
+        if (httpd_query_key_value(query, "warm", value, sizeof(value)) == ESP_OK) {
+            webrtc_warm_dead = atoi(value) == 2; // a connection Cloudflare has closed
+            live_prewarm();                      // as when the screen wakes on Home
         }
         if (httpd_query_key_value(query, "tls", value, sizeof(value)) == ESP_OK && tls_left <= 0) {
             tls_ok = tls_fail = 0;

@@ -25,6 +25,8 @@ The Worker's side is `POST /rtc` in [talk-key](../../workers/talk-key). It adds 
 
 The board sends one HTTPS POST with the offer to `https://<host of TALK_URL>/rtc?voice=<name>`, with the robot token in `X-Robot-Token`. `TALK_URL` uses the custom domain `stackchan-talk.diegoromero.es`. The board checks the Worker's certificate against ESP-IDF's CA bundle plus one root of our own, `certs/globalsign_root_ca.pem`. Cloudflare's chain ends at GTS Root R4, cross-signed by GlobalSign Root CA, and ESP-IDF's bundle no longer has that root (`sdkconfig.defaults` explains it). **This root expires on 2028-01-28.** Replace it before then, or every talk fails at the TLS step.
 
+The TLS handshake costs the board about 1.6 s, since the ESP32-S3 does its elliptic-curve maths in software. The board saves that time with a warm connection. When the screen wakes on Home, it opens the connection to the Worker in the background with a POST to `/rtc`, the token, and a body that is not an SDP offer. The Worker answers 400 at once and calls no one. The talk's real POST then reuses that connection, and the POST takes about 0.1 s instead of 1.6 s. Cloudflare closes the connection after any answer it gives itself (anything but a POST to `/rtc`), so the warm-up has to be that request. The warm connection holds about 4 KB of internal RAM. It is closed after 50 s if no one taps Talk, and a talk always takes it and frees it. If the reused connection fails in under a second with no answer, the board makes a new one. In that time the Worker cannot have asked OpenAI for a session, so nothing is made twice. The rest of the HTTPS step, 0.8 to 1.5 s, is the Worker asking OpenAI for the session.
+
 On 2026-12-21 the Worker's certificate check failed again and again ("PSA signature verification failed", -149), although the chain is valid: openssl checks every signature in it. It kept failing until the board restarted. The cause is a bug in ESP-IDF v6.1 ([esp-idf#18640](https://github.com/espressif/esp-idf/issues/18640)). The SHA and AES units take a DMA channel the first time they hash a long input, and keep it. When Check had run before any talk since boot, the I2S port had used that channel and left data in its TX FIFO. ESP-IDF v6.1 never resets that FIFO, so SHA read the old bytes ahead of its own input, from PSRAM and from internal RAM alike. Short inputs (no DMA) stayed right, so the error showed only on certificates. Seen on the board: a fresh boot, Check, then 0 handshakes out of 4. The camera alone does not cause it; the I2S port does.
 
 Two fixes, both on:
@@ -59,7 +61,7 @@ ESP-IDF's bundle code also ignores the result of the hash (`psa_hash_compute`), 
 | Internal RAM, idle | About 65 KB free, lowest 38 to 40 KB |
 | Internal RAM, talk with camera | About 46 KB free, lowest 38 to 39 KB |
 | Boot steps (KB free after each) | start 328, camera 160, ota 85, audio 85, cert 85, live 85, ui 62, sleep 58 |
-| Connect | Connected 4.5 to 4.8 s after the tap; session live at about 4.8 s |
+| Connect | Connected 1.8 s after the tap, live at 2.0 s, when the screen woke shortly before (the connection to the Worker is then open already). From cold: connected 3.0 to 3.6 s, live 3.3 to 3.9 s. Before the fixed-point tables: 4.5 to 4.9 s |
 | Audio | 51 packets a second each way |
 | Video | About 7.9 frames a second sent (one sample 4.4); encode 67 to 98 ms a frame |
 | Opus decode | 6 to 11 ms a packet on average with the camera on (up to about 110 ms at worst; 3 to 4 ms in standby); about 5 ms with the camera off |
@@ -125,7 +127,8 @@ Only in the debug build (`CONFIG_EVO06_DEBUG`, set by `sdkconfig.debug`):
 | `GET /video` | Also the last events and the CPU per task since the talk went live |
 | `POST /video?test=cam\|encode\|off` | With no talk: the camera alone, or the camera and the encoder, with nothing sent |
 | `POST /video?ask=1` | In a talk: asks the model by text what the camera shows |
-| `POST /video?tls=10` | 10 HTTPS POSTs to the Worker's `/`, with no token: the certificate check alone, nothing reaches OpenAI. `GET /video` counts them |
+| `POST /video?tls=10` | 10 HTTPS POSTs to the Worker's `/`, with no token, as a talk's POST (over the warm connection if there is one): the certificate check alone, nothing reaches OpenAI. `GET /video` counts them and shows the last one's time |
+| `POST /video?warm=1\|2` | Opens the Worker's connection ahead, as when the screen wakes; 2 opens one Cloudflare has already closed, to test the fallback |
 | `POST /video?crypto=1\|2` | Runs the crypto self-test now and returns its result (2: from a task with its stack in PSRAM, as a talk's) |
 | `POST /video?check=1\|0` | Opens Check (as Settings, then Check) or closes it |
 | `POST /video?audio=1\|0` | With no talk: the speaker and the microphones on (sent nowhere), or off |
@@ -161,7 +164,7 @@ The `WIFI_ENV` file needs `TALK_URL` and `TALK_TOKEN`, as in 04-talk. Over the a
 - Not yet checked on the board: the battery estimate on battery, the Check screen, the press highlight on buttons, and waking with the power key.
 - Opus FEC: the offer asks for `useinbandfec=1`, but the decoder never uses it to fill a lost packet.
 - Compare our echo canceller with esp-sr's (04-talk) in a real talk.
-- Cancel cannot cut the HTTPS call to the Worker (`esp_http_client`). The screen goes back to Home at once, but the next talk waits for the answer or the call's 15 s timeout.
+- Cancel cannot cut the HTTPS call to the Worker once it is sent (`esp_http_client`). The screen goes back to Home at once, but the next talk waits for the answer or the call's 15 s timeout.
 - Replace `certs/globalsign_root_ca.pem` before 2028-01-28.
 - Fuzz the RTP and RTCP receive paths in `webrtc.c` too. They are still tied to lwIP and the session state, so only `srtp.c` below them is fuzzed.
 - A reorder buffer for incoming audio. A late packet is dropped today, as a lost one is.

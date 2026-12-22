@@ -7,9 +7,12 @@
 #include "esp_attr.h"
 #include "esp_netif.h"
 #include "esp_random.h"
+#include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/semphr.h"
+#include "freertos/idf_additions.h"
 #include "lwip/sockets.h"
 #include "mbedtls/ssl.h"
 #include "mbedtls/debug.h"
@@ -105,8 +108,22 @@ static psa_key_id_t hmac_key(const char *k)
     return id;
 }
 
+// The prewarmed connection to the Worker: see webrtc_prewarm.
+static esp_http_client_handle_t warm;
+static int64_t warm_t;
+static SemaphoreHandle_t warm_lock;
+static char warm_url[160];
+static const char *warm_token;
+#if CONFIG_EVO06_DEBUG
+bool webrtc_warm_dead; // debug: warm up on / instead, which Cloudflare answers and closes
+#endif
+static volatile bool warm_busy;
+static bool warm_used; // the last https_post went over a prewarmed connection
+
 int webrtc_init(void)
 {
+    if (!warm_lock)
+        warm_lock = xSemaphoreCreateMutex();
     if (fp_hex[0])
         return 0;
     if (psa_crypto_init() != PSA_SUCCESS)
@@ -264,43 +281,178 @@ bool webrtc_cert_failed(void)
     return cert_failed;
 }
 
-// HTTPS POST of the offer to the Worker, its certificate checked against the CA bundle; the token
-// names the robot. 15 s in all. Returns the HTTP status (the answer in out), or -1.
-static int https_post(const char *url, const char *token, const char *body, char *out, int size)
+// A connection to the Worker opened ahead of the tap (webrtc_prewarm): the TLS handshake, about
+// 1.8 s on this chip (its elliptic-curve maths is all software), is then done before the person
+// taps Talk. The next https_post uses it if it is younger than WARM_MAX_US, and frees it either
+// way, so a talk never holds it (internal RAM is shortest in a talk). warm_lock: a tap during the
+// handshake waits for it, as that is quicker than starting another.
+#define WARM_MAX_US (50 * 1000000LL)
+
+static esp_http_client_handle_t https_client(const char *url, esp_http_client_method_t method)
 {
-    cert_failed = false;
     esp_http_client_config_t c = {.url = url,
-                                  .method = HTTP_METHOD_POST,
+                                  .method = method,
                                   .timeout_ms = 15000,
                                   .crt_bundle_attach = esp_crt_bundle_attach,
                                   .disable_auto_redirect = true,
                                   .buffer_size = 1536,
                                   .buffer_size_tx = 1024};
-    esp_http_client_handle_t h = esp_http_client_init(&c);
-    if (!h)
-        return -1;
+    return esp_http_client_init(&c);
+}
+
+static void warm_task(void *arg)
+{
+    xSemaphoreTake(warm_lock, portMAX_DELAY);
+    if (warm && esp_timer_get_time() - warm_t > WARM_MAX_US / 2) {
+        esp_http_client_cleanup(warm); // old: make a new one
+        warm = NULL;
+    }
+    if (!warm) {
+        // A POST to the talk's path, with the token, that is not an SDP offer: the Worker answers
+        // 400 at once and calls no one; only the connection is wanted. (The zone lets only POSTs
+        // to the talk's path through; what Cloudflare refuses itself, it answers and closes.)
+        // The reply is read to the end, so the connection stays open for the real POST.
+        esp_http_client_handle_t h = https_client(warm_url, HTTP_METHOD_POST);
+        bool ok = false;
+        if (h) {
+            esp_http_client_set_header(h, "Content-Type", "application/sdp");
+            esp_http_client_set_header(h, "X-Robot-Token", warm_token);
+        }
+        if (h && esp_http_client_open(h, 1) == ESP_OK && esp_http_client_write(h, "-", 1) == 1 &&
+            esp_http_client_fetch_headers(h) >= 0) {
+            char sink[64];
+            while (esp_http_client_read(h, sink, sizeof sink) > 0) {
+            }
+            ok = esp_http_client_get_status_code(h) == 400;
+#if CONFIG_EVO06_DEBUG
+            ok |= webrtc_warm_dead;
+#endif
+        }
+        ESP_LOGI("webrtc", "prewarm: HTTP %d", h ? esp_http_client_get_status_code(h) : -1);
+        if (ok) {
+            warm = h;
+            warm_t = esp_timer_get_time();
+        } else if (h) {
+            esp_http_client_cleanup(h);
+        }
+    }
+    const int64_t mine = warm ? warm_t : 0;
+    xSemaphoreGive(warm_lock);
+    warm_busy = false;
+    if (mine) { // not used in time: close it, so it holds no RAM or socket while the robot idles
+        vTaskDelay(pdMS_TO_TICKS(WARM_MAX_US / 1000 + 1000));
+        xSemaphoreTake(warm_lock, portMAX_DELAY);
+        if (warm && warm_t == mine) {
+            esp_http_client_cleanup(warm);
+            warm = NULL;
+        }
+        xSemaphoreGive(warm_lock);
+    }
+    vTaskDeleteWithCaps(NULL);
+}
+
+void webrtc_prewarm(const char *url, const char *token)
+{
+    const char *host = strstr(url, "://");
+    if (!warm_lock || warm_busy || !host || strncmp(url, "https://", 8))
+        return;
+    const char *q = strchr(url, '?');
+    const int n = q ? (int)(q - url) : (int)strlen(url); // the URL without its query
+    if (n + 1 > (int)sizeof warm_url)
+        return;
+    memcpy(warm_url, url, n);
+    warm_url[n] = 0;
+#if CONFIG_EVO06_DEBUG
+    if (webrtc_warm_dead) {
+        const char *path = strchr(warm_url + 8, '/');
+        if (path)
+            strcpy((char *)path, "/");
+    }
+#endif
+    warm_token = token;
+    warm_busy = true;
+    // Its stack in PSRAM, as the talk's: it never writes the flash.
+    if (xTaskCreatePinnedToCoreWithCaps(warm_task, "warm", 16384, NULL, 4, NULL, 0,
+                                        MALLOC_CAP_SPIRAM) != pdPASS)
+        warm_busy = false;
+}
+
+// The POST on h. Returns the HTTP status (the answer in out), -2 if the request could not be
+// sent (a prewarmed connection the server has closed), or -1.
+static int post_on(esp_http_client_handle_t h, const char *token, const char *body, char *out,
+                   int size)
+{
     esp_http_client_set_header(h, "Content-Type", "application/sdp");
     esp_http_client_set_header(h, "X-Robot-Token", token);
     int len = strlen(body), n = 0, st = -1;
-    if (!cancel && esp_http_client_open(h, len) == ESP_OK &&
-        esp_http_client_write(h, body, len) == len) {
-        int hl = esp_http_client_fetch_headers(h);
-        if (hl >= 0 || esp_http_client_is_chunked_response(h)) {
-            st = esp_http_client_get_status_code(h);
-            int64_t end = esp_timer_get_time() + 15000000;
-            int r;
-            while (n < size - 1 && !cancel && esp_timer_get_time() < end &&
-                   (r = esp_http_client_read(h, out + n, size - 1 - n)) > 0)
-                n += r;
+    out[0] = 0;
+    if (cancel)
+        return -1;
+    if (esp_http_client_open(h, len) != ESP_OK || esp_http_client_write(h, body, len) != len)
+        return -2;
+    int hl = esp_http_client_fetch_headers(h);
+    if (hl >= 0 || esp_http_client_is_chunked_response(h)) {
+        st = esp_http_client_get_status_code(h);
+        int64_t end = esp_timer_get_time() + 15000000;
+        int r;
+        while (n < size - 1 && !cancel && esp_timer_get_time() < end &&
+               (r = esp_http_client_read(h, out + n, size - 1 - n)) > 0)
+            n += r;
+    }
+    out[n] = 0; // sent but no reply: not sent again, the Worker may have made a session
+    return st;
+}
+
+// HTTPS POST of the offer to the Worker, its certificate checked against the CA bundle; the token
+// names the robot. 15 s in all. Returns the HTTP status (the answer in out), or -1.
+static int https_post(const char *url, const char *token, const char *body, char *out, int size)
+{
+    cert_failed = false;
+    esp_http_client_handle_t h = NULL;
+    // A handshake going on holds warm_lock: wait for it (quicker than a new one), but give up at
+    // once on Cancel, and after 5 s.
+    bool locked = false;
+    for (int i = 0; warm_lock && !locked && !cancel && i < 50; i++)
+        locked = xSemaphoreTake(warm_lock, pdMS_TO_TICKS(100)) == pdTRUE;
+    if (locked) {
+        if (warm && esp_timer_get_time() - warm_t < WARM_MAX_US) {
+            h = warm;
+            warm = NULL;
+        }
+        xSemaphoreGive(warm_lock);
+    }
+    warm_used = h != NULL;
+    if (h && (esp_http_client_set_url(h, url) != ESP_OK ||
+              esp_http_client_set_method(h, HTTP_METHOD_POST) != ESP_OK)) {
+        esp_http_client_cleanup(h);
+        h = NULL;
+    }
+    int st = -2;
+    if (h) {
+        const int64_t t1 = esp_timer_get_time();
+        st = post_on(h, token, body, out, size);
+        ESP_LOGI("webrtc", "prewarmed connection: %d", st);
+        // The server closed it meanwhile (the write fails, or the reply ends at once): a new
+        // connection, as without one. Under 1 s with no reply, the Worker cannot have asked
+        // OpenAI for a session (that alone takes longer), so nothing is made twice.
+        if (st == -2 || (st < 0 && !cancel && esp_timer_get_time() - t1 < 1000000)) {
+            esp_http_client_cleanup(h);
+            h = NULL;
+            warm_used = false;
         }
     }
-    out[n] = 0;
+    if (!h) {
+        h = https_client(url, HTTP_METHOD_POST);
+        if (!h)
+            return -1;
+        st = post_on(h, token, body, out, size);
+    }
     int tls_code = 0, tls_flags = 0;
     esp_http_client_get_and_clear_last_tls_error(h, &tls_code, &tls_flags);
     cert_failed = tls_flags != 0 || tls_code == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED;
     esp_http_client_close(h);
     esp_http_client_cleanup(h);
-    return st;
+    return st < 0 ? -1 : st;
 }
 
 // The offer goes to url, https:// only (the Worker), and always with the token.
@@ -958,10 +1110,11 @@ static int connect_steps(const char *url, const char *token, char *why, int ws)
         goto fail;
     }
     mbedtls_platform_zeroize(km, sizeof km); // a plain memset may be optimized away
-    snprintf(why, ws, "peer %s:%d prep %d, https %d, ice %d, dtls %d ms, audio %s",
+    snprintf(why, ws, "peer %s:%d prep %d, https%s %d, ice %d, dtls %d ms, audio %s",
              inet_ntoa(peer.sin_addr), ntohs(peer.sin_port), (int)((tc_post - tc0) / 1000),
-             (int)((tc_answer - tc_post) / 1000), (int)((tc_ice - tc_answer) / 1000),
-             (int)((esp_timer_get_time() - t0) / 1000), ans.audio);
+             warm_used ? " (prewarmed)" : "", (int)((tc_answer - tc_post) / 1000),
+             (int)((tc_ice - tc_answer) / 1000), (int)((esp_timer_get_time() - t0) / 1000),
+             ans.audio);
     heap_caps_free(buf);
     buf = NULL;
     last_ok = esp_timer_get_time();
@@ -982,3 +1135,13 @@ fail:
     webrtc_close();
     return ret;
 }
+
+#if CONFIG_EVO06_DEBUG
+int webrtc_https_test(const char *url, const char *body, bool *prewarmed)
+{
+    static EXT_RAM_BSS_ATTR char out[256];
+    const int st = https_post(url, "", body, out, sizeof out);
+    *prewarmed = warm_used;
+    return st;
+}
+#endif
