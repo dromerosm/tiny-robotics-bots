@@ -28,6 +28,11 @@ CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
 # lwIP on core 0 with Wi-Fi: unpinned, its priority-18 task took core 1 from
 # the encoder for every packet sent.
 CONFIG_LWIP_TCPIP_TASK_AFFINITY_CPU0=y
+# Room for 32 datagrams on a UDP socket (default 6). Wi-Fi can stall 100-170 ms
+# and then hand over a burst; with 6, lwIP dropped the audio that did not fit
+# while the network task was busy (5 % of the incoming voice). The datagrams are
+# in Wi-Fi buffers already: only the queue grows, 32 pointers.
+CONFIG_LWIP_UDP_RECVMBOX_SIZE=32
 # 32 KB instruction cache (default 16): in a talk Wi-Fi, lwIP and mbedTLS run
 # from flash next to the encoder, and with 16 KB a P frame took 61-72 ms
 # instead of 46-51. Costs 16 KB of internal RAM.

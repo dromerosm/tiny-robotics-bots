@@ -24,9 +24,10 @@
 int voice_start(int aec); // 0 or -1 (no memory, or no Opus decoder); aec 0: no echo canceller
 void voice_stop(void);    // idempotent; never from two tasks at once
 void voice_rx(const uint8_t *ulaw, int n); // one RTP payload from the peer (see the rules above)
-void voice_rx_opus(const uint8_t *p,
-                   int n); // one Opus RTP payload from the peer (the network task)
-int voice_opus(void);      // 1 when the last voice that came was Opus, 0 PCMU
+// One Opus RTP payload from the peer (the network task). p NULL: n packets were lost, and the
+// decoder conceals up to PLC_MAX of them (packet loss concealment) so the voice has no hole.
+void voice_rx_opus(const uint8_t *p, int n);
+int voice_opus(void); // 1 when the last voice that came was Opus, 0 PCMU
 // 20 ms at 16 kHz (frames = 320): lr = the microphones interleaved, ref = amplifier output. Writes
 // frames / 2 u-law bytes to out and returns that count.
 int voice_tx(const int16_t *lr, const int16_t *ref, int frames, uint8_t *out);

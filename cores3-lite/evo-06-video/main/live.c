@@ -282,6 +282,12 @@ static void on_text(char *s, int n)
 
 static void on_audio(const uint8_t *p, int n, bool opus)
 {
+    if (!p) { // n packets lost: only Opus can conceal them
+        if (opus) {
+            audio_rx_opus(NULL, n);
+        }
+        return;
+    }
     if (opus) {
         audio_rx_opus(p, n);
     } else {
@@ -992,6 +998,9 @@ esp_err_t live_post(httpd_req_t *req)
                                                 MALLOC_CAP_SPIRAM) != pdPASS) {
                 tls_left = 0;
             }
+        }
+        if (httpd_query_key_value(query, "droprx", value, sizeof(value)) == ESP_OK) {
+            webrtc_drop_audio = atoi(value);
         }
         if (httpd_query_key_value(query, "ask", value, sizeof(value)) == ESP_OK &&
             state == LIVE_TALKING) {
