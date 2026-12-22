@@ -102,6 +102,7 @@ Anyone on the home network can reach the board, so:
 - **The bench tools are in the debug build only.** They need the token too.
 - `voice=` takes lowercase letters only, because it goes into the Worker's URL.
 - **The parsers that read the network have host tests.** `tests/host/test_srtp.c`, `test_sctp.c`, `test_stun.c` and `test_sdp.c` run on the computer and in CI, built with AddressSanitizer and UndefinedBehaviorSanitizer. They check known answers from the RFCs (RFC 3711 key derivation and keystream, libsrtp's reference packet, RFC 5769's STUN message). They also check tampering, sequence rollover, a fake SCTP peer, and about 700,000 random or mutated packets, each in a buffer of exactly its size. The first run found one bug: `srtp_protect` read the header extension's length before checking that the packet held it.
+- **Fuzzed, and checked against libSRTP.** `scripts/fuzz.sh` runs the same four parsers under libFuzzer (coverage-guided), with the sanitizers, and first checks our SRTP against libSRTP: 120,000 SRTP and 12,000 SRTCP packets from random keys and streams come out identical byte for byte. CI runs it for 30 s per parser on every change. A 5-minute run per parser (2026-12-22, clang 18) tried about 233 million inputs with no crash and no sanitizer report.
 
 Still open: updates are not signed, the flash is not encrypted, and the update token travels in plain HTTP on the home network.
 
@@ -162,5 +163,5 @@ The `WIFI_ENV` file needs `TALK_URL` and `TALK_TOKEN`, as in 04-talk. Over the a
 - Compare our echo canceller with esp-sr's (04-talk) in a real talk.
 - Cancel cannot cut the HTTPS call to the Worker (`esp_http_client`). The screen goes back to Home at once, but the next talk waits for the answer or the call's 15 s timeout.
 - Replace `certs/globalsign_root_ca.pem` before 2028-01-28.
-- Coverage-guided fuzzing (libFuzzer) of the same parsers. The host tests use fixed random seeds for now.
+- Fuzz the RTP and RTCP receive paths in `webrtc.c` too. They are still tied to lwIP and the session state, so only `srtp.c` below them is fuzzed.
 - A reorder buffer for incoming audio. A late packet is dropped today, as a lost one is.
