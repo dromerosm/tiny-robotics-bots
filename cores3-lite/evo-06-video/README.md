@@ -46,7 +46,7 @@ ESP-IDF's bundle code also ignores the result of the hash (`psa_hash_compute`), 
 ### Audio
 
 - **Up:** the left microphone and the echo reference (the amplifier's output, read by the ES7210 in the same frames) go through the echo canceller and the gain, then out as PCMU (G.711 u-law, 8 kHz), 160 bytes every 20 ms.
-- **Down:** the offer lists Opus (111) and PCMU (0). OpenAI answers `111 0` and sends Opus. An `opus` task (core 0, priority 6, 16 KB stack in PSRAM) decodes it to 16 kHz mono with `espressif/esp_audio_codec`. PCMU also works. Both go into a 16 kHz ring, and playback starts once 100 ms are buffered. The speaker sounds much better with Opus than with 8 kHz PCMU.
+- **Down:** the offer lists Opus (111) and PCMU (0). OpenAI answers `111 0` and sends Opus. An `opus` task (core 0, priority 6, 16 KB stack in PSRAM) decodes it to 16 kHz mono with `espressif/esp_audio_codec`. PCMU also works. Both go into a 16 kHz ring. Playback starts once 100 ms are buffered. Wi-Fi delivers in bursts, so each underrun raises that target by 20 ms, up to 200 ms, and 10 s without one lowers it by 10 ms. A buffer 100 ms over the target drops quiet blocks only, so the delay shrinks without cutting the voice. A gap in the sequence numbers is concealed by the decoder (PLC), up to 60 ms. The socket queues 32 datagrams, not lwIP's default 6: with 6, a burst after a Wi-Fi stall lost 5 % of the incoming voice. The speaker sounds much better with Opus than with 8 kHz PCMU.
 - We send PCMU, not Opus: encoding Opus took 72 % of a core in the first evo-06.
 
 ### Video
@@ -127,6 +127,7 @@ Only in the debug build (`CONFIG_EVO06_DEBUG`, set by `sdkconfig.debug`):
 | `GET /video` | Also the last events and the CPU per task since the talk went live |
 | `POST /video?test=cam\|encode\|off` | With no talk: the camera alone, or the camera and the encoder, with nothing sent |
 | `POST /video?ask=1` | In a talk: asks the model by text what the camera shows |
+| `POST /video?droprx=N` | Drops every Nth incoming audio packet, as if the network lost it, to test the concealment (0: none) |
 | `POST /video?tls=10` | 10 HTTPS POSTs to the Worker's `/`, with no token, as a talk's POST (over the warm connection if there is one): the certificate check alone, nothing reaches OpenAI. `GET /video` counts them and shows the last one's time, its size and whether it arrived whole |
 | `POST /video?warm=1\|2` | Opens the Worker's connection ahead, as when the screen wakes; 2 opens one Cloudflare has already closed, to test the fallback |
 | `POST /video?crypto=1\|2` | Runs the crypto self-test now and returns its result (2: from a task with its stack in PSRAM, as a talk's) |
@@ -162,7 +163,7 @@ The `WIFI_ENV` file needs `TALK_URL` and `TALK_TOKEN`, as in 04-talk. Over the a
 - Send the update token over HTTPS, not plain HTTP.
 - Measure the current asleep and awake on battery, with a meter on the battery.
 - Not yet checked on the board: the battery estimate on battery, the Check screen, the press highlight on buttons, and waking with the power key.
-- Opus FEC: the offer asks for `useinbandfec=1`, but the decoder never uses it to fill a lost packet.
+- Opus FEC: the offer asks for `useinbandfec=1`, but Espressif's decoder (`esp_audio_codec`) has no call to decode it. A lost packet is concealed instead (PLC), up to 60 ms in a row.
 - Compare our echo canceller with esp-sr's (04-talk) in a real talk.
 - Cancel cannot cut the HTTPS call to the Worker once it is sent (`esp_http_client`). The screen goes back to Home at once, but the next talk waits for the answer or the call's 15 s timeout.
 - Replace `certs/globalsign_root_ca.pem` before 2028-01-28.

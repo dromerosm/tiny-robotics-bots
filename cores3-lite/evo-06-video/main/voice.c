@@ -11,12 +11,18 @@
 #include <string.h>
 
 #define RING 16384 // their voice, 16 kHz samples: about 1 s (a power of two)
-#define START                                                                                      \
-    1600             // 100 ms buffered before playing starts (or restarts after an underrun):
-                     // Opus decoding stalls now and then while the encoder loads the PSRAM
-#define HIGH    4800 // over 300 ms buffered (peer clock faster, or a burst): skip back to START
+// Playback buffer. Wi-Fi delivers in bursts: a stall of 100 ms or more, then the packets it held.
+// The target grows by a block at each underrun (up to TGT_MAX) and comes back by half a block after
+// 10 s without one. Over the target by DRAIN, quiet blocks are skipped (no voice is cut); a jump
+// back to the target is kept for a buffer over CUT.
+#define START   1600 // 100 ms buffered before playing starts: the target at the start of a talk
+#define TGT_MAX 3200 // 200 ms
+#define DRAIN   1600 // 100 ms over the target: skip quiet blocks
+#define CUT     8000 // 500 ms buffered: jump back to the target (peer clock far off)
+#define QUIET   300  // a block whose peak is below this is silence
 #define PKTS    16   // Opus packets waiting for the decoder (320 ms at 20 ms each)
 #define PKT_MAX 600  // the largest Opus packet kept (a 20 ms voice packet is 40 to 160 bytes)
+#define PLC_MAX 3    // lost packets concealed in one gap (60 ms); a longer gap empties the buffer
 #define PCM_MAX 960  // 60 ms at 16 kHz: the longest frame the decoder may give
 #define BLK     320  // 20 ms at 16 kHz: what voice_tx and the player handle at once
 #define L       128  // echo canceller taps at 16 kHz: 8 ms (the path measured is about 2 ms)
@@ -60,7 +66,7 @@ static volatile int play_stack = -1,
 // Opus: the network task queues the packets, the opus task (core 0, priority 6 like the audio task,
 // below the playback's 7) decodes them.
 static struct pkt {
-    uint16_t n;
+    uint16_t n; // 0: a lost packet, to conceal
     uint8_t b[PKT_MAX];
 } *pkts;             // PSRAM
 static int16_t *pcm; // the decoder's output, PSRAM
@@ -87,7 +93,8 @@ static int xp, better, aec_mode;
 static float leak = 1, g_s = 1, agc = AGC_START, a_out = AGC_START, env;
 static int blocks; // since voice_start: the first half second (codec settling) is not learned
 static struct {
-    int played, under, drops, skips, blocks, us, dec_n, dec_us, dec_max, dec_err;
+    int played, under, drops, skips, cuts, tgt, blocks, us, dec_n, dec_us, dec_max, dec_err, plc,
+        plc_ms;
     float pd, pe, g;
 } vs;
 
@@ -108,25 +115,48 @@ static float dot(const float *a, const float *b)
     return (s0 + s1) + (s2 + s3);
 }
 
+static int quiet(uint32_t r)
+{
+    for (int k = 0; k < BLK; k++) {
+        const int v = ring[(r + k) & (RING - 1)];
+        if (v > QUIET || v < -QUIET)
+            return 0;
+    }
+    return 1;
+}
+
 static void play_task(void *arg)
 {
-    int playing = 0;
+    int playing = 0, calm = 0;
+    uint32_t target = START;
     for (unsigned n = 0; run; n++) {
         const uint32_t w = wr;
         __atomic_thread_fence(__ATOMIC_ACQUIRE); // the samples before w are written
         uint32_t r = rd;
-        const uint32_t have = w - r;
-        if (!playing && have >= START)
+        uint32_t have = w - r;
+        if (!playing && have >= target)
             playing = 1;
         if (playing && have < BLK) {
             playing = 0;
             vs.under++;
+            calm = 0;
+            if (target < TGT_MAX)
+                target += BLK;
+        } else if (++calm >= 500) { // 10 s without an underrun
+            calm = 0;
+            if (target > START)
+                target -= BLK / 2;
         }
-        if (playing && have > HIGH) {
-            r = w - START;
+        vs.tgt = target;
+        if (playing && have > CUT) {
+            r = w - target;
+            vs.cuts++;
+        } else if (playing && have > target + DRAIN && quiet(r)) {
+            r += BLK; // a block of silence left out: the delay shrinks by 20 ms
             vs.skips++;
         }
-        if (playing) {
+        have = w - r;
+        if (playing && have >= BLK) {
             const uint32_t i = r & (RING - 1), k = RING - i < BLK ? RING - i : BLK;
             memcpy(m->out, ring + i, k * sizeof *ring);
             memcpy(m->out + k, ring, (BLK - k) * sizeof *ring);
@@ -196,18 +226,28 @@ void voice_rx(const uint8_t *u, int n)
 void voice_rx_opus(const uint8_t *p, int n)
 {
     struct pkt *q = pkts;
-    if (!q || !dec || n <= 0 || n > PKT_MAX) {
-        vs.dec_err++;
-        return;
+    if (!p) { // n lost: a marker for each one concealed
+        if (!q || !dec)
+            return;
+        for (int i = 0; i < n && i < PLC_MAX && pk_wr - pk_rd < PKTS; i++) {
+            q[pk_wr % PKTS].n = 0;
+            __atomic_thread_fence(__ATOMIC_RELEASE); // the marker before the index
+            pk_wr++;
+        }
+    } else {
+        if (!q || !dec || n <= 0 || n > PKT_MAX) {
+            vs.dec_err++;
+            return;
+        }
+        if (pk_wr - pk_rd >= PKTS) {
+            vs.drops++;
+            return;
+        }
+        struct pkt *s = &q[pk_wr % PKTS];
+        memcpy(s->b, p, n);
+        s->n = n;
+        pk_wr++;
     }
-    if (pk_wr - pk_rd >= PKTS) {
-        vs.drops++;
-        return;
-    }
-    struct pkt *s = &q[pk_wr % PKTS];
-    memcpy(s->b, p, n);
-    s->n = n;
-    pk_wr++;
     TaskHandle_t t = decoder;
     if (t)
         xTaskNotifyGive(t);
@@ -220,13 +260,22 @@ int voice_opus(void)
 
 static void opus_task(void *arg)
 {
+    int last = 0; // samples in the last frame decoded: a concealed one is made as long
     for (unsigned n = 0; dec_run; n++) {
         if (n % 50 == 0)
             dec_stack = (int)uxTaskGetStackHighWaterMark(NULL); // every 1 to 5 s
         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(100));
         while (dec_run && pk_rd != pk_wr) {
             struct pkt *s = &pkts[pk_rd % PKTS];
-            esp_audio_dec_in_raw_t raw = {.buffer = s->b, .len = s->n};
+            const int lost = s->n == 0;
+            if (lost && !last) { // nothing to continue from yet
+                pk_rd++;
+                continue;
+            }
+            esp_audio_dec_in_raw_t raw = {.buffer = s->b,
+                                          .len = s->n,
+                                          .frame_recover = lost ? ESP_AUDIO_DEC_RECOVERY_PLC
+                                                                : ESP_AUDIO_DEC_RECOVERY_NONE};
             esp_audio_dec_out_frame_t fr = {.buffer = (uint8_t *)pcm, .len = PCM_MAX * sizeof *pcm};
             esp_audio_dec_info_t info;
             const int64_t t0 = esp_timer_get_time();
@@ -237,12 +286,21 @@ static void opus_task(void *arg)
                 vs.dec_err++;
                 continue;
             }
-            vs.dec_n++;
-            vs.dec_us += us;
-            if (us > vs.dec_max)
-                vs.dec_max = us;
+            int got = fr.decoded_size / sizeof *pcm;
+            if (lost) {
+                vs.plc++;
+                vs.plc_ms = got / 16; // as the decoder made it, before the cut below
+                if (got > last)
+                    got = last;
+            } else {
+                last = got;
+                vs.dec_n++;
+                vs.dec_us += us;
+                if (us > vs.dec_max)
+                    vs.dec_max = us;
+            }
             opus_in = 1;
-            ring_put(pcm, fr.decoded_size / sizeof *pcm);
+            ring_put(pcm, got);
         }
     }
     dec_stack = (int)uxTaskGetStackHighWaterMark(NULL);
@@ -367,13 +425,14 @@ void voice_stats(char *line, int size)
 {
     float erle = vs.pe > 0 && vs.pd > 0 ? 10 * log10f(vs.pd / vs.pe) : 0;
     int n = vs.blocks ? vs.blocks : 1;
-    snprintf(
-        line, size,
-        "spk=%d out=%d under=%d drop=%d skip=%d buf=%dms aec=%.1fdB g=%.2f agc=%.1fdB aec_us=%d "
-        "rx=%s opus=%d dec_us=%d dec_max=%d dec_err=%d dec_stack=%d",
-        vs.played, codec_out_level(), vs.under, vs.drops, vs.skips, (int)((wr - rd) / 16), erle,
-        vs.g / n, 20 * log10f(agc), vs.us / n, opus_in ? "opus" : "pcmu", vs.dec_n,
-        vs.dec_n ? vs.dec_us / vs.dec_n : 0, vs.dec_max, vs.dec_err, dec_stack);
+    snprintf(line, size,
+             "spk=%d out=%d under=%d drop=%d skip=%d cut=%d target=%dms buf=%dms aec=%.1fdB g=%.2f "
+             "agc=%.1fdB aec_us=%d "
+             "rx=%s opus=%d dec_us=%d dec_max=%d dec_err=%d dec_stack=%d plc=%d (%d ms)",
+             vs.played, codec_out_level(), vs.under, vs.drops, vs.skips, vs.cuts, vs.tgt / 16,
+             (int)((wr - rd) / 16), erle, vs.g / n, 20 * log10f(agc), vs.us / n,
+             opus_in ? "opus" : "pcmu", vs.dec_n, vs.dec_n ? vs.dec_us / vs.dec_n : 0, vs.dec_max,
+             vs.dec_err, dec_stack, vs.plc, vs.plc_ms);
     memset(&vs, 0, sizeof vs);
 }
 
