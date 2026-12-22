@@ -9,6 +9,22 @@
 
 // ---- Variables ----
 
+// Appends to b (size bytes, n used). n never passes size - 1, so the next append stays inside b
+// and b stays a string: what does not fit is cut.
+__attribute__((format(printf, 4, 5))) static size_t addf(char *b, size_t n, size_t size,
+                                                         const char *f, ...)
+{
+    if (n >= size)
+        return size ? size - 1 : 0;
+    va_list a;
+    va_start(a, f);
+    const int r = vsnprintf(b + n, size - n, f, a);
+    va_end(a);
+    if (r < 0)
+        return n;
+    return (size_t)r < size - n ? n + (size_t)r : size - 1;
+}
+
 typedef struct {
     const char *name;
     volatile float *f; // one of the two is set
@@ -163,10 +179,10 @@ void mon_say(const char *fmt, ...)
 static void write_vars(char *buf, size_t size, const char *open, const char *quote, const char *mid,
                        const char *sep, const char *close)
 {
-    size_t at = snprintf(buf, size, "%s", open);
+    size_t at = addf(buf, 0, size, "%s", open);
     for (int k = 0; k < var_count && at < size; k++) {
-        at += snprintf(buf + at, size - at, "%s%s%s%s%s%.5g", k ? sep : "", quote, vars[k].name,
-                       quote, mid, var_get(&vars[k]));
+        at = addf(buf, at, size, "%s%s%s%s%s%.5g", k ? sep : "", quote, vars[k].name, quote, mid,
+                  var_get(&vars[k]));
     }
     if (at < size) {
         snprintf(buf + at, size - at, "%s", close);
@@ -294,23 +310,24 @@ void mon_rec_send(void)
     if (seen != takes) {
         seen = takes;
         open = true;
-        at =
-            snprintf(out, sizeof(out), "rec_start %d samples\nrec,t_ms,%s\n", (int)taking, columns);
+        at = addf(out, 0, sizeof(out), "rec_start %d samples\nrec,t_ms,%s\n", (int)taking, columns);
     }
     // Up to 16 samples per call: at 50 calls a second that is 800 a second,
     // four times what a 200 Hz loop makes.
     for (int k = 0; k < 16 && tail != head && at < sizeof(out) - 180; k++) {
         const sample_t *s = &ring[tail];
-        at += snprintf(out + at, sizeof(out) - at, "rec,%lu", (unsigned long)s->t_ms);
+        at = addf(out, at, sizeof(out), "rec,%lu", (unsigned long)s->t_ms);
         for (int c = 0; c < cols; c++) {
-            at += snprintf(out + at, sizeof(out) - at, ",%.5g", s->v[c]);
+            at = addf(out, at, sizeof(out), ",%.5g", s->v[c]);
         }
-        out[at++] = '\n';
+        if (at < sizeof(out) - 1) {
+            out[at++] = '\n';
+        }
         tail = (tail + 1) & (RING - 1);
     }
     if (open && !mon_rec_active() && tail == head && at < sizeof(out) - 40) {
         open = false;
-        at += snprintf(out + at, sizeof(out) - at, "rec_end lost %lu\n", (unsigned long)lost);
+        at = addf(out, at, sizeof(out), "rec_end lost %lu\n", (unsigned long)lost);
     }
     if (at > 0) {
         out[at] = 0;

@@ -120,8 +120,7 @@ static esp_err_t state_get(httpd_req_t *req)
         "\"state\":\"%s\"},\"distance\":{\"ok\":%s,\"mm\":%d},\"key\":{\"short\":%d,\"long\":%d},"
         "\"touch\":{\"x\":%d,\"y\":%d,\"count\":%d,\"age_ms\":%d},\"backlight\":%d,\"port5v\":%s,"
         "\"energy\":{\"screen\":%s,\"cam\":%s,\"audio\":%s,\"port\":%s,\"low\":%s},"
-        "\"wifi\":{\"ssid\":%s,\"rssi\":%d,\"ip\":\"%s\",\"host\":\"" CONFIG_TR_OTA_HOSTNAME
-        ".local\"},"
+        "\"wifi\":{\"ssid\":%s,\"rssi\":%d,\"ip\":\"%s\",\"host\":\"%s.local\"},"
         "\"system\":{\"version\":\"%s\",\"built\":\"%s %s\",\"slot\":\"%s\",\"state\":\"%s\","
         "\"restart\":\"%s\",\"uptime_s\":%lld,\"heap\":%u,\"internal\":%u},\"sensors\":%s}",
         power ? "true" : "false", p.battery ? "true" : "false", p.percent, p.millivolts,
@@ -129,8 +128,8 @@ static esp_err_t state_get(httpd_req_t *req)
         short_presses, long_presses, tx, ty, touches, touch_ms, test_brightness(),
         port5v ? "true" : "false", pw.screen ? "true" : "false", pw.cam ? "true" : "false",
         pw.audio ? "true" : "false", pw.port ? "true" : "false", pw.low ? "true" : "false",
-        ssid[0] ? ssid : "[\"\"]", rssi, ip, app->version, app->date, app->time,
-        esp_ota_get_running_partition()->label, tr_ota_state(), tr_ota_last_restart(),
+        ssid[0] ? ssid : "[\"\"]", rssi, ip, CONFIG_TR_OTA_HOSTNAME, app->version, app->date,
+        app->time, esp_ota_get_running_partition()->label, tr_ota_state(), tr_ota_last_restart(),
         esp_timer_get_time() / 1000000, (unsigned)esp_get_free_heap_size(),
         (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), lines);
     if (n < 0 || n >= (int)sizeof(json)) {

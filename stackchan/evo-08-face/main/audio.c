@@ -275,7 +275,7 @@ esp_err_t audio_frame(void)
             v += mic1[i * DECIM + j] + mic2[i * DECIM + j];
         }
         v /= 2 * DECIM;
-        sum += v * v;
+        sum += (double)v * v;
         re[i] = v * window[i];
         im[i] = 0;
     }

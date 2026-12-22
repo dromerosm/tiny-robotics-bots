@@ -21,6 +21,23 @@
 #include "esp_partition.h"
 #include "img_converters.h"
 #include "tr_ota.h"
+#include <stdarg.h>
+
+// Appends to b (size bytes, n used). n never passes size - 1, so the next append stays inside b
+// and b stays a string: what does not fit is cut.
+__attribute__((format(printf, 4, 5))) static size_t addf(char *b, size_t n, size_t size,
+                                                         const char *f, ...)
+{
+    if (n >= size)
+        return size ? size - 1 : 0;
+    va_list a;
+    va_start(a, f);
+    const int r = vsnprintf(b + n, size - n, f, a);
+    va_end(a);
+    if (r < 0)
+        return n;
+    return (size_t)r < size - n ? n + (size_t)r : size - 1;
+}
 
 static const char *TAG = "photos";
 #define SLOT 0x26000
@@ -89,11 +106,9 @@ static esp_err_t list_get(httpd_req_t *req)
     char text[200];
     int at = 0;
     for (int i = 0; i < PHOTOS_MAX; i++) {
-        at += snprintf(text + at, sizeof(text) - at, "photo %d: %s\n", i,
-                       photos_get(i) ? "yes" : "empty");
+        at = addf(text, at, sizeof(text), "photo %d: %s\n", i, photos_get(i) ? "yes" : "empty");
     }
-    at += snprintf(text + at, sizeof(text) - at, "booth picture: %s\n",
-                   have_shot ? "/photo.jpg" : "none yet");
+    at = addf(text, at, sizeof(text), "booth picture: %s\n", have_shot ? "/photo.jpg" : "none yet");
     httpd_resp_set_type(req, "text/plain");
     return httpd_resp_send(req, text, at);
 }

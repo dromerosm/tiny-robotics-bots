@@ -70,6 +70,23 @@
 #include "sdkconfig.h"
 #include "tr_board.h"
 #include "tr_ota.h"
+#include <stdarg.h>
+
+// Appends to b (size bytes, n used). n never passes size - 1, so the next append stays inside b
+// and b stays a string: what does not fit is cut.
+__attribute__((format(printf, 4, 5))) static size_t addf(char *b, size_t n, size_t size,
+                                                         const char *f, ...)
+{
+    if (n >= size)
+        return size ? size - 1 : 0;
+    va_list a;
+    va_start(a, f);
+    const int r = vsnprintf(b + n, size - n, f, a);
+    va_end(a);
+    if (r < 0)
+        return n;
+    return (size_t)r < size - n ? n + (size_t)r : size - 1;
+}
 
 static const char *TAG = "talk";
 
@@ -832,8 +849,8 @@ esp_err_t talk_get(httpd_req_t *req)
 {
     static char text[1024];
     static const char *names[] = {"off", "opening", "open", "closing"};
-    int n = snprintf(
-        text, sizeof(text),
+    int n = addf(
+        text, 0, sizeof(text),
         "talk: %s%s%s\nreference delay %d samples, sending %s\n"
         "levels (rms, last second): in %.0f %.0f %.0f %.0f, played %.0f, cleaned %.0f\n"
         "answers %d, handed to gpt-6-luna %d, messages sent %d, voice pieces %d, AEC overruns %d, "
@@ -853,14 +870,14 @@ esp_err_t talk_get(httpd_req_t *req)
         (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024,
         aec_want ? "at work" : "resting (no talk)");
     if (env_n > 0 && test == TEST_NONE) {
-        n += snprintf(text + n, sizeof(text) - n, "last test: onset delay per input (samples):");
+        n = addf(text, n, sizeof(text), "last test: onset delay per input (samples):");
         for (int l = 0; l < 4; l++) {
-            n += snprintf(text + n, sizeof(text) - n, " %d",
-                          t_onset[l] >= 0 && t_play_onset >= 0 ? t_onset[l] - t_play_onset : -1);
+            n = addf(text, n, sizeof(text), " %d",
+                     t_onset[l] >= 0 && t_play_onset >= 0 ? t_onset[l] - t_play_onset : -1);
         }
-        n += snprintf(text + n, sizeof(text) - n, "\n");
+        n = addf(text, n, sizeof(text), "\n");
         if (env_out_n > (2 * RATE) / frame) {
-            n += snprintf(text + n, sizeof(text) - n, "echo removed: %.1f dB\n", echo_removed());
+            n = addf(text, n, sizeof(text), "echo removed: %.1f dB\n", echo_removed());
         }
     }
     httpd_resp_sendstr_chunk(req, text);
@@ -872,7 +889,7 @@ esp_err_t talk_get(httpd_req_t *req)
             const int m = k ? env_out_n : env_n;
             n = 0;
             for (int i = 0; i < m && n < (int)sizeof(text) - 8; i += 2) {
-                n += snprintf(text + n, sizeof(text) - n, "%u ", e[i]);
+                n = addf(text, n, sizeof(text), "%u ", e[i]);
             }
             snprintf(text + n, sizeof(text) - n, "\n");
             httpd_resp_sendstr_chunk(req, text);

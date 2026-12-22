@@ -24,9 +24,26 @@
 #include "test.h"
 #include "tr_board.h"
 #include "tr_ota.h"
+#include <stdarg.h>
 
 #define RATE  16000 // tr_board: keep the microphones at 16 kHz or less
 #define CHUNK 256   // frames per read or write
+
+// Appends to b (size bytes, n used). n never passes size - 1, so the next append stays inside b
+// and b stays a string: what does not fit is cut.
+__attribute__((format(printf, 4, 5))) static size_t addf(char *b, size_t n, size_t size,
+                                                         const char *f, ...)
+{
+    if (n >= size)
+        return size ? size - 1 : 0;
+    va_list a;
+    va_start(a, f);
+    const int r = vsnprintf(b + n, size - n, f, a);
+    va_end(a);
+    if (r < 0)
+        return n;
+    return (size_t)r < size - n ? n + (size_t)r : size - 1;
+}
 
 static const char *TAG = "test";
 static SemaphoreHandle_t audio_lock;
@@ -195,8 +212,8 @@ static esp_err_t mic_get(httpd_req_t *req)
     char text[256];
     int at = 0;
     for (int c = 0; c < TR_AUDIO_INPUTS; c++) {
-        at += snprintf(text + at, sizeof(text) - at, "input %d: %.1f dBFS, peak %d\n", c + 1,
-                       dbfs(l.sum2[c], l.n), l.peak[c]);
+        at = addf(text, at, sizeof(text), "input %d: %.1f dBFS, peak %d\n", c + 1,
+                  dbfs(l.sum2[c], l.n), l.peak[c]);
     }
     httpd_resp_set_type(req, "text/plain");
     return httpd_resp_send(req, text, at);
@@ -357,13 +374,13 @@ static esp_err_t tone_post(httpd_req_t *req)
         return ESP_OK;
     }
     char text[320];
-    int at = snprintf(text, sizeof(text), "tone %d Hz, %d ms, volume %d\n", hz, ms, vol);
+    int at = addf(text, 0, sizeof(text), "tone %d Hz, %d ms, volume %d\n", hz, ms, vol);
     for (int c = 0; c < TR_AUDIO_INPUTS; c++) {
         const double a = loud.n ? loud.power[c] / (loud.n / CHUNK) : 0;
         const double b = quiet.n ? quiet.power[c] / (quiet.n / CHUNK) : 0;
         const float rise = (a > 0 && b > 0) ? 10.0f * log10f((float)(a / b)) : 0;
-        at += snprintf(text + at, sizeof(text) - at, "input %d: tone %+.1f dB over silence%s\n",
-                       c + 1, rise, rise > 20 ? " (heard)" : "");
+        at = addf(text, at, sizeof(text), "input %d: tone %+.1f dB over silence%s\n", c + 1, rise,
+                  rise > 20 ? " (heard)" : "");
     }
     httpd_resp_set_type(req, "text/plain");
     return httpd_resp_send(req, text, at);
