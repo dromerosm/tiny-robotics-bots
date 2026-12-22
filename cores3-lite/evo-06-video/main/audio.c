@@ -252,12 +252,16 @@ void audio_aec(int mode)
 
 void audio_stats(char *text, size_t size)
 {
-    char v[160] = "";
+    char v[320] = ""; // voice_stats' line is about 230 characters
+    int stack = -1;
     if (talking) {
         voice_stats(v, sizeof(v));
+        TaskHandle_t t = task;
+        stack = t ? (int)uxTaskGetStackHighWaterMark(t) : -1;
     }
-    snprintf(
-        text, size,
-        "audio: %s, volume %d %%, echo canceller %d, blocks %d, late %d, playback stack %d; %s\n",
-        talking ? "on (talk)" : "off", volume, aec_mode, blocks, late, voice_stack_free(), v);
+    snprintf(text, size,
+             "audio: %s, volume %d %%, echo canceller %d, blocks %d, late %d, playback stack %d, "
+             "audio stack %d; %s\n",
+             talking ? "on (talk)" : "off", volume, aec_mode, blocks, late, voice_stack_free(),
+             stack, v);
 }

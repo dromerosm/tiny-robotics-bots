@@ -758,6 +758,15 @@ static int ms_since(int64_t t)
     return t && t_tap ? (int)((t - t_tap) / 1000) : -1;
 }
 
+// One piece of a chunked reply. An empty chunk would end the reply (HTTP chunked encoding), so an
+// empty string sends nothing.
+static void send_text(httpd_req_t *req, const char *s)
+{
+    if (s && s[0]) {
+        httpd_resp_sendstr_chunk(req, s);
+    }
+}
+
 #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
 // The CPU per task since the talk went live (debug build): a snapshot of the
 // run-time counters at session.started, and the difference at GET /video.
@@ -782,7 +791,7 @@ static void cpu_text(httpd_req_t *req)
     TaskStatus_t *now = heap_caps_calloc(CPU_TASKS, sizeof(TaskStatus_t), MALLOC_CAP_SPIRAM);
     if (!now || !cpu_then || !cpu_then_n) {
         free(now);
-        httpd_resp_sendstr_chunk(req, "CPU per task: no talk yet\n");
+        send_text(req, "CPU per task: no talk yet\n");
         return;
     }
     configRUN_TIME_COUNTER_TYPE total;
@@ -791,7 +800,7 @@ static void cpu_text(httpd_req_t *req)
     char line[80];
     snprintf(line, sizeof(line), "CPU per task (%% of one core) in the last %llu s:\n",
              (unsigned long long)(span / 1000000));
-    httpd_resp_sendstr_chunk(req, line);
+    send_text(req, line);
     for (UBaseType_t i = 0; i < n && span; i++) {
         uint64_t before = 0;
         for (UBaseType_t k = 0; k < cpu_then_n; k++) {
@@ -804,7 +813,7 @@ static void cpu_text(httpd_req_t *req)
         snprintf(line, sizeof(line), "  %-12s %5.1f %% (core %d)\n", now[i].pcTaskName,
                  100.0 * (double)used / (double)span,
                  now[i].xCoreID == tskNO_AFFINITY ? -1 : (int)now[i].xCoreID);
-        httpd_resp_sendstr_chunk(req, line);
+        send_text(req, line);
     }
     free(now);
 }
@@ -828,55 +837,55 @@ esp_err_t live_get(httpd_req_t *req)
              ms_since(t_connected), ms_since(t_live), connect_rc, connect_why, audio_tx, audio_rx_n,
              webrtc_channel_open() ? "open" : "closed", dc_msgs, delegations, event_types);
     httpd_resp_set_type(req, "text/plain; charset=utf-8");
-    httpd_resp_sendstr_chunk(req, text);
+    send_text(req, text);
     if (connected) {
-        httpd_resp_sendstr_chunk(req, "webrtc: ");
+        send_text(req, "webrtc: ");
         webrtc_stats(text, sizeof(text));
-        httpd_resp_sendstr_chunk(req, text);
-        httpd_resp_sendstr_chunk(req, "\n");
+        send_text(req, text);
+        send_text(req, "\n");
     }
     audio_stats(text, sizeof(text));
-    httpd_resp_sendstr_chunk(req, text);
+    send_text(req, text);
     video_stats(text, sizeof(text));
-    httpd_resp_sendstr_chunk(req, text);
+    send_text(req, text);
     {
         char sl[80];
         tr_sleep_status(sl, sizeof(sl));
-        httpd_resp_sendstr_chunk(req, sl);
+        send_text(req, sl);
     }
     int light, near;
     if (tr_light_read(&light, &near) == ESP_OK) {
         char l[64];
         snprintf(l, sizeof(l), "light: %d (raw), proximity %d\n", light, near);
-        httpd_resp_sendstr_chunk(req, l);
+        send_text(req, l);
     }
     { // the talk so far, its last 600 bytes, as "you:" and "bot:" lines
         static EXT_RAM_BSS_ATTR char t[601];
         unsigned v;
         live_talk_copy(t, sizeof(t), &v);
-        httpd_resp_sendstr_chunk(req, "talk:");
+        send_text(req, "talk:");
         for (char *p = t; *p; p++) {
             if (*p == '\x01' || *p == '\x02') {
-                httpd_resp_sendstr_chunk(req, *p == '\x01' ? "\n  you: " : "\n  bot: ");
+                send_text(req, *p == '\x01' ? "\n  you: " : "\n  bot: ");
             } else {
                 httpd_resp_send_chunk(req, p, 1);
             }
         }
-        httpd_resp_sendstr_chunk(req, "\n");
+        send_text(req, "\n");
     }
 #if CONFIG_EVO06_DEBUG
     {
         char tls_line[80];
         snprintf(tls_line, sizeof(tls_line), "tls test: %d ok, %d failed, %d to go\n", tls_ok,
                  tls_fail, tls_left);
-        httpd_resp_sendstr_chunk(req, tls_line);
+        send_text(req, tls_line);
     }
-    httpd_resp_sendstr_chunk(req, "last input transcript event: ");
-    httpd_resp_sendstr_chunk(req, last_heard_event);
-    httpd_resp_sendstr_chunk(req, "\n");
-    httpd_resp_sendstr_chunk(req, "last event: ");
-    httpd_resp_sendstr_chunk(req, last_event);
-    httpd_resp_sendstr_chunk(req, "\n");
+    send_text(req, "last input transcript event: ");
+    send_text(req, last_heard_event);
+    send_text(req, "\n");
+    send_text(req, "last event: ");
+    send_text(req, last_event);
+    send_text(req, "\n");
 #endif
     snprintf(text, sizeof(text),
              "internal RAM: free %u KB, lowest %u KB, biggest block %u KB; PSRAM free %u KB\n",
@@ -884,19 +893,19 @@ esp_err_t live_get(httpd_req_t *req)
              (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024,
              (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024,
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024);
-    httpd_resp_sendstr_chunk(req, text);
+    send_text(req, text);
     snprintf(text, sizeof(text), "stack left (bytes): talk %u, network %d\n",
              talk_task_h ? (unsigned)uxTaskGetStackHighWaterMark(talk_task_h) : 0u,
              webrtc_stack_free());
-    httpd_resp_sendstr_chunk(req, text);
+    send_text(req, text);
     crash_text(text, sizeof(text));
     if (text[0]) {
-        httpd_resp_sendstr_chunk(req, text);
-        httpd_resp_sendstr_chunk(req, "\n");
+        send_text(req, text);
+        send_text(req, "\n");
     }
-    httpd_resp_sendstr_chunk(req, "internal RAM free after each boot step (KB): ");
-    httpd_resp_sendstr_chunk(req, boot_marks);
-    httpd_resp_sendstr_chunk(req, "\n");
+    send_text(req, "internal RAM free after each boot step (KB): ");
+    send_text(req, boot_marks);
+    send_text(req, "\n");
 #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
     cpu_text(req);
 #endif
