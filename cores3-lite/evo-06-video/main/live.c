@@ -366,7 +366,7 @@ static void tls_task(void *arg)
     strcat(url, "/");
     static EXT_RAM_BSS_ATTR char body[1500];
     memset(body, 'v', sizeof(body) - 1);
-    while (tls_left > 0) {
+    for (;;) {
         // webrtc.c's https_post(), to / with no token. It takes a
         // prewarmed connection (POST /video?warm=1) as a talk would.
         bool warm = false;
@@ -380,8 +380,12 @@ static void tls_task(void *arg)
         } else {
             tls_fail++;
         }
-        tls_left--;
         tr_sleep_activity();
+        // Ends when its own count runs out, without reading tls_left again: a new test may have
+        // set it meanwhile, and that one has its own task.
+        if (__atomic_sub_fetch(&tls_left, 1, __ATOMIC_ACQ_REL) <= 0) {
+            break;
+        }
     }
     vTaskDeleteWithCaps(NULL);
 }

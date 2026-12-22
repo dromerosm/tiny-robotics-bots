@@ -105,9 +105,11 @@ jobs:
         env:
           BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event_name == 'push' && github.event.before || '' }}
         run: |
-          paths='^(cores3-lite/evo-06-video/main/(srtp|sctp|stun|sdp)\.[ch]|tests/(host|fuzz)/|scripts/(fuzz|test-host)\.sh|\.github/workflows/ci\.yml)'
+          paths='^(cores3-lite/evo-06-video/main/(srtp|sctp|stun|sdp)\.[ch]|tests/fuzz/.+|tests/host/(test_(srtp|sctp|stun|sdp)\.c|shim/.+)|scripts/(fuzz|test-host)\.sh|\.github/workflows/ci\.yml)$'
+          # Run when in doubt: no base, an unknown one, or a diff that fails.
           if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null ||
-             git diff --name-only "$BASE" HEAD | grep -Eq "$paths"; then
+             ! changed=$(git diff --no-renames --name-only "$BASE" HEAD) ||
+             printf '%s\n' "$changed" | grep -Eq "$paths"; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"

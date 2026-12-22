@@ -124,7 +124,7 @@ static const char *warm_token;
 #if CONFIG_EVO06_DEBUG
 bool webrtc_warm_dead; // debug: warm up on / instead, which Cloudflare answers and closes
 #endif
-static volatile bool warm_busy;
+static bool warm_busy; // a warm_task is opening a connection; set and cleared with __atomic
 static TaskHandle_t warm_waiter; // the task that closes the warm connection if no talk takes it
 static bool warm_used;           // the last https_post went over a prewarmed connection
 
@@ -352,30 +352,33 @@ static void warm_task(void *arg)
         }
     }
     xSemaphoreGive(warm_lock);
-    warm_busy = false;
+    __atomic_store_n(&warm_busy, false, __ATOMIC_RELEASE);
     if (mine) {
         // Wait until a talk takes it or a new one replaces it (both notify), or until it is too
         // old: then close it, so it holds no RAM or socket while the robot idles.
-        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(WARM_MAX_US / 1000 + 1000));
-        xSemaphoreTake(warm_lock, portMAX_DELAY);
-        if (warm_waiter == xTaskGetCurrentTaskHandle()) { // still ours: nobody took it
-            if (warm)
-                esp_http_client_cleanup(warm);
-            warm = NULL;
-            warm_waiter = NULL;
+        // Notified: no longer ours, nothing to do (the notifier cleared warm_waiter).
+        if (!ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(WARM_MAX_US / 1000 + 1000))) {
+            xSemaphoreTake(warm_lock, portMAX_DELAY);
+            if (warm_waiter == xTaskGetCurrentTaskHandle()) { // still ours: nobody took it
+                if (warm)
+                    esp_http_client_cleanup(warm);
+                warm = NULL;
+                warm_waiter = NULL;
+            }
+            xSemaphoreGive(warm_lock);
         }
-        xSemaphoreGive(warm_lock);
     }
     vTaskDeleteWithCaps(NULL);
 }
 
 void webrtc_prewarm(const char *url, const char *token)
 {
-    if (!warm_lock || warm_busy || strncmp(url, "https://", 8))
-        return;
     const char *q = strchr(url, '?');
     const int n = q ? (int)(q - url) : (int)strlen(url); // the URL without its query
-    if (n + 1 > (int)sizeof warm_url)
+    // Claimed at once (the UI and the debug server may both call): one warm_task at a time, and
+    // only it reads warm_url and warm_token.
+    if (!warm_lock || strncmp(url, "https://", 8) || n + 1 > (int)sizeof warm_url ||
+        __atomic_exchange_n(&warm_busy, true, __ATOMIC_ACQ_REL))
         return;
     memcpy(warm_url, url, n);
     warm_url[n] = 0;
@@ -387,11 +390,10 @@ void webrtc_prewarm(const char *url, const char *token)
     }
 #endif
     warm_token = token;
-    warm_busy = true;
     // Its stack in PSRAM, as the talk's: it never writes the flash.
     if (xTaskCreatePinnedToCoreWithCaps(warm_task, "warm", 16384, NULL, 4, NULL, 0,
                                         MALLOC_CAP_SPIRAM) != pdPASS)
-        warm_busy = false;
+        __atomic_store_n(&warm_busy, false, __ATOMIC_RELEASE);
 }
 
 // The POST on h. Returns the HTTP status (the answer in out), -2 if the request could not be
