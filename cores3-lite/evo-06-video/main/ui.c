@@ -1609,6 +1609,7 @@ static void ui_task(void *arg)
             settings_close();
             error_dismissed = live_error_seq();
             shown = S_NONE;
+            live_prewarm(); // a tap on Talk is likely now: open the Worker's connection
             continue;
         }
         int x, y;

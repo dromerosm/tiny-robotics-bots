@@ -10,6 +10,10 @@ for test in tests/host/test_*.c; do
     test_aim)  extra="stackchan/evo-18-aim/main/aim.c" ; libs="-lm" ;;
     test_watch) extra="stackchan/evo-19-watch/main/watch.c" ; libs="-lm" ;;
     test_font) extra="components/tr_board/tr_font.c -Icomponents/tr_board" ; libs="" ;;
+    # evo-06-video's network parsers: built with AddressSanitizer and UndefinedBehaviorSanitizer,
+    # against test-only stand-ins for PSA Crypto and ESP-IDF (tests/host/shim).
+    test_srtp|test_sctp|test_stun|test_sdp)
+               extra="-Itests/host/shim -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all" ; libs="" ;;
     *)         extra="" ; libs="" ;;
   esac
   # shellcheck disable=SC2086

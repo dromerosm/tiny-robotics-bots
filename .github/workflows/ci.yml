@@ -89,6 +89,22 @@ jobs:
       - name: Wrangler dry run
         run: npx wrangler deploy --dry-run
 
+  # evo-06-video's network parsers: a differential test against libSRTP, then coverage-guided
+  # fuzzing (libFuzzer), 30 s per target. Longer runs: scripts/fuzz.sh 300 in a Linux container.
+  fuzz:
+    name: Fuzz the WebRTC parsers
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install clang and libSRTP
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang-18 libclang-rt-18-dev libsrtp2-dev
+      - name: Fuzz
+        run: CC=clang-18 scripts/fuzz.sh 30
+
   build:
     name: Build ${{ matrix.example }}
     needs: checks

@@ -1,13 +1,18 @@
 #include "webrtc.h"
 #include "srtp.h"
 #include "sctp.h"
+#include "sdp.h"
+#include "stun.h"
 #include "esp_heap_caps.h"
 #include "esp_attr.h"
 #include "esp_netif.h"
 #include "esp_random.h"
+#include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/semphr.h"
+#include "freertos/idf_additions.h"
 #include "lwip/sockets.h"
 #include "mbedtls/ssl.h"
 #include "mbedtls/debug.h"
@@ -18,7 +23,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <ctype.h>
 #include "esp_http_client.h"
 #include "esp_crt_bundle.h"
 
@@ -27,7 +31,7 @@
 #define PT_OPUS  111 // their voice only: we send PCMU, they may send Opus
 #define PT_H264  102
 #define COOKIE   0x2112A442u
-#define MAX_CAND 8
+#define MAX_CAND SDP_MAX_CAND
 
 // DTLS identity, made once.
 static EXT_RAM_BSS_ATTR mbedtls_x509_crt crt; // PSRAM: read only in the handshake
@@ -36,10 +40,10 @@ static EXT_RAM_BSS_ATTR char fp_hex[32 * 3];
 
 // Session.
 static int sock = -1;
-static struct sockaddr_in peer, cand[MAX_CAND];
-static int ncand;
-static EXT_RAM_BSS_ATTR char lufrag[9], lpwd[25], rufrag[64], rpwd[128];
-static uint8_t rfp[32];
+static struct sockaddr_in peer;
+static EXT_RAM_BSS_ATTR sdp_answer_t
+    ans; // the peer's answer: ICE credentials, fingerprint, candidates
+static EXT_RAM_BSS_ATTR char lufrag[9], lpwd[25];
 static psa_key_id_t k_lpwd, k_rpwd; // HMAC-SHA1 keys for STUN message integrity
 static uint8_t tiebreak[8];
 static EXT_RAM_BSS_ATTR mbedtls_ssl_context ssl;
@@ -67,6 +71,20 @@ static int rtcp_in, pli_in;
 static srtp_rx_t a_rx;
 static uint32_t a_ssrc;
 static int a_have, a_pkts, a_lost, a_bad;
+// Late audio: a packet older than the newest one. It was counted in a_lost when the gap opened, and
+// is dropped. a_late40: late by at most 40 ms after the gap opened (a reorder buffer of that depth
+// would have saved it); a_late_max: the latest one, in ms. Measured to decide whether such a buffer
+// is worth its memory.
+static int a_late, a_late40, a_late_max, a_dup;
+// Each missing sequence number and when its gap opened (the last GAP_MAX of them), so a late packet
+// is timed against its own gap, even when another gap opens before it comes. In PSRAM: touched
+// only on a gap or a late packet.
+#define GAP_MAX 64
+static EXT_RAM_BSS_ATTR struct {
+    uint16_t seq;
+    uint8_t missing;
+    uint32_t ms; // esp_timer ms when the gap opened
+} gap[GAP_MAX];
 static uint16_t a_seq;
 static webrtc_audio_cb on_audio;
 static webrtc_text_cb on_text;
@@ -98,8 +116,22 @@ static psa_key_id_t hmac_key(const char *k)
     return id;
 }
 
+// The prewarmed connection to the Worker: see webrtc_prewarm.
+static esp_http_client_handle_t warm;
+static int64_t warm_t;
+static SemaphoreHandle_t warm_lock;
+static char warm_url[160];
+static const char *warm_token;
+#if CONFIG_EVO06_DEBUG
+bool webrtc_warm_dead; // debug: warm up on / instead, which Cloudflare answers and closes
+#endif
+static volatile bool warm_busy;
+static bool warm_used; // the last https_post went over a prewarmed connection
+
 int webrtc_init(void)
 {
+    if (!warm_lock)
+        warm_lock = xSemaphoreCreateMutex();
     if (fp_hex[0])
         return 0;
     if (psa_crypto_init() != PSA_SUCCESS)
@@ -148,17 +180,6 @@ int webrtc_init(void)
 
 // --- STUN (RFC 5389) for ICE (RFC 8445) ---
 
-static uint32_t crc32(const uint8_t *p, int n)
-{
-    uint32_t c = 0xffffffff;
-    while (n--) {
-        c ^= *p++;
-        for (int k = 0; k < 8; k++)
-            c = c >> 1 ^ (0xedb88320 & -(c & 1));
-    }
-    return ~c;
-}
-
 static void put16(uint8_t *p, int v)
 {
     p[0] = v >> 8;
@@ -174,49 +195,6 @@ static void put32(uint8_t *p, uint32_t v)
 static uint32_t get32(const uint8_t *p)
 {
     return (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3];
-}
-
-static int attr(uint8_t *b, int n, int type, const void *v, int len)
-{
-    put16(b + n, type);
-    put16(b + n + 2, len);
-    memcpy(b + n + 4, v, len);
-    int pad = (4 - len % 4) % 4;
-    memset(b + n + 4 + len, 0, pad);
-    return n + 4 + len + pad;
-}
-
-// Appends MESSAGE-INTEGRITY (key) and FINGERPRINT; the length field counts each as it is computed.
-static int seal(uint8_t *b, int n, psa_key_id_t key)
-{
-    uint8_t mac[20];
-    size_t ml;
-    put16(b + 2, n - 20 + 24);
-    psa_mac_compute(key, PSA_ALG_HMAC(PSA_ALG_SHA_1), b, n, mac, sizeof mac, &ml);
-    n = attr(b, n, 0x0008, mac, 20);
-    put16(b + 2, n - 20 + 8);
-    uint8_t f[4];
-    put32(f, crc32(b, n) ^ 0x5354554e);
-    return attr(b, n, 0x8028, f, 4);
-}
-
-// Checks MESSAGE-INTEGRITY with key. Returns 1 when it matches.
-static int stun_ok(const uint8_t *b, int n, psa_key_id_t key)
-{
-    for (int i = 20; i + 4 <= n;) {
-        int t = b[i] << 8 | b[i + 1], l = b[i + 2] << 8 | b[i + 3];
-        if (t == 0x0008 && l == 20 && i + 24 <= n) {
-            uint8_t c[20 + 512];
-            if (i > (int)sizeof c)
-                return 0;
-            memcpy(c, b, i);
-            put16(c + 2, i - 20 + 24);
-            return psa_mac_verify(key, PSA_ALG_HMAC(PSA_ALG_SHA_1), c, i, b + i + 4, 20) ==
-                   PSA_SUCCESS;
-        }
-        i += 4 + l + (4 - l % 4) % 4;
-    }
-    return 0;
 }
 
 // Our requests waiting for an answer: each success response is taken once, and only when its whole
@@ -255,14 +233,14 @@ static void stun_request(const struct sockaddr_in *to, uint8_t what, int nominat
     }
     memcpy(b + 8, pend[k].id, 12);
     char user[200];
-    int ul = snprintf(user, sizeof user, "%s:%s", rufrag, lufrag);
-    n = attr(b, n, 0x0006, user, ul);
+    int ul = snprintf(user, sizeof user, "%s:%s", ans.ufrag, lufrag);
+    n = stun_attr(b, n, 0x0006, user, ul);
     put32(v, (110u << 24) | (65535u << 8) | 255); // PRIORITY of a peer-reflexive candidate
-    n = attr(b, n, 0x0024, v, 4);
-    n = attr(b, n, 0x802A, tiebreak, 8); // ICE-CONTROLLING
+    n = stun_attr(b, n, 0x0024, v, 4);
+    n = stun_attr(b, n, 0x802A, tiebreak, 8); // ICE-CONTROLLING
     if (nominate)
-        n = attr(b, n, 0x0025, NULL, 0); // USE-CANDIDATE
-    n = seal(b, n, k_rpwd);
+        n = stun_attr(b, n, 0x0025, NULL, 0); // USE-CANDIDATE
+    n = stun_seal(b, n, k_rpwd);
     sendto(sock, b, n, 0, (const struct sockaddr *)to, sizeof *to);
 }
 
@@ -283,8 +261,8 @@ static int stun_in(uint8_t *b, int n, const struct sockaddr_in *from)
         x[1] = 1;
         put16(x + 2, ntohs(from->sin_port) ^ (COOKIE >> 16));
         put32(x + 4, ntohl(from->sin_addr.s_addr) ^ COOKIE);
-        m = attr(r, m, 0x0020, x, 8);
-        m = seal(r, m, k_lpwd);
+        m = stun_attr(r, m, 0x0020, x, 8);
+        m = stun_seal(r, m, k_lpwd);
         sendto(sock, r, m, 0, (const struct sockaddr *)from, sizeof *from);
     } else if (type == 0x0101 && stun_ok(b, n, k_rpwd)) {
         for (int i = 0; i < NPEND; i++) {
@@ -311,43 +289,191 @@ bool webrtc_cert_failed(void)
     return cert_failed;
 }
 
-// HTTPS POST of the offer to the Worker, its certificate checked against the CA bundle; the token
-// names the robot. 15 s in all. Returns the HTTP status (the answer in out), or -1.
-static int https_post(const char *url, const char *token, const char *body, char *out, int size)
+// A connection to the Worker opened ahead of the tap (webrtc_prewarm): the TLS handshake, about
+// 1.8 s on this chip (its elliptic-curve maths is all software), is then done before the person
+// taps Talk. The next https_post uses it if it is younger than WARM_MAX_US, and frees it either
+// way, so a talk never holds it (internal RAM is shortest in a talk). warm_lock: a tap during the
+// handshake waits for it, as that is quicker than starting another.
+#define WARM_MAX_US (50 * 1000000LL)
+
+static esp_http_client_handle_t https_client(const char *url, esp_http_client_method_t method)
 {
-    cert_failed = false;
     esp_http_client_config_t c = {.url = url,
-                                  .method = HTTP_METHOD_POST,
+                                  .method = method,
                                   .timeout_ms = 15000,
                                   .crt_bundle_attach = esp_crt_bundle_attach,
                                   .disable_auto_redirect = true,
                                   .buffer_size = 1536,
                                   .buffer_size_tx = 1024};
-    esp_http_client_handle_t h = esp_http_client_init(&c);
-    if (!h)
-        return -1;
+    return esp_http_client_init(&c);
+}
+
+static void warm_task(void *arg)
+{
+    xSemaphoreTake(warm_lock, portMAX_DELAY);
+    if (warm && esp_timer_get_time() - warm_t > WARM_MAX_US / 2) {
+        esp_http_client_cleanup(warm); // old: make a new one
+        warm = NULL;
+    }
+    if (!warm) {
+        // A POST to the talk's path, with the token, that is not an SDP offer: the Worker answers
+        // 400 at once and calls no one; only the connection is wanted. (The zone lets only POSTs
+        // to the talk's path through; what Cloudflare refuses itself, it answers and closes.)
+        // The reply is read to the end, so the connection stays open for the real POST.
+        esp_http_client_handle_t h = https_client(warm_url, HTTP_METHOD_POST);
+        bool ok = false;
+        if (h) {
+            esp_http_client_set_header(h, "Content-Type", "application/sdp");
+            esp_http_client_set_header(h, "X-Robot-Token", warm_token);
+        }
+        if (h && esp_http_client_open(h, 1) == ESP_OK && esp_http_client_write(h, "-", 1) == 1 &&
+            esp_http_client_fetch_headers(h) >= 0) {
+            char sink[64];
+            while (esp_http_client_read(h, sink, sizeof sink) > 0) {
+            }
+            ok = esp_http_client_get_status_code(h) == 400;
+#if CONFIG_EVO06_DEBUG
+            ok |= webrtc_warm_dead;
+#endif
+        }
+        ESP_LOGI("webrtc", "prewarm: HTTP %d", h ? esp_http_client_get_status_code(h) : -1);
+        if (ok) {
+            warm = h;
+            warm_t = esp_timer_get_time();
+        } else if (h) {
+            esp_http_client_cleanup(h);
+        }
+    }
+    const int64_t mine = warm ? warm_t : 0;
+    xSemaphoreGive(warm_lock);
+    warm_busy = false;
+    if (mine) { // not used in time: close it, so it holds no RAM or socket while the robot idles
+        vTaskDelay(pdMS_TO_TICKS(WARM_MAX_US / 1000 + 1000));
+        xSemaphoreTake(warm_lock, portMAX_DELAY);
+        if (warm && warm_t == mine) {
+            esp_http_client_cleanup(warm);
+            warm = NULL;
+        }
+        xSemaphoreGive(warm_lock);
+    }
+    vTaskDeleteWithCaps(NULL);
+}
+
+void webrtc_prewarm(const char *url, const char *token)
+{
+    const char *host = strstr(url, "://");
+    if (!warm_lock || warm_busy || !host || strncmp(url, "https://", 8))
+        return;
+    const char *q = strchr(url, '?');
+    const int n = q ? (int)(q - url) : (int)strlen(url); // the URL without its query
+    if (n + 1 > (int)sizeof warm_url)
+        return;
+    memcpy(warm_url, url, n);
+    warm_url[n] = 0;
+#if CONFIG_EVO06_DEBUG
+    if (webrtc_warm_dead) {
+        const char *path = strchr(warm_url + 8, '/');
+        if (path)
+            strcpy((char *)path, "/");
+    }
+#endif
+    warm_token = token;
+    warm_busy = true;
+    // Its stack in PSRAM, as the talk's: it never writes the flash.
+    if (xTaskCreatePinnedToCoreWithCaps(warm_task, "warm", 16384, NULL, 4, NULL, 0,
+                                        MALLOC_CAP_SPIRAM) != pdPASS)
+        warm_busy = false;
+}
+
+// The POST on h. Returns the HTTP status (the answer in out), -2 if the request could not be
+// sent (a prewarmed connection the server has closed), or -1.
+static int post_on(esp_http_client_handle_t h, const char *token, const char *body, char *out,
+                   int size)
+{
     esp_http_client_set_header(h, "Content-Type", "application/sdp");
     esp_http_client_set_header(h, "X-Robot-Token", token);
     int len = strlen(body), n = 0, st = -1;
-    if (!cancel && esp_http_client_open(h, len) == ESP_OK &&
-        esp_http_client_write(h, body, len) == len) {
-        int hl = esp_http_client_fetch_headers(h);
-        if (hl >= 0 || esp_http_client_is_chunked_response(h)) {
-            st = esp_http_client_get_status_code(h);
-            int64_t end = esp_timer_get_time() + 15000000;
-            int r;
-            while (n < size - 1 && !cancel && esp_timer_get_time() < end &&
-                   (r = esp_http_client_read(h, out + n, size - 1 - n)) > 0)
-                n += r;
+    out[0] = 0;
+    if (cancel)
+        return -1;
+    if (esp_http_client_open(h, len) != ESP_OK || esp_http_client_write(h, body, len) != len)
+        return -2;
+    int hl = esp_http_client_fetch_headers(h);
+    if (hl >= 0 || esp_http_client_is_chunked_response(h)) {
+        st = esp_http_client_get_status_code(h);
+        int64_t end = esp_timer_get_time() + 15000000;
+        int r;
+        while (n < size - 1 && !cancel && esp_timer_get_time() < end &&
+               (r = esp_http_client_read(h, out + n, size - 1 - n)) > 0)
+            n += r;
+    }
+    out[n] = 0; // sent but no reply: not sent again, the Worker may have made a session
+    return st;
+}
+
+// HTTPS POST of the offer to the Worker, its certificate checked against the CA bundle; the token
+// names the robot. 15 s in all. Returns the HTTP status (the answer in out), or -1.
+static int https_post(const char *url, const char *token, const char *body, char *out, int size)
+{
+    cert_failed = false;
+    esp_http_client_handle_t h = NULL;
+    // A handshake going on holds warm_lock: wait for it (quicker than a new one), but give up at
+    // once on Cancel, and after 5 s.
+    bool locked = false;
+    for (int i = 0; warm_lock && !locked && !cancel && i < 50; i++)
+        locked = xSemaphoreTake(warm_lock, pdMS_TO_TICKS(100)) == pdTRUE;
+    if (locked) {
+        if (warm && esp_timer_get_time() - warm_t < WARM_MAX_US) {
+            h = warm;
+            warm = NULL;
+        }
+        xSemaphoreGive(warm_lock);
+    }
+    warm_used = h != NULL;
+    if (h && (esp_http_client_set_url(h, url) != ESP_OK ||
+              esp_http_client_set_method(h, HTTP_METHOD_POST) != ESP_OK)) {
+        esp_http_client_cleanup(h);
+        h = NULL;
+    }
+    if (h) {
+        // Closed by the server meanwhile? It sends nothing on an idle connection, so anything to
+        // read (its close, or a reset) means closed. Checked before the offer goes, not after.
+        const int fd = esp_http_client_get_socket(h);
+        fd_set rd;
+        FD_ZERO(&rd);
+        struct timeval now = {0};
+        if (fd >= 0)
+            FD_SET(fd, &rd);
+        if (fd < 0 || select(fd + 1, &rd, NULL, NULL, &now) != 0) {
+            esp_http_client_cleanup(h);
+            h = NULL;
+            warm_used = false;
         }
     }
-    out[n] = 0;
+    int st = -2;
+    if (h) {
+        st = post_on(h, token, body, out, size);
+        ESP_LOGI("webrtc", "prewarmed connection: %d", st);
+        // The write failed: the offer did not reach the Worker whole, so it cannot have made a
+        // session; a new connection, as without one. Once the offer is sent, never again.
+        if (st == -2) {
+            esp_http_client_cleanup(h);
+            h = NULL;
+            warm_used = false;
+        }
+    }
+    if (!h) {
+        h = https_client(url, HTTP_METHOD_POST);
+        if (!h)
+            return -1;
+        st = post_on(h, token, body, out, size);
+    }
     int tls_code = 0, tls_flags = 0;
     esp_http_client_get_and_clear_last_tls_error(h, &tls_code, &tls_flags);
     cert_failed = tls_flags != 0 || tls_code == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED;
     esp_http_client_close(h);
     esp_http_client_cleanup(h);
-    return st;
+    return st < 0 ? -1 : st;
 }
 
 // The offer goes to url, https:// only (the Worker), and always with the token.
@@ -403,57 +529,6 @@ static int offer(char *o, int size, const char *ip, int port)
 
 // Reads what the board needs from the answer: ICE credentials, the DTLS fingerprint, IPv4 UDP
 // candidates.
-static char ans_audio[40]; // the answer's audio formats ("UDP/TLS/RTP/SAVPF 111 0")
-
-static int answer(char *sdp, char *why, int ws)
-{
-    ans_audio[0] = 0;
-    int setup_ok = 1, have_fp = 0;
-    ncand = 0;
-    rufrag[0] = rpwd[0] = 0;
-    for (char *l = strtok(sdp, "\r\n"); l; l = strtok(NULL, "\r\n")) {
-        if (!strncmp(l, "m=audio ", 8) && !ans_audio[0])
-            strlcpy(ans_audio, l + 8, sizeof ans_audio);
-        else if (!strncmp(l, "a=ice-ufrag:", 12) && !rufrag[0])
-            strlcpy(rufrag, l + 12, sizeof rufrag);
-        else if (!strncmp(l, "a=ice-pwd:", 10) && !rpwd[0])
-            strlcpy(rpwd, l + 10, sizeof rpwd);
-        else if (!strncasecmp(l, "a=fingerprint:sha-256 ", 22) && !have_fp) {
-            const char *p = l + 22; // exactly 32 hex pairs separated by ':'
-            if (strlen(p) != 95)
-                return snprintf(why, ws, "fingerprint"), -1;
-            for (int i = 0; i < 32; i++, p += 3) {
-                if (!isxdigit((unsigned char)p[0]) || !isxdigit((unsigned char)p[1]) ||
-                    (i < 31 && p[2] != ':'))
-                    return snprintf(why, ws, "fingerprint"), -1;
-                sscanf(p, "%2hhx", &rfp[i]);
-            }
-            have_fp = 1;
-        } else if (!strncmp(l, "a=setup:", 8))
-            setup_ok &= !strcmp(l + 8, "passive");
-        else if (!strncmp(l, "a=candidate:", 12) && ncand < MAX_CAND) {
-            char proto[8], ip[48], typ[16];
-            int comp, port;
-            unsigned long prio;
-            if (sscanf(l + 12, "%*s %d %7s %lu %47s %d typ %15s", &comp, proto, &prio, ip, &port,
-                       typ) == 6 &&
-                comp == 1 && !strcasecmp(proto, "udp") &&
-                inet_pton(AF_INET, ip, &cand[ncand].sin_addr) == 1) {
-                cand[ncand].sin_family = AF_INET;
-                cand[ncand].sin_port = htons(port);
-                ncand++;
-            }
-        }
-    }
-    if (!rufrag[0] || !rpwd[0] || !have_fp)
-        return snprintf(why, ws, "no ice or fingerprint"), -1;
-    if (!setup_ok)
-        return snprintf(why, ws, "setup not passive"), -1;
-    if (!ncand)
-        return snprintf(why, ws, "no IPv4 UDP candidate"), -1;
-    return 0;
-}
-
 // --- DTLS over the same socket (RFC 7983 demux by first byte) ---
 
 static struct {
@@ -541,7 +616,7 @@ static int verify(void *c, mbedtls_x509_crt *x, int depth, uint32_t *flags)
     uint8_t h[32];
     size_t hl;
     if (psa_hash_compute(PSA_ALG_SHA_256, x->raw.p, x->raw.len, h, sizeof h, &hl) ||
-        memcmp(h, rfp, 32))
+        memcmp(h, ans.fp, 32))
         return MBEDTLS_ERR_X509_FATAL_ERROR;
     *flags = 0;
     fp_ok = 1;
@@ -693,8 +768,28 @@ static void rtp_in(uint8_t *b, int n)
     uint16_t seq = b[2] << 8 | b[3];
     if (same) {
         int16_t d = seq - a_seq;
-        if (d <= 0)
-            return; // late or repeated: already past it
+        if (d <= 0) { // late or repeated: already past it
+            const int i = seq % GAP_MAX;
+            if (d < 0 && gap[i].missing && gap[i].seq == seq) {
+                const int ms = (int)((uint32_t)(esp_timer_get_time() / 1000) - gap[i].ms);
+                gap[i].missing = 0;
+                a_late++;
+                a_late40 += ms <= 40;
+                if (ms > a_late_max)
+                    a_late_max = ms;
+            } else
+                a_dup++; // repeated, or from a gap too wide to keep (not timed)
+            return;
+        }
+        if (d > 1) {
+            const uint32_t now = (uint32_t)(esp_timer_get_time() / 1000);
+            for (int k = d - 1 < GAP_MAX ? 1 : d - GAP_MAX; k < d; k++) {
+                const uint16_t s = a_seq + k;
+                gap[s % GAP_MAX].seq = s;
+                gap[s % GAP_MAX].missing = 1;
+                gap[s % GAP_MAX].ms = now;
+            }
+        }
         a_lost += d - 1;
     }
     a_rx = st;
@@ -803,9 +898,10 @@ int webrtc_stats(char *line, int size)
     int alive = webrtc_alive();
     int n = snprintf(
         line, size,
-        "video=%d pkt %lld B audio=%d pkt rtcp=%d pli=%d peer=%s in_audio=%d lost=%d bad=%d ",
+        "video=%d pkt %lld B audio=%d pkt rtcp=%d pli=%d peer=%s in_audio=%d lost=%d bad=%d "
+        "late=%d (<=40ms %d, max %d ms) dup=%d ",
         vs.pkts, vs.bytes, as.pkts, rtcp_in, pli_in, alive ? "alive" : "silent", a_pkts, a_lost,
-        a_bad);
+        a_bad, a_late, a_late40, a_late_max, a_dup);
     if (n < size)
         sctp_stats(line + n, size - n);
     return alive ? 0 : -1;
@@ -858,6 +954,8 @@ int webrtc_connect(const char *url, const char *token, char *why, int ws)
 static int connect_steps(const char *url, const char *token, char *why, int ws)
 {
     step_done = 0;
+    const int64_t tc0 = esp_timer_get_time(); // each step's time goes into why on success
+    int64_t tc_post = 0, tc_answer = 0, tc_ice = 0;
     int ret = -8; // this board: identity, memory, the rx task
     char *buf = NULL;
     snprintf(why, ws, "ok");
@@ -880,6 +978,8 @@ static int connect_steps(const char *url, const char *token, char *why, int ws)
     rtcp_in = pli_in = want_key = 0;
     memset(&a_rx, 0, sizeof a_rx);
     a_have = a_pkts = a_lost = a_bad = 0;
+    a_late = a_late40 = a_late_max = a_dup = 0;
+    memset(gap, 0, sizeof gap);
     rtcp_have = 0;
     app = heap_caps_malloc(APP_SIZE, MALLOC_CAP_SPIRAM);
     mbox = heap_caps_malloc(MBOX_SIZE, MALLOC_CAP_SPIRAM);
@@ -920,7 +1020,9 @@ static int connect_steps(const char *url, const char *token, char *why, int ws)
         snprintf(why, ws, "offer too big");
         goto fail;
     }
+    tc_post = esp_timer_get_time();
     int st = post_offer(url, token, buf + 5120, buf, 5120);
+    tc_answer = esp_timer_get_time();
     if (cancel)
         goto cancelled;
     if (st != 200 && st != 201) {
@@ -929,10 +1031,10 @@ static int connect_steps(const char *url, const char *token, char *why, int ws)
     }
     step_done = 1;
     ret = -3;
-    if (answer(buf, why, ws))
+    if (sdp_answer(buf, &ans, why, ws))
         goto fail;
     k_lpwd = hmac_key(lpwd);
-    k_rpwd = hmac_key(rpwd);
+    k_rpwd = hmac_key(ans.pwd);
 
     // ICE: check every candidate; the first that answers is nominated alone (USE-CANDIDATE), so
     // both ends use the same pair (a peer with several addresses would otherwise pick another
@@ -943,17 +1045,17 @@ static int connect_steps(const char *url, const char *token, char *why, int ws)
     while (!nominated && !cancel && esp_timer_get_time() < end) {
         if (esp_timer_get_time() >= next) {
             if (got < 0)
-                for (int i = 0; i < ncand; i++)
-                    stun_request(&cand[i], i, 0);
+                for (int i = 0; i < ans.ncand; i++)
+                    stun_request(&ans.cand[i], i, 0);
             else
-                stun_request(&cand[got], 0xfe, 1);
+                stun_request(&ans.cand[got], 0xfe, 1);
             next = esp_timer_get_time() + 100000;
         }
         struct sockaddr_in from;
         int n = wait_pkt((uint8_t *)buf, 1500, 20, &from);
         if (n > 0 && buf[0] < 4) {
             int i = stun_in((uint8_t *)buf, n, &from);
-            if (got < 0 && i >= 0 && i < ncand) {
+            if (got < 0 && i >= 0 && i < ans.ncand) {
                 got = i;
                 next = 0;
             } else if (got >= 0 && i == 0xfe)
@@ -963,14 +1065,15 @@ static int connect_steps(const char *url, const char *token, char *why, int ws)
     if (cancel)
         goto cancelled;
     if (got < 0) {
-        snprintf(why, ws, "no candidate answered (%d tried)", ncand);
+        snprintf(why, ws, "no candidate answered (%d tried)", ans.ncand);
         goto fail;
     }
     if (!nominated) {
         snprintf(why, ws, "nomination not answered");
         goto fail;
     }
-    peer = cand[got];
+    peer = ans.cand[got];
+    tc_ice = esp_timer_get_time();
 
     step_done = 2;
     ret = -5; // DTLS client
@@ -1038,8 +1141,11 @@ static int connect_steps(const char *url, const char *token, char *why, int ws)
         goto fail;
     }
     mbedtls_platform_zeroize(km, sizeof km); // a plain memset may be optimized away
-    snprintf(why, ws, "peer %s:%d dtls %d ms, audio %s", inet_ntoa(peer.sin_addr),
-             ntohs(peer.sin_port), (int)((esp_timer_get_time() - t0) / 1000), ans_audio);
+    snprintf(why, ws, "peer %s:%d prep %d, https%s %d, ice %d, dtls %d ms, audio %s",
+             inet_ntoa(peer.sin_addr), ntohs(peer.sin_port), (int)((tc_post - tc0) / 1000),
+             warm_used ? " (prewarmed)" : "", (int)((tc_answer - tc_post) / 1000),
+             (int)((tc_ice - tc_answer) / 1000), (int)((esp_timer_get_time() - t0) / 1000),
+             ans.audio);
     heap_caps_free(buf);
     buf = NULL;
     last_ok = esp_timer_get_time();
@@ -1060,3 +1166,13 @@ fail:
     webrtc_close();
     return ret;
 }
+
+#if CONFIG_EVO06_DEBUG
+int webrtc_https_test(const char *url, const char *body, bool *prewarmed)
+{
+    static EXT_RAM_BSS_ATTR char out[256];
+    const int st = https_post(url, "", body, out, sizeof out);
+    *prewarmed = warm_used;
+    return st;
+}
+#endif

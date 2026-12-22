@@ -7,9 +7,18 @@
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
+#include "sdkconfig.h"
 
 // Generates the DTLS key and certificate (once; kept until reboot).
 int webrtc_init(void);
+// Opens the connection to the Worker (url: the talk's https:// URL; token: as for the talk) in the
+// background, so the next talk skips the TLS handshake. Used within 50 s, else dropped. Any task.
+void webrtc_prewarm(const char *url, const char *token);
+#if CONFIG_EVO06_DEBUG
+// Debug: https_post of body to url with no token (the Worker answers 404), as a talk's POST.
+int webrtc_https_test(const char *url, const char *body, bool *prewarmed);
+extern bool webrtc_warm_dead;
+#endif
 // Offer to url, connectivity checks and DTLS. 0 when media can flow, or a negative step:
 // -1 network (no IP, socket), -2 HTTP, -3 answer, -4 ICE, -5 DTLS, -6 SRTP, -7 cancelled, -8 this
 // board (identity, memory, the network task). why gets a short reason. url: https://... only (the

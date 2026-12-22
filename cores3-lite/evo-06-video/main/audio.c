@@ -30,6 +30,7 @@ static volatile bool muted;
 static volatile int blocks, late;
 static audio_send_fn send_fn;
 static TaskHandle_t task;
+static volatile int task_stack = -1; // the audio task's unused stack, measured by itself
 static SemaphoreHandle_t done;
 static SemaphoreHandle_t
     lock; // one start or stop at a time: the talk and the Check screen both use the audio
@@ -101,6 +102,9 @@ static void audio_task(void *arg)
             s(ulaw, n);
         }
         blocks++;
+        if ((blocks & 255) == 1) { // about every 5 s; by the task itself, never on a deleted one
+            task_stack = (int)uxTaskGetStackHighWaterMark(NULL);
+        }
     }
     xSemaphoreGive(done);
     vTaskSuspend(NULL); // audio_talk_stop() deletes it (its stack is in PSRAM)
@@ -252,12 +256,14 @@ void audio_aec(int mode)
 
 void audio_stats(char *text, size_t size)
 {
-    char v[160] = "";
+    char v[320] = ""; // voice_stats' line is about 230 characters
+    const int stack = talking ? task_stack : -1;
     if (talking) {
         voice_stats(v, sizeof(v));
     }
-    snprintf(
-        text, size,
-        "audio: %s, volume %d %%, echo canceller %d, blocks %d, late %d, playback stack %d; %s\n",
-        talking ? "on (talk)" : "off", volume, aec_mode, blocks, late, voice_stack_free(), v);
+    snprintf(text, size,
+             "audio: %s, volume %d %%, echo canceller %d, blocks %d, late %d, playback stack %d, "
+             "audio stack %d; %s\n",
+             talking ? "on (talk)" : "off", volume, aec_mode, blocks, late, voice_stack_free(),
+             stack, v);
 }

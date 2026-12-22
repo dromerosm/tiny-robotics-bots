@@ -12,7 +12,7 @@ board  <== WebRTC: PCMU up, Opus down, H.264 video up, "oai-events" data channel
 
 | Part | Files | What it does |
 | --- | --- | --- |
-| WebRTC | `webrtc.c`, `srtp.c`, `sctp.c` | Our own stack over one UDP socket (BUNDLE, rtcp-mux). The board makes the offer. ICE with host candidates only (no STUN or TURN), the board controlling, a consent check every 2 s (RFC 7675). DTLS 1.2 client in mbedTLS, with a self-signed certificate made at boot; the peer's certificate must match the fingerprint in the answer. SRTP with AES_CM_128_HMAC_SHA1_80. SCTP and DCEP for one data channel, `oai-events` |
+| WebRTC | `webrtc.c`, `srtp.c`, `sctp.c`, `sdp.c`, `stun.c` | Our own stack over one UDP socket (BUNDLE, rtcp-mux). The board makes the offer. ICE with host candidates only (no STUN or TURN), the board controlling, a consent check every 2 s (RFC 7675). DTLS 1.2 client in mbedTLS, with a self-signed certificate made at boot; the peer's certificate must match the fingerprint in the answer. SRTP with AES_CM_128_HMAC_SHA1_80. SCTP and DCEP for one data channel, `oai-events` |
 | Talk | `live.c` | The session: the offer through the Worker, the events on the data channel, the talk log, standby, the time limits, and `GET`/`POST /video` |
 | Audio | `audio.c`, `codec.c`, `voice.c` | The ES7210 microphones and the AW88298 speaker on one I2S port, full duplex, only during a talk. Our own echo canceller (NLMS, with residual suppression) and an automatic gain on the uplink. See [Audio](#audio) |
 | Video | `video.c`, `cam.c`, `h264cam.c` | The GC0308 at 256 x 192, H.264 in software (minih264). See [Video](#video) |
@@ -24,6 +24,8 @@ The Worker's side is `POST /rtc` in [talk-key](../../workers/talk-key). It adds 
 ### Signalling and the CA bundle
 
 The board sends one HTTPS POST with the offer to `https://<host of TALK_URL>/rtc?voice=<name>`, with the robot token in `X-Robot-Token`. `TALK_URL` uses the custom domain `stackchan-talk.diegoromero.es`. The board checks the Worker's certificate against ESP-IDF's CA bundle plus one root of our own, `certs/globalsign_root_ca.pem`. Cloudflare's chain ends at GTS Root R4, cross-signed by GlobalSign Root CA, and ESP-IDF's bundle no longer has that root (`sdkconfig.defaults` explains it). **This root expires on 2028-01-28.** Replace it before then, or every talk fails at the TLS step.
+
+The TLS handshake costs the board about 1.6 s, since the ESP32-S3 does its elliptic-curve maths in software. The board saves that time with a warm connection. When the screen wakes on Home, it opens the connection to the Worker in the background with a POST to `/rtc`, the token, and a body that is not an SDP offer. The Worker answers 400 at once and calls no one. The talk's real POST then reuses that connection, and the POST takes about 0.1 s instead of 1.6 s. Cloudflare closes the connection after any answer it gives itself (anything but a POST to `/rtc`), so the warm-up has to be that request. The warm connection holds about 4 KB of internal RAM. It is closed after 50 s if no one taps Talk, and a talk always takes it and frees it. Before it sends the offer, the board checks that the server has not closed the connection meanwhile. If it has, or if the offer cannot be written whole, the board makes a new connection. Once the offer has gone, it never sends it again, so OpenAI never makes two sessions for one tap. The rest of the HTTPS step, 0.8 to 1.5 s, is the Worker asking OpenAI for the session.
 
 On 2026-12-21 the Worker's certificate check failed again and again ("PSA signature verification failed", -149), although the chain is valid: openssl checks every signature in it. It kept failing until the board restarted. The cause is a bug in ESP-IDF v6.1 ([esp-idf#18640](https://github.com/espressif/esp-idf/issues/18640)). The SHA and AES units take a DMA channel the first time they hash a long input, and keep it. When Check had run before any talk since boot, the I2S port had used that channel and left data in its TX FIFO. ESP-IDF v6.1 never resets that FIFO, so SHA read the old bytes ahead of its own input, from PSRAM and from internal RAM alike. Short inputs (no DMA) stayed right, so the error showed only on certificates. Seen on the board: a fresh boot, Check, then 0 handshakes out of 4. The camera alone does not cause it; the I2S port does.
 
@@ -59,7 +61,7 @@ ESP-IDF's bundle code also ignores the result of the hash (`psa_hash_compute`), 
 | Internal RAM, idle | About 65 KB free, lowest 38 to 40 KB |
 | Internal RAM, talk with camera | About 46 KB free, lowest 38 to 39 KB |
 | Boot steps (KB free after each) | start 328, camera 160, ota 85, audio 85, cert 85, live 85, ui 62, sleep 58 |
-| Connect | Connected 4.5 to 4.8 s after the tap; session live at about 4.8 s |
+| Connect | Connected 1.8 s after the tap, live at 2.0 s, when the screen woke shortly before (the connection to the Worker is then open already). From cold: connected 3.0 to 3.6 s, live 3.3 to 3.9 s. Before the fixed-point tables: 4.5 to 4.9 s |
 | Audio | 51 packets a second each way |
 | Video | About 7.9 frames a second sent (one sample 4.4); encode 67 to 98 ms a frame |
 | Opus decode | 6 to 11 ms a packet on average with the camera on (up to about 110 ms at worst; 3 to 4 ms in standby); about 5 ms with the camera off |
@@ -101,6 +103,8 @@ Anyone on the home network can reach the board, so:
 - **The words of a talk never go to the log.** They stay in a talk log in PSRAM, cleared when the talk ends. The raw events (debug build) are cleared at the start and end of each talk.
 - **The bench tools are in the debug build only.** They need the token too.
 - `voice=` takes lowercase letters only, because it goes into the Worker's URL.
+- **The parsers that read the network have host tests.** `tests/host/test_srtp.c`, `test_sctp.c`, `test_stun.c` and `test_sdp.c` run on the computer and in CI, built with AddressSanitizer and UndefinedBehaviorSanitizer. They check known answers from the RFCs (RFC 3711 key derivation and keystream, libsrtp's reference packet, RFC 5769's STUN message). They also check tampering, sequence rollover, a fake SCTP peer, and about 700,000 random or mutated packets, each in a buffer of exactly its size. The first run found one bug: `srtp_protect` read the header extension's length before checking that the packet held it.
+- **Fuzzed, and checked against libSRTP.** `scripts/fuzz.sh` runs the same four parsers under libFuzzer (coverage-guided), with the sanitizers, and first checks our SRTP against libSRTP: 120,000 SRTP and 12,000 SRTCP packets from random keys and streams come out identical byte for byte. CI runs it for 30 s per parser on every change. A 5-minute run per parser (2026-12-22, clang 18) tried about 233 million inputs with no crash and no sanitizer report.
 
 Still open: updates are not signed, the flash is not encrypted, and the update token travels in plain HTTP on the home network.
 
@@ -123,7 +127,8 @@ Only in the debug build (`CONFIG_EVO06_DEBUG`, set by `sdkconfig.debug`):
 | `GET /video` | Also the last events and the CPU per task since the talk went live |
 | `POST /video?test=cam\|encode\|off` | With no talk: the camera alone, or the camera and the encoder, with nothing sent |
 | `POST /video?ask=1` | In a talk: asks the model by text what the camera shows |
-| `POST /video?tls=10` | 10 HTTPS POSTs to the Worker's `/`, with no token: the certificate check alone, nothing reaches OpenAI. `GET /video` counts them |
+| `POST /video?tls=10` | 10 HTTPS POSTs to the Worker's `/`, with no token, as a talk's POST (over the warm connection if there is one): the certificate check alone, nothing reaches OpenAI. `GET /video` counts them and shows the last one's time |
+| `POST /video?warm=1\|2` | Opens the Worker's connection ahead, as when the screen wakes; 2 opens one Cloudflare has already closed, to test the fallback |
 | `POST /video?crypto=1\|2` | Runs the crypto self-test now and returns its result (2: from a task with its stack in PSRAM, as a talk's) |
 | `POST /video?check=1\|0` | Opens Check (as Settings, then Check) or closes it |
 | `POST /video?audio=1\|0` | With no talk: the speaker and the microphones on (sent nowhere), or off |
@@ -159,5 +164,7 @@ The `WIFI_ENV` file needs `TALK_URL` and `TALK_TOKEN`, as in 04-talk. Over the a
 - Not yet checked on the board: the battery estimate on battery, the Check screen, the press highlight on buttons, and waking with the power key.
 - Opus FEC: the offer asks for `useinbandfec=1`, but the decoder never uses it to fill a lost packet.
 - Compare our echo canceller with esp-sr's (04-talk) in a real talk.
-- Cancel cannot cut the HTTPS call to the Worker (`esp_http_client`). The screen goes back to Home at once, but the next talk waits for the answer or the call's 15 s timeout.
+- Cancel cannot cut the HTTPS call to the Worker once it is sent (`esp_http_client`). The screen goes back to Home at once, but the next talk waits for the answer or the call's 15 s timeout.
 - Replace `certs/globalsign_root_ca.pem` before 2028-01-28.
+- Fuzz the RTP and RTCP receive paths in `webrtc.c` too. They are still tied to lwIP and the session state, so only `srtp.c` below them is fuzzed.
+- A reorder buffer for incoming audio. A late packet is dropped today, as a lost one is.

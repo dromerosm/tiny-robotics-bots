@@ -71,6 +71,9 @@ CONFIG_MBEDTLS_SSL_OUT_CONTENT_LEN=4096
 # no renegotiation.
 CONFIG_MBEDTLS_KEY_EXCHANGE_RSA=n
 CONFIG_MBEDTLS_SSL_RENEGOTIATION=n
+# Precomputed tables for the curves' base point, in flash (about 29 KB), no RAM: faster ECDHE and
+# ECDSA in the TLS handshake with the Worker and the DTLS handshake with OpenAI.
+CONFIG_MBEDTLS_ECP_FIXED_POINT_OPTIM=y
 
 # GET / and GET /log need the X-Token: the log can hold what was said.
 CONFIG_TR_OTA_PRIVATE_READS=y
