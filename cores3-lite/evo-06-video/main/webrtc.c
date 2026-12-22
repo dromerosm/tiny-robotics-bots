@@ -76,7 +76,15 @@ static int a_have, a_pkts, a_lost, a_bad;
 // would have saved it); a_late_max: the latest one, in ms. Measured to decide whether such a buffer
 // is worth its memory.
 static int a_late, a_late40, a_late_max, a_dup;
-static int64_t t_gap; // when the last gap in the audio sequence opened
+// Each missing sequence number and when its gap opened (the last GAP_MAX of them), so a late packet
+// is timed against its own gap, even when another gap opens before it comes. In PSRAM: touched
+// only on a gap or a late packet.
+#define GAP_MAX 64
+static EXT_RAM_BSS_ATTR struct {
+    uint16_t seq;
+    uint8_t missing;
+    uint32_t ms; // esp_timer ms when the gap opened
+} gap[GAP_MAX];
 static uint16_t a_seq;
 static webrtc_audio_cb on_audio;
 static webrtc_text_cb on_text;
@@ -761,18 +769,27 @@ static void rtp_in(uint8_t *b, int n)
     if (same) {
         int16_t d = seq - a_seq;
         if (d <= 0) { // late or repeated: already past it
-            if (d < 0) {
-                const int ms = (int)((esp_timer_get_time() - t_gap) / 1000);
+            const int i = seq % GAP_MAX;
+            if (d < 0 && gap[i].missing && gap[i].seq == seq) {
+                const int ms = (int)((uint32_t)(esp_timer_get_time() / 1000) - gap[i].ms);
+                gap[i].missing = 0;
                 a_late++;
                 a_late40 += ms <= 40;
                 if (ms > a_late_max)
                     a_late_max = ms;
             } else
-                a_dup++;
+                a_dup++; // repeated, or from a gap too wide to keep (not timed)
             return;
         }
-        if (d > 1)
-            t_gap = esp_timer_get_time();
+        if (d > 1) {
+            const uint32_t now = (uint32_t)(esp_timer_get_time() / 1000);
+            for (int k = d - 1 < GAP_MAX ? 1 : d - GAP_MAX; k < d; k++) {
+                const uint16_t s = a_seq + k;
+                gap[s % GAP_MAX].seq = s;
+                gap[s % GAP_MAX].missing = 1;
+                gap[s % GAP_MAX].ms = now;
+            }
+        }
         a_lost += d - 1;
     }
     a_rx = st;
@@ -962,6 +979,7 @@ static int connect_steps(const char *url, const char *token, char *why, int ws)
     memset(&a_rx, 0, sizeof a_rx);
     a_have = a_pkts = a_lost = a_bad = 0;
     a_late = a_late40 = a_late_max = a_dup = 0;
+    memset(gap, 0, sizeof gap);
     rtcp_have = 0;
     app = heap_caps_malloc(APP_SIZE, MALLOC_CAP_SPIRAM);
     mbox = heap_caps_malloc(MBOX_SIZE, MALLOC_CAP_SPIRAM);
