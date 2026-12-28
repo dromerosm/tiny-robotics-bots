@@ -156,11 +156,12 @@ static bool double_tap(int64_t now, int levels)
             down = true;
             t_down = now;
             if (!taps) {
-                // With a hand on the head already (two zones or more), its small changes look
-                // like taps.
+                // With a hand on the head already (two zones or more at 2 or 3), its small
+                // changes look like taps. A zone at 1 is no hand: zones stay there for a while
+                // after a touch.
                 int on = 0;
                 for (int z = 0; z < 3; z++) {
-                    on += (rest >> 2 * z & 3) != 0;
+                    on += (rest >> 2 * z & 3) >= 2;
                 }
                 spoiled = on >= 2;
 #if CONFIG_EVO06_DEBUG
