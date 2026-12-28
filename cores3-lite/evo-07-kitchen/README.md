@@ -12,19 +12,19 @@ The CoreS3 Lite as a kitchen magnet. It sticks to the fridge door and shows a bi
 
 ## The screens
 
-The rest screen and four cards sit side by side. A swipe goes from one to the next, around and around. So does a tap on the dots at the bottom. The Photos card keeps the swipes to the side for its photos: there, a swipe up goes to the next card and a swipe down to the card before.
+The rest screen and four cards sit side by side. A swipe to the side goes from one to the next, around and around. So does a tap on the dots at the bottom. A swipe up or down stays in the screen that is open and shows more of it: the next photo, the next hours of the weather, the next page of stops. The rule is the same on every screen, so no screen has to be long.
 
 | Screen | What it does |
 | --- | --- |
-| **Rest** | The home screen. With no timer: the time in white digits 70 px high, the date, and the weather in short (a tap on it opens the Weather card). With timers: their countdowns in amber, and the time moves to the top line. At the bottom, three quick timers (3, 10 and 18 minutes) and a plus for the Timers app. The gear at the top right opens Status |
-| **Weather** | AEMET's forecast, in four pages. **Now:** the sky, the temperature, the weather station's last reading and a line when a warning is in force. **Hours:** the next hours, six at a time. **Days:** the week, with each day's range of temperatures as a bar. **Alerts:** AEMET's warnings. When AEMET did not answer, the card says that the warnings are not known. It never says "no warnings" without knowing |
-| **Bus and tram** | When the next ones leave from the stops near home, asked again every 30 seconds while the card is open. Three stops fit on a page; a tap shows the next page |
+| **Rest** | The home screen. With no timer: the time in white digits 70 px high, the date, and the weather in short (a tap on it opens the Weather card). Under the clock, three small pictures open the other cards with one tap: a bus, a plug and a photo. With timers: their countdowns in amber take the place of the clock and the pictures, and the time moves to the top line. At the bottom, three quick timers (3, 10 and 18 minutes) and a plus for the Timers app. The gear at the top right opens Status |
+| **Weather** | AEMET's forecast, in four pages. **Now:** the sky, the temperature, the weather station's last reading and a line when a warning is in force. **Hours:** the next hours, six at a time. **Days:** the week, with each day's range of temperatures as a bar. **Alerts:** AEMET's warnings. When AEMET did not answer, the card says that the warnings are not known. It never says "no warnings" without knowing. A tap on a name at the top opens that page. A swipe up goes through all of it as one long page (Now, each six hours, the days, the alerts), and a swipe down goes back |
+| **Bus and tram** | When the next ones leave from the stops near home, asked again every 30 seconds while the card is open. Three stops fit on a page. A swipe up shows the next page and a swipe down the one before; a tap also goes on to the next one |
 | **Home** | The fridge door on top: closed or open and for how long, how many times it was opened today, and the longest time. Under it, one button for each plug. Blue is on. A tap switches it, and the dot turns amber until the bridge says it is done. A tap on the fridge panel opens **Teach the door** |
-| **Photos** | The pictures of a private bucket, one at a time, the whole screen. A swipe to the left shows the next one, to the right the one before. Taps on the right and left halves do the same. Left alone, it moves on every 20 seconds. A photo slides in from the side the finger asked for, or fades in when it comes by itself. The board keeps 8 photos in memory around the one on the screen, so the next one is there before you ask |
-| **Timers** | Two pages; swipe to change. **Timer:** eight usual times as buttons (3, 5, 8, 10, 12, 18, 25 and 45 minutes), where one tap starts the timer, and a selector for any other time from 1 to 180 minutes. **Running:** the timers that count down, each with a red button that stops it |
+| **Photos** | The pictures of a private bucket, one at a time, the whole screen, as a roll that goes up and down. Move a finger up on the photo: the photo follows the finger, and the next one comes in from below. Move it down for the one before. Let go after 60 pixels and the board goes on to that photo; after less, the photo goes back to its place. Taps on the lower and upper halves do the same in one go. Left alone, the card moves on every 20 seconds, and that photo fades in. The board keeps 8 photos in memory around the one on the screen, so the next one is there before you ask |
+| **Timers** | Two pages; swipe up or down to change. **Timer:** eight usual times as buttons (3, 5, 8, 10, 12, 18, 25 and 45 minutes), where one tap starts the timer, and a selector for any other time from 1 to 180 minutes. **Running:** the timers that count down, each with a red button that stops it |
 | **Alarm** | Opens by itself when a timer ends, also from sleep. Three beeps every 1.5 s for two minutes, or until you tap the screen |
 | **Teach the door** | A guided recording for the door model. The screen asks for one thing at a time ("Open the door", "Close it", "Knock"), with a beep, 31 times in a little under 4 minutes. The board keeps what the accelerometer felt and sends it to the Worker's private bucket. See [The door model](#the-door-model) |
-| **Status** | From [03-apps](../evo-03-apps), drawn again for the dark screen: the board's state, the sensors, brightness, volume, low power and the off button |
+| **Status** | From [03-apps](../evo-03-apps), drawn again for the dark screen: the board's state, the sensors, brightness, volume, low power and the off button. Two pages; swipe up or down to change |
 
 Up to three timers run at the same time. With one timer, the rest screen shows it in large digits with a bar that empties. With two or three, it shows one row for each, and the one that ends first is at the top.
 
@@ -151,7 +151,7 @@ The parsers are tested for this. `h2core.c` and `kdata.c` have host tests that r
 WIFI_ENV=path/to/wifi.env scripts/build.sh cores3-lite/evo-07-kitchen
 ```
 
-Output: `out/cores3-lite-evo-07-kitchen-esp32s3.bin` (merged image) and `cores3-lite/evo-07-kitchen/build/kitchen.bin` (app image for updates over Wi-Fi). With the four kitchen settings in the file, the app image is 1,343,472 bytes.
+Output: `out/cores3-lite-evo-07-kitchen-esp32s3.bin` (merged image) and `cores3-lite/evo-07-kitchen/build/kitchen.bin` (app image for updates over Wi-Fi). With the four kitchen settings in the file, the app image is 1,347,392 bytes.
 
 ## Run it
 
@@ -178,7 +178,7 @@ Every endpoint needs the header `X-Token`:
 | `POST /kitchen?after=N` | Seconds with no touch before it sleeps (10 to 86400), until a restart |
 | `POST /kitchen?prox=N` | How far above its rest value the proximity reading must go to wake the board (5 to 2000), until a restart |
 | `POST /kitchen?deep=N` | Sleep now as if on battery for N seconds (10 to 900), with the cable in: Wi-Fi off, the model on. For tests. The board cannot be reached until it is over |
-| `POST /ui?tap=160,120`, `?swipe=left\|right\|up\|down`, `?card=weather\|transit\|home\|photos\|rest` | A touch, as a finger, or a card, for tests |
+| `POST /ui?tap=160,120`, `?swipe=left\|right\|up\|down`, `?drag=160,200,160,60,600`, `?card=weather\|transit\|home\|photos\|rest` | A touch, as a finger, or a card, for tests. A drag goes down at the first point, moves to the second in that many milliseconds (100 to 5000) and goes up. A point outside the screen gets 400 |
 | `GET /screen.jpg` | What the apps last drew |
 | `GET /record` | The last recording as a `.kdr` file. 404 if there is none, 409 while one runs |
 | `POST /record?start=1`, `?stop=1` | Start a recording, or end it |
@@ -254,25 +254,33 @@ I (329759) record: recording d018752cdb1a90b3 is at the Worker
 
 Then `door_nn.py fetch` brought it to the computer, and it was the same, byte for byte, as what `GET /record` gave.
 
-The Photos card with 7 photos in the bucket, the same day. The first photo came in 0.9 s, and the other six were in memory 6 s later. Then 8 swipes went once around all of them with no new request. Each photo slid in with 7 frames in under half a second, and the one that came by itself after 20 s faded in:
+The Photos card with 11 photos in the bucket, the same day, with build `v0.9.0-59-geaa4081`. A tap on the photo picture of the rest screen opened it. The first photo came in 0.8 s and faded in, and the board fetched the ones around it ahead of time. Then a finger, sent over the network with `drag=`, moved the photo up 140 pixels in 0.6 s. The photo followed it for 14 frames, and the next one was all in 0.17 s after the finger went up. A move down brought the photo before, and a move of 40 pixels sent the photo back to its place:
 
 ```
-I (39835) ui: open photos
-I (40125) net: /photos: ok in 296 ms
-I (40995) net: photo 1 of 7 in 875 ms
-I (41525) photos: photo 1: fade, 4 frames in 451 ms
-I (42025) net: photo 2 of 7 in 1016 ms, ahead of time
-I (42945) net: photo 7 of 7 in 923 ms, ahead of time
-I (43855) net: photo 3 of 7 in 904 ms, ahead of time
-I (44745) net: photo 6 of 7 in 892 ms, ahead of time
-I (45905) net: photo 4 of 7 in 1164 ms, ahead of time
-I (46705) net: photo 5 of 7 in 794 ms, ahead of time
-I (61635) photos: photo 2: fade, 5 frames in 437 ms
-I (65765) photos: photo 3: from the right, 7 frames in 465 ms
-I (67295) photos: photo 4: from the right, 7 frames in 465 ms
+I (37748) ui: open photos
+I (37918) net: /photos: ok in 159 ms
+I (38738) net: photo 1 of 11 in 824 ms
+I (39298) photos: photo 1: fade, 5 frames in 454 ms
+I (40048) net: photo 2 of 11 in 1289 ms, ahead of time
+I (40938) net: photo 11 of 11 in 892 ms, ahead of time
+I (42048) net: photo 3 of 11 in 1102 ms, ahead of time
+I (56518) photos: photo 1: followed the finger for 14 frames in 620 ms, let go at 140 px
+I (56748) photos: photo 2: from below, 5 frames in 170 ms
+I (60008) photos: photo 2: followed the finger for 14 frames in 609 ms, let go at 140 px
+I (60258) photos: photo 1: from above, 5 frames in 176 ms
+I (62868) photos: photo 1: followed the finger for 6 frames in 263 ms, let go at 40 px
+I (63028) photos: photo 1: back to its place, 4 frames in 122 ms
+I (66728) photos: photo 1: followed the finger for 35 frames in 1480 ms, let go at 220 px
+I (66978) photos: photo 2: from below, 4 frames in 160 ms
+I (72118) photos: photo 4: from below, 9 frames in 408 ms
+I (74858) photos: photo 3: from above, 9 frames in 438 ms
 ```
 
-A swipe up from the Photos card opened the rest screen, and a swipe down opened the Home card. With the photos in memory and the two pictures of the effect, the board had 6,430 KB of memory free.
+The last two lines are taps on the lower and the upper half. That is 22 to 29 frames a second. A whole frame takes 31 ms to go to the screen, so 32 a second is the most this screen takes.
+
+The same run went through the gestures of every screen. On Weather, ten swipes up from Now showed the seven pages of Hours, then Days, then Alerts, and stopped there. Swipes down went back the same way. On Bus and tram, a swipe up showed page 2 of 2 and a second one stayed there. On Timers and Status, a swipe up and a swipe down changed the page. A swipe to the side from the Photos card opened the Home card on one side and the rest screen on the other.
+
+On the rest screen, a tap on each of the three pictures opened its card: Bus and tram, Home and Photos. A tap on the weather opened the Weather card. With a timer running the pictures were gone, and a tap in their place opened the running timers. With 8 photos in memory and the two pictures of the effect, the board had 6,334 KB of memory free.
 
 The first request for the weather takes about 6 seconds: the TLS handshake, and the Worker asks AEMET. The next ones use the open connection (0.3 to 0.9 s).
 
@@ -281,6 +289,7 @@ The first request for the weather takes about 6 seconds: the TLS handshake, and 
 - Both door detectors on a real fridge door, and a real recording to train the model.
 - That the alarm and the door beep are heard.
 - A real finger on each button, and the wake by a hand, by the light and by a move.
+- A real finger that moves a photo. The moves here were sent over the network, and `GET /screen.jpg` shows what the apps drew, not what the panel showed while the photo moved.
 - A whole day on battery. The battery tests here were forced with the cable in.
 - A recording that cannot be sent: the tries every minute and the "Not saved" line were not seen on the board.
 - A photo deleted from the bucket while the board still has the old list. The board should ask for a new list at once, but this was not seen on the board.
@@ -293,7 +302,7 @@ The first request for the weather takes about 6 seconds: the TLS handshake, and 
 | `ui.c` | One task that reads the touch every 20 ms, turns presses into taps and swipes, calls the open app, moves the timers on, and decides when the board sleeps, what wakes it and when Wi-Fi goes off. Also `GET /kitchen` and the test endpoints |
 | `app_rest.c`, `app_timers.c`, `app_alarm.c`, `timers.c` | The rest screen, the Timers app, the alarm, and the three timers in plain C |
 | `app_weather.c`, `app_transit.c`, `app_home.c`, `app_photos.c` | The four cards |
-| `pcache.c`, `fx.c` | For the Photos card: which photos stay in memory, and the frames of a photo that comes in. Plain C |
+| `pcache.c`, `fx.c` | For the Photos card: which photos stay in memory, and the fade and the slide of a photo that comes in. Plain C |
 | `net.c` | One task that does every request, one at a time. The answers are parsed into a spare copy and swapped in under a lock, so the screens always read a whole answer. Everything big lives in PSRAM |
 | `h2.c`, `h2core.c` | The HTTP/2 client: the TLS part, and the protocol in plain C |
 | `kdata.c` | The Worker's text and the bridge's JSON as C structs. Plain C. A number further from 0 than 1,000,000 counts as missing |
@@ -302,7 +311,7 @@ The first request for the weather takes about 6 seconds: the TLS handshake, and 
 | `door.c`, `door_nn.c`, `door_model.h` | The two detectors and the model's weights. Plain C |
 | `record.c`, `app_record.c` | The guided recording, its way to the Worker, and its screen |
 | `sensors.c` | From 03-apps, plus the motion sensor's queue |
-| `icons.c` | The weather as small pictures, drawn with circles, lines and boxes, so they need no image files |
+| `icons.c` | The weather and the shortcuts of the rest screen as small pictures, drawn with circles, lines and boxes, so they need no image files |
 | `gfx.c`, `ui_draw.c` | The canvas from 03-apps with smooth edges, and what every screen draws with |
 | `fonts/make_fonts.py`, `font_inter.h` | Inter as bitmaps with 16 levels of gray. The largest size, 96 px, has only the digits and the colon |
 | `sound.c`, `settings.c`, `app_status.c`, `status.c`, `power.c` | From 03-apps, with small changes |
