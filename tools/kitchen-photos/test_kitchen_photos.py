@@ -15,6 +15,18 @@ PLAIN = ["--saturation", "1", "--contrast", "1"]
 RED, GREEN, BLUE = (255, 0, 0), (0, 255, 0), (0, 0, 255)
 
 
+@pytest.fixture(autouse=True)
+def no_face_detector(monkeypatch):
+    """The same on every computer: no test calls the detector of macOS."""
+    monkeypatch.setattr(kp, "Vision", None)
+
+
+def fake_faces(monkeypatch, faces):
+    """Makes the tool believe there is a detector that finds these boxes."""
+    monkeypatch.setattr(kp, "Vision", object())
+    monkeypatch.setattr(kp, "find_faces", lambda im: list(faces))
+
+
 def convert(tmp_path, im, *options, name="in.png", **save):
     """Runs the convert command on one image and returns the .565 bytes."""
     source = tmp_path / name
@@ -97,6 +109,74 @@ def test_cover_crops_the_centre(tmp_path):
     shown = kp.decode(convert(tmp_path, im, "--fit", "cover"))
     for x in (3, 160, 316):
         assert shown.getpixel((x, 120)) == GREEN
+
+
+def test_crop_place_for_faces():
+    # 960x240: the crop is 320 wide and has 640 pixels to move along.
+    place = lambda *faces: kp.face_centering(960, 240, list(faces))
+    assert place() == (0.5, 0.5)
+    assert place((450, 100, 60, 60)) == (0.5, 0.5)  # a face in the middle
+    assert place((600, 100, 40, 40)) == (460 / 640, 0.5)
+    assert place((20, 100, 40, 40)) == (0.0, 0.5)  # stops at the edge of the photo
+    assert place((900, 100, 40, 40)) == (1.0, 0.5)
+    # Two faces that fit in the crop: the middle of the pair.
+    assert place((400, 100, 40, 40), (600, 90, 60, 60)) == (370 / 640, 0.5)
+    # Too far apart: the bigger face wins, in any order.
+    far = (100, 100, 40, 40), (700, 90, 60, 60)
+    assert place(*far) == place(*reversed(far)) == (570 / 640, 0.5)
+    # The middle face fits with the biggest one, the one on the left does not.
+    assert place(*far, (560, 100, 50, 50)) == (500 / 640, 0.5)
+
+
+def test_crop_place_leaves_room_for_hair():
+    # 240x960: the crop is 180 high and has 780 pixels to move along.
+    # A face from 400 to 500 is a head from 360 to 500.
+    assert kp.face_centering(240, 960, [(100, 400, 100, 100)]) == (0.5, 340 / 780)
+    assert kp.face_centering(240, 960, [(100, 10, 100, 100)]) == (0.5, 0.0)
+
+
+def test_faces_move_the_crop(tmp_path, monkeypatch, capsys):
+    # The green third is on the left, and so is the face.
+    im = Image.new("RGB", (960, 240), RED)
+    im.paste(GREEN, (0, 0, 320, 240))
+    fake_faces(monkeypatch, [(130, 90, 60, 60)])
+    shown = kp.decode(convert(tmp_path, im))
+    for x in (3, 160, 316):
+        assert shown.getpixel((x, 120)) == GREEN
+    assert "1 face)" in capsys.readouterr().out
+
+    shown = kp.decode(convert(tmp_path, im, "--no-faces"))
+    assert shown.getpixel((160, 120)) == RED
+    assert " s)\n" in capsys.readouterr().out  # no face count on the line
+
+
+def test_contain_does_not_look_for_faces(tmp_path, monkeypatch):
+    monkeypatch.setattr(kp, "Vision", object())
+    monkeypatch.setattr(kp, "find_faces", lambda im: 1 / 0)
+    convert(tmp_path, Image.new("RGB", (960, 240), GREEN), "--fit", "contain")
+
+
+def test_no_face_detector_is_said_once(tmp_path, capsys):
+    for name in ["a.png", "b.png"]:
+        Image.new("RGB", (32, 24), RED).save(tmp_path / name)
+    out = tmp_path / "out"
+    assert kp.main(["convert", str(tmp_path), "--out", str(out)]) == 0
+    assert capsys.readouterr().err.count("No face detector") == 1
+    assert kp.main(["convert", str(tmp_path), "--out", str(out), "--no-faces"]) == 0
+    assert capsys.readouterr().err == ""
+
+
+def test_face_detector_error_fails_the_photo(tmp_path, monkeypatch, capsys):
+    def broken(im):
+        raise RuntimeError("face detector: no")
+
+    monkeypatch.setattr(kp, "Vision", object())
+    monkeypatch.setattr(kp, "find_faces", broken)
+    Image.new("RGB", (32, 24), RED).save(tmp_path / "a.png")
+    out = tmp_path / "out"
+    assert kp.main(["convert", str(tmp_path / "a.png"), "--out", str(out)]) == 1
+    assert "FAILED: face detector: no" in capsys.readouterr().err
+    assert list(out.iterdir()) == []
 
 
 def test_contain_adds_black_bars(tmp_path):
