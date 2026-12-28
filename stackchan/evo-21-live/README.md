@@ -56,13 +56,13 @@ With the camera on, the robot lost 11 to 131 voice packets a minute while it spo
 Two causes, found with a record of every wait for voice (`GET /video` in the debug build):
 
 1. **Core 0 had no time left.** The Wi-Fi, the network task, the echo canceller and the Opus decoder all ran there. With the encoder on core 1 they slowed down, and core 0 was idle 3 % of the time. The decoder now runs on core 1. The video has a lower priority, so it waits.
-2. **The data channel filled the socket's queue.** When an answer starts, the model sends its text as many small events at once: we saw up to 48 datagrams waiting. Each costs the network task 5 to 10 ms (DTLS, SCTP, its answer). The socket holds 32 datagrams, so for a moment it was full, and the voice that arrived then had nowhere to go. Now the network task empties the socket first and passes the voice on at once. The data channel's datagrams wait in a queue of ours (96 places, in PSRAM), and one is handled each time the socket is empty.
+2. **The data channel filled the socket's queue.** When an answer starts, the model sends its text as many small events at once: we saw up to 51 datagrams waiting. Each costs the network task 5 to 10 ms (DTLS, SCTP, its answer). The socket holds 32 datagrams, so for a moment it was full, and the voice that arrived then had nowhere to go. Now the network task empties the socket first and passes the voice on at once. The data channel's datagrams wait in a queue of ours (96 places, in PSRAM), and one is handled each time the socket is empty.
 
 | Build | Camera on: voice packets lost in a talk | Camera off |
 | --- | --- | --- |
 | Decoder on core 0 | 11 to 131 (6 talks) | 0 to 2 (4 talks) |
 | Decoder on core 1 | 0 to 8 (9 talks), all in the first second of an answer | 0 to 13 (7 talks) |
-| Decoder on core 1, the socket emptied first | 0 (4 talks) | 0 (3 talks) |
+| Decoder on core 1, the socket emptied first | 0 (6 talks) | 0 (3 talks) |
 
 Each talk: about a minute, with one request by text for a long story. The model spoke for 5 to 45 s, and in one talk with the camera on it did not speak.
 
