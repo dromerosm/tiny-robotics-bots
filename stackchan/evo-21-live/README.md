@@ -61,9 +61,11 @@ Two causes, found with a record of every wait for voice (`GET /video` in the deb
 | --- | --- | --- |
 | Decoder on core 0 | 11 to 131 (6 talks) | 0 to 2 (4 talks) |
 | Decoder on core 1 | 0 to 8 (9 talks), all in the first second of an answer | 0 to 13 (7 talks) |
-| Decoder on core 1, the socket emptied first | 0 (6 talks) | 0 (3 talks) |
+| Decoder on core 1, the socket emptied first | 0 (6 talks) | 0 (4 talks), 4 (1 talk) |
 
-Each talk: about a minute, with one request by text for a long story. The model spoke for 5 to 45 s, and in one talk with the camera on it did not speak.
+Each talk: about a minute, with one request by text for a long story (in the last two, for something from the notes). The model spoke for 5 to 45 s, and in one talk with the camera on it did not speak.
+
+The 4 packets of the last row were lost one at a time, 11 s into the talk. No datagram of the data channel was waiting and the network task was idle, so they were lost before the board. The decoder covered them (60 ms) and the speaker did not stop.
 
 What did not help: a longer socket queue (64), more Wi-Fi receive buffers (10 fixed, 64 dynamic), a smaller block-ack window, the decoder's stack in internal RAM, and the speaker at volume 0 (so it is not the amplifier).
 
