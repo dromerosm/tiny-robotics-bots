@@ -18,7 +18,7 @@ The bucket is private. The board asks the Worker for the list (`GET /photos`) an
 
 ## Use
 
-Run these from the root of the repo. Keep your photos outside the repo.
+Run these from the root of the repo. Keep your photos outside the repo, or in `tools/kitchen-photos/photos/`: git ignores that folder, and `out/` too.
 
 ### 1. Convert
 
