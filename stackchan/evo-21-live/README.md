@@ -48,6 +48,33 @@ The proximity sensor is next to the camera, above the screen. In 20-sleep a hand
 
 The head is only for stroking. We tried a double tap on the head to start a talk, and took it out. The sensor (Si12T) gives a level from 0 to 3 for three zones, not clean taps: a light tap is one zone at level 1 for 0.1 to 0.2 s, a zone can stay at level 1 after the hand has gone, and a slow press looks like a stroke. The first rule saw 4 double taps in about 20 tries.
 
+## The screen turns off when nobody is there
+
+On battery the robot sleeps after 2 minutes with no face, no touch and no talk, as 20-sleep does. Movement alone does not keep it awake. The screen, the camera and the servos turn off, and a touch on the head wakes it.
+
+On USB power it never sleeps, so the screen stayed on all day. Now the screen alone turns off after 2 minutes with none of those and no movement (`tr_sleep_idle()` in [tr_board](../../components/tr_board#sleep)). The rest keeps running: the camera still looks for faces and the head still turns.
+
+The screen comes back when the robot finds a face or sees movement, when you touch the screen or the head, or when a talk starts. Movement counts as it does for the head: not in a dark room (under 0.5 lux the picture is noise), and not with something right in front of the camera. The touch that turns it on does nothing else, so it cannot start a talk by mistake. `GET /face` shows `screen: off (nobody there)` while it is off.
+
+Checked on the robot with the time set to 15 s (`POST /sleep?after=15`). The screen went off after 15 s. A request from the page and a talk started from the page turned it on, and it went off again 15 s after each. With the screen off the finder still looked for a face 2.5 times a second.
+
+## The backlight follows the room's light
+
+The backlight was fixed at 20 %. Now it follows the light sensor next to the camera (`backlight.c`):
+
+| Light at the sensor | Backlight |
+| --- | --- |
+| Under 0.5 lux: a dark room | 1 % |
+| A lit room | 20 % |
+| Over 15 lux | 50 % |
+| Over 60 lux | 100 % |
+
+The sensor sits behind the front cover and gets little light: 0.4 lux in a dark room, and 1.8 to 5.1 lux in the same room with the lamp on, with one reading of 8.7. So the levels are few and far apart. The reading is averaged over about 2 s, and the limit to go back is lower than the limit to go up (0.5 and 0.7 lux, 11 and 15, 45 and 60), so a reading at the edge does not make the screen flicker. A hand in front of the sensor shades it, so those readings do not count.
+
+The power chip gives the backlight nine steps, from 2.5 to 3.3 V. 1 % is the lowest step and 20 % is the next one.
+
+`POST /face?backlight=60` keeps one level until a restart, to compare by eye. `backlight=0` follows the light again. `GET /face` shows the level and the average.
+
 ## What we changed in the talk
 
 ### The voice was lost at the start of each answer
@@ -131,6 +158,7 @@ A talk ends by itself after 5 minutes, and after 2 minutes on standby (nobody sp
 | --- | --- |
 | `GET /face` | The screen, the talk and the finder, in short. No token needed |
 | `POST /face?follow=0\|1`, `?view=face\|status\|track`, `?blink=1` | Stop or start following, change the screen, blink |
+| `POST /face?backlight=N` | Keep the backlight at N % (1 to 100). `0` follows the light again |
 | `POST /face?half=..&fix=..&zoom=..&aim=..&motion=..&watch=..` | Follow settings, as in 20-sleep |
 | `GET /video` | The talk: its state and steps, audio, video, WebRTC and data channel numbers, the talk so far, RAM, stacks, the last crash and the boot steps |
 | `POST /video?start=1` / `stop=1` | Start or end a talk. `POST /talk` is the same, for the page at `/app` |
@@ -166,7 +194,9 @@ Not checked yet:
 - **A tap on the mouth to start a talk.** The code is 20-sleep's, but every talk here was started from the Mac.
 - **Following a face**, compared with 20-sleep. The room was dark and empty during the tests.
 - **Sleep on battery**, and the current asleep. Without the two Wi-Fi sleep options it should be near 28 mA, where 20-sleep has 15 mA.
-- **The release build.** Every number here is from the debug build.
+- **The screen coming back with a touch, a face or movement.** Only requests from the page were tried.
+- **The backlight at 1 %, 50 % and 100 %.** On the robot we only saw 20 % in a lit room. The two upper limits are a guess: we have no reading in daylight.
+- **Numbers from the release build.** It runs on the robot, but every number here is from the debug build.
 - **A long talk with a person**, not a story asked by text.
 
 ## Known problems

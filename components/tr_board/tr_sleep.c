@@ -33,7 +33,7 @@ static TaskHandle_t task;
 static EventGroupHandle_t events;
 static tr_sleep_fn hooks[MAX_HOOKS];
 static volatile bool asleep, wake_asked, sleep_asked, usb;
-static volatile int64_t last_activity, last_poll[2], asleep_since;
+static volatile int64_t last_activity, last_seen, last_poll[2], asleep_since;
 static volatile int after_s = CONFIG_TR_SLEEP_AFTER_S;
 static volatile uint32_t steps_asked = TR_SLEEP_ALL;
 static uint32_t steps_done;
@@ -97,6 +97,18 @@ void tr_sleep_on_usb(bool on)
 {
     on_usb = on;
     tr_sleep_activity();
+}
+
+void tr_sleep_seen(void)
+{
+    last_seen = esp_timer_get_time();
+}
+
+bool tr_sleep_idle(void)
+{
+    const int64_t last = last_activity > last_seen ? last_activity : last_seen;
+    return task && !asleep && usb && !on_usb && after_s > 0 &&
+           esp_timer_get_time() - last >= after_s * 1000000LL;
 }
 
 void tr_sleep_head_only(bool on)

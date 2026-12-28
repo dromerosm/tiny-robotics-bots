@@ -941,6 +941,9 @@ static int motion_step(int64_t now)
         motion_skipped++;
         return 0;
     }
+    // Movement that counts: on USB power the screen comes on, or stays on. On battery it does
+    // not keep the robot awake; only a face does.
+    tr_sleep_seen();
     const float ex = (t.mx - MOTION_W / 2.0f) / (MOTION_W / 2.0f);
     const float ey = (t.my - MOTION_H / 2.0f) / (MOTION_H / 2.0f);
     if ((fabsf(ex) <= FOLLOW_DEAD && fabsf(ey) <= FOLLOW_DEAD) || page_moved(now) ||
