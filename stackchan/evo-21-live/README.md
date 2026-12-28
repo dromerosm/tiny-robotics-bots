@@ -43,7 +43,7 @@ The head sensor (Si12T) has three zones and gives a level from 0 to 3 for each. 
 - A **double tap** is two taps with less than 0.45 s between them, and then nothing.
 - A hand that stays, a stroke, three taps, or taps with a hand already on the head do nothing but make the eyes happy.
 
-`POST /face?tap=600,450` changes the two times until a restart. In the debug build the log shows what the zones did in each gesture, for example `2 touches: a double tap (from 00 0:01 200:00 440:01 620:00)`: the time in ms and the three levels in hex.
+The rule is in `tap.c`, with no hardware in it, and `tests/host/test_tap.c` runs it on gestures recorded on the robot. `POST /face?tap=600,450` changes the two times until a restart. In the debug build the log shows what the zones did in each gesture, for example `2 touches: a double tap (from 00 0:01 200:00 440:01 620:00)`: the time in ms and the three levels in hex.
 
 The first rule counted rises of the sensor at the face's 15 frames a second. It saw 4 double taps in about 20 tries.
 
@@ -161,7 +161,7 @@ On 2026-12-28, on USB power:
 
 Not checked yet:
 
-- **The double tap with the new times.** The 0.6 s and 0.45 s come from the log of real tries. Nobody has tried them yet.
+- **The double tap with the new rule.** The 0.6 s and 0.45 s come from the log of real tries, and the host test replays those tries. Nobody has tried it on the robot yet.
 - **Following a face**, compared with 20-sleep. The room was dark and empty during the tests.
 - **Sleep on battery**, and the current asleep. Without the two Wi-Fi sleep options it should be near 28 mA, where 20-sleep has 15 mA.
 - **The release build.** Every number here is from the debug build.

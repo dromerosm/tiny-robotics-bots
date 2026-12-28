@@ -70,6 +70,7 @@
 #include "tr_ota.h"
 #include "tr_screen.h"
 #include "tr_web.h"
+#include "tap.h"
 #include "track.h"
 #include "video.h"
 
@@ -103,13 +104,10 @@ static const char *TAG = "main";
 #define FACE_Y0 40
 #define FACE_Y1 210
 
-// A double tap on the head starts a talk, and ends it. The sensor gives a level (0 to 3) for each
-// of its three zones. A tap is a short touch: a zone that was at 0 gets stronger, and soon all the
-// zones are back where they were. A double tap is two taps close together, and then nothing. A
-// hand that stays, a stroke, three taps, or taps with a hand already on the head are not one.
-// Measured on the robot: a quick tap lasts 80 to 250 ms, a slow one 500 ms and more, and the next
-// one starts 80 to 350 ms later. So the sensor is read every HEAD_MS in its own small task: the
-// face's 15 frames a second miss taps, and in a talk the face task waits for the voice.
+// A double tap on the head starts a talk, and ends it (tap.c). Measured on the robot: a quick tap
+// lasts 80 to 250 ms, a slow one 500 ms and more, and the next one starts 80 to 350 ms later. So
+// the sensor is read every HEAD_MS in its own small task: the face's 15 frames a second miss
+// taps, and in a talk the face task waits for the voice.
 // POST /face?tap= changes the two times until a restart.
 #define HEAD_MS 20
 static volatile int tap_max_ms = 600;   // a touch longer than this is not a tap
@@ -118,104 +116,47 @@ static volatile int double_taps;        // how many were seen, for GET /face
 static volatile bool head_rose;         // a touch on the head the face task has not seen yet
 static volatile bool head_tapped;       // a double tap the face task has not seen yet
 
-// Some zone of now is stronger than in rest; from_zero: only zones that rest at 0 count.
-static bool head_above(int now, int rest, bool from_zero)
-{
-    for (int z = 0; z < 3; z++) {
-        const int n = now >> 2 * z & 3, r = rest >> 2 * z & 3;
-        if (n > r && (!from_zero || r == 0)) {
-            return true;
-        }
-    }
-    return false;
-}
-
-// Every HEAD_MS, with the zones' levels (2 bits each; below 0: not read). True once, when a
-// double tap ends.
+// Every HEAD_MS, with the zones' levels (below 0: not read). True once, when a double tap ends.
 static bool double_tap(int64_t now, int levels)
 {
-    static int rest = -1; // the levels with no touch going on
-    static int taps;      // touches in this gesture so far
-    static bool down, spoiled;
-    static int64_t t_down, t_up;
+    static tap_t tap = {.rest = -1};
 #if CONFIG_EVO06_DEBUG
     // What the zones did in this gesture, to tune the times: each change, as ms:levels.
     static char seen[160];
     static int seen_at, levels_before = -1;
     static int64_t first;
+    const bool idle = !tap.down && !tap.taps;
+    const int rest = tap.rest < 0 ? levels : tap.rest;
 #endif
-    if (levels < 0) {
-        return false;
-    }
-    if (rest < 0) {
-        rest = levels;
-    }
-    bool ended = false;
-    if (!down) {
-        if (head_above(levels, rest, true)) { // a touch begins
-            down = true;
-            t_down = now;
-            if (!taps) {
-                // With a hand on the head already (two zones or more at 2 or 3), its small
-                // changes look like taps. A zone at 1 is no hand: zones stay there for a while
-                // after a touch.
-                int on = 0;
-                for (int z = 0; z < 3; z++) {
-                    on += (rest >> 2 * z & 3) >= 2;
-                }
-                spoiled = on >= 2;
+    int touches = 0;
+    const int ended = tap_step(&tap, now, levels, tap_max_ms, tap_after_ms, &touches);
 #if CONFIG_EVO06_DEBUG
-                first = now;
-                seen_at = snprintf(seen, sizeof(seen), "from %02x", rest);
-                levels_before = rest;
-#endif
-            }
-        } else {
-            rest = levels; // no zone that rests at 0 is up: the rest follows the levels
-            ended = taps && now - t_up >= tap_after_ms * 1000LL;
+    if (levels >= 0) {
+        if (idle && tap.down) {
+            first = now;
+            seen_at = snprintf(seen, sizeof(seen), "from %02x", rest);
+            levels_before = rest;
         }
-    } else if (!head_above(levels, rest, false)) { // the touch ends
-        down = false;
-        t_up = now;
-        taps++;
-        spoiled |= now - t_down > tap_max_ms * 1000LL;
-        rest = levels;
-    } else if (now - t_down > 3000000) {
-        // Up for 3 s: a hand that stays, or a zone that stays at a level with no hand on it
-        // (ours did, for minutes). Either way this is the rest now.
-        down = false;
-        t_up = now;
-        taps++;
-        spoiled = true;
-        rest = levels;
+        if ((tap.down || tap.taps) && levels != levels_before && seen_at < (int)sizeof(seen) - 12) {
+            seen_at += snprintf(seen + seen_at, sizeof(seen) - seen_at, " %d:%02x",
+                                (int)((now - first) / 1000), levels);
+        }
+        levels_before = levels;
     }
-#if CONFIG_EVO06_DEBUG
-    if ((down || taps) && levels != levels_before && seen_at < (int)sizeof(seen) - 12) {
-        seen_at += snprintf(seen + seen_at, sizeof(seen) - seen_at, " %d:%02x",
-                            (int)((now - first) / 1000), levels);
-    }
-    levels_before = levels;
 #endif
-    if (!ended) {
+    if (ended == TAP_NONE) {
         return false;
     }
-    const bool yes = taps == 2 && !spoiled;
+    const char *what = ended == TAP_DOUBLE    ? ": a double tap"
+                       : ended == TAP_SPOILED ? ", not taps"
+                                              : "";
 #if CONFIG_EVO06_DEBUG
-    ESP_LOGI("face", "head: %d touch%s%s (%s)", taps, taps == 1 ? "" : "es",
-             yes       ? ": a double tap"
-             : spoiled ? ", not taps"
-                       : "",
-             seen);
+    ESP_LOGI("face", "head: %d touch%s%s (%s)", touches, touches == 1 ? "" : "es", what, seen);
 #else
-    ESP_LOGI("face", "head: %d touch%s%s", taps, taps == 1 ? "" : "es",
-             yes       ? ": a double tap"
-             : spoiled ? ", not taps"
-                       : "");
+    ESP_LOGI("face", "head: %d touch%s%s", touches, touches == 1 ? "" : "es", what);
 #endif
-    taps = 0;
-    spoiled = false;
-    double_taps += yes;
-    return yes;
+    double_taps += ended == TAP_DOUBLE;
+    return ended == TAP_DOUBLE;
 }
 
 static void head_task(void *arg)
