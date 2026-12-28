@@ -3,7 +3,8 @@
 // One task does every request, one at a time. The answers are parsed into a
 // spare copy and swapped in under a lock, so the screens always read a whole
 // answer. Everything big lives in PSRAM: the two copies of each answer, the
-// text buffer and two photos (the one shown and the one coming).
+// text buffer and the photos: the one coming, and PHOTO_SLOTS of them around
+// the one on the screen (pcache.c), so that a swipe finds its photo here.
 //
 // The Worker is asked over HTTP/2 (h2.c): its zone challenges every HTTP/1.1
 // request, which is all esp_http_client speaks. Its connection is kept open
@@ -26,6 +27,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "h2.h"
+#include "pcache.h"
 #include "record.h"
 #include "sdkconfig.h"
 #include "tr_ota.h"
@@ -46,13 +48,18 @@ typedef struct {
     char error[20];
 } source_t;
 
+// Photos kept in memory: the one on the screen, 4 ahead and 3 back. A swipe
+// then shows its photo at once, and a slideshow of up to 8 photos asks the
+// Worker for each of them only once. 1.2 MB of the 8 MB of PSRAM.
+#define PHOTO_SLOTS 8
+
 typedef struct {
     weather_t weather, weather_new;
     transit_t transit, transit_new;
     photos_t photos, photos_new;
     plugs_t plugs, plugs_new;
     char text[TEXT_MAX];
-    uint16_t photo[PHOTO_BYTES / 2], photo_new[PHOTO_BYTES / 2];
+    uint16_t photo[PHOTO_SLOTS][PHOTO_BYTES / 2], photo_new[PHOTO_BYTES / 2];
 } data_t;
 
 typedef struct {
@@ -70,7 +77,7 @@ static SemaphoreHandle_t lock;
 static TaskHandle_t task;
 static volatile bool awake;
 static volatile int photo_want = -1; // the photo the card asks for
-static int photo_have = -1;          // the one in d->photo
+static int photo_held[PHOTO_SLOTS];  // the photo in each d->photo, or -1
 static int64_t photo_retry_ms;       // after a photo that did not come: not before this
 static plug_cmd_t cmds[4];
 static volatile int n_cmds;
@@ -228,12 +235,17 @@ bool net_photo_get(int index, uint16_t *canvas)
         return false;
     }
     xSemaphoreTake(lock, portMAX_DELAY);
-    const bool here = photo_have == index && index >= 0;
-    if (here) {
-        memcpy(canvas, d->photo, PHOTO_BYTES);
+    int slot = -1;
+    for (int i = 0; i < PHOTO_SLOTS && index >= 0; i++) {
+        if (photo_held[i] == index) {
+            slot = i;
+        }
+    }
+    if (slot >= 0) {
+        memcpy(canvas, d->photo[slot], PHOTO_BYTES);
     }
     xSemaphoreGive(lock);
-    return here;
+    return slot >= 0;
 }
 
 void net_plug_set(int dev, int sw, bool on)
@@ -274,6 +286,13 @@ static void fail(net_kind_t kind, const char *error)
     xSemaphoreGive(lock);
 }
 
+static void photos_forget(void)
+{
+    for (int i = 0; i < PHOTO_SLOTS; i++) {
+        photo_held[i] = -1;
+    }
+}
+
 // The new answer is in its spare copy: swap it in.
 static void publish(net_kind_t kind)
 {
@@ -283,10 +302,10 @@ static void publish(net_kind_t kind)
     } else if (kind == NET_TRANSIT) {
         d->transit = d->transit_new;
     } else if (kind == NET_PHOTOS) {
-        // A new list: the photo in memory may not be the same one any more.
+        // A new list: the photos in memory may not be the same ones any more.
         if (memcmp(&d->photos, &d->photos_new, sizeof(d->photos))) {
             d->photos = d->photos_new;
-            photo_have = -1;
+            photos_forget();
         }
     } else {
         d->plugs = d->plugs_new;
@@ -479,19 +498,50 @@ static void fetch(net_kind_t kind)
     }
 }
 
-// The photo the card asked for, if it is not the one in memory.
+// The photo to bring to memory now: the one the card asked for, and then
+// those around it. -1: none. `name` gets its name, `wanted` whether it is
+// the one the card waits for.
+static int photo_pick(char name[PHOTO_NAME], bool *wanted)
+{
+    xSemaphoreTake(lock, portMAX_DELAY);
+    const int want = photo_want;
+    int index = -1;
+    if (src[NET_PHOTOS].watched && now_ms() >= photo_retry_ms) {
+        index = pcache_next(photo_held, PHOTO_SLOTS, d->photos.n, want);
+    }
+    if (index >= 0) {
+        strlcpy(name, d->photos.names[index], PHOTO_NAME);
+        *wanted = index == want;
+    }
+    xSemaphoreGive(lock);
+    return index;
+}
+
+// The photo in d->photo_new is photo `index`, called `name`: keep it, unless
+// the list changed while it came.
+static bool photo_keep(int index, const char *name)
+{
+    xSemaphoreTake(lock, portMAX_DELAY);
+    const int n = d->photos.n;
+    const bool same = index < n && !strcmp(d->photos.names[index], name);
+    const int slot = same ? pcache_slot(photo_held, PHOTO_SLOTS, n, photo_want) : -1;
+    if (slot >= 0) {
+        memcpy(d->photo[slot], d->photo_new, PHOTO_BYTES);
+        photo_held[slot] = index;
+        src[NET_PHOTOS].failed = false;
+        src[NET_PHOTOS].error[0] = 0;
+    }
+    xSemaphoreGive(lock);
+    return slot >= 0;
+}
+
+// One photo for each pass: the others wait their turn.
 static void fetch_photo(void)
 {
     char url[160], name[PHOTO_NAME];
-    xSemaphoreTake(lock, portMAX_DELAY);
-    const int want = photo_want;
-    const bool needed = src[NET_PHOTOS].watched && want >= 0 && want < d->photos.n &&
-                        want != photo_have && now_ms() >= photo_retry_ms;
-    if (needed) {
-        strlcpy(name, d->photos.names[want], sizeof(name));
-    }
-    xSemaphoreGive(lock);
-    if (!needed) {
+    bool wanted = false;
+    const int index = photo_pick(name, &wanted);
+    if (index < 0) {
         return;
     }
     snprintf(url, sizeof(url), "/photos/%s", name);
@@ -500,17 +550,24 @@ static void fetch_photo(void)
     const int status = worker_get(url, (char *)d->photo_new, PHOTO_BYTES, 20000, &len);
     if (status != 200 || len != PHOTO_BYTES) {
         ESP_LOGW(TAG, "photo %s: status %d, %d bytes", name, status, len);
-        fail(NET_PHOTOS, status == 200 ? "bad photo" : "no photo");
+        if (wanted) { // one that only came ahead of time is not missed yet
+            fail(NET_PHOTOS, status == 200 ? "bad photo" : "no photo");
+        }
+        xSemaphoreTake(lock, portMAX_DELAY);
         photo_retry_ms = now_ms() + 10000; // not at once again
+        // It is in the list and not in the bucket: the list is old. Ask for a
+        // new one now, but not over and over.
+        if (status == 404 && now_ms() - src[NET_PHOTOS].ok_ms > 30000) {
+            src[NET_PHOTOS].try_ms = 0;
+        }
+        xSemaphoreGive(lock);
         return;
     }
-    xSemaphoreTake(lock, portMAX_DELAY);
-    memcpy(d->photo, d->photo_new, PHOTO_BYTES);
-    photo_have = want;
-    src[NET_PHOTOS].failed = false;
-    src[NET_PHOTOS].error[0] = 0;
-    xSemaphoreGive(lock);
-    ESP_LOGI(TAG, "photo %d of %d in %d ms", want + 1, d->photos.n, (int)(now_ms() - t0));
+    if (photo_keep(index, name)) {
+        ESP_LOGI(TAG, "photo %d of %d in %d ms%s", index + 1, net_photo_count(),
+                 (int)(now_ms() - t0), wanted ? "" : ", ahead of time");
+        xTaskNotifyGive(task); // the next one at once
+    }
 }
 
 // The next switch the Home card asked for. True if there was one.
@@ -603,15 +660,16 @@ static void demo_fetch(net_kind_t kind)
 
 static void demo_photo_step(void)
 {
-    const int want = photo_want;
-    if (want < 0 || want >= DEMO_PHOTOS || want == photo_have) {
+    char name[PHOTO_NAME];
+    bool wanted = false;
+    const int index = photo_pick(name, &wanted);
+    if (index < 0 || index >= DEMO_PHOTOS) {
         return;
     }
-    demo_photo(want, d->photo_new);
-    xSemaphoreTake(lock, portMAX_DELAY);
-    memcpy(d->photo, d->photo_new, PHOTO_BYTES);
-    photo_have = want;
-    xSemaphoreGive(lock);
+    demo_photo(index, d->photo_new);
+    if (photo_keep(index, name)) {
+        xTaskNotifyGive(task);
+    }
 }
 
 static void net_task(void *arg)
@@ -650,6 +708,7 @@ static void net_task(void *arg)
 
 void net_start(void)
 {
+    photos_forget();
     lock = xSemaphoreCreateMutex();
     d = heap_caps_calloc(1, sizeof(*d), MALLOC_CAP_SPIRAM);
     if (!lock || !d) {

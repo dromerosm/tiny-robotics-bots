@@ -47,7 +47,8 @@ bool net_weather_now(int *temp, wx_icon_t *icon, int *warn_level);
 
 // Photos: how many there are, and one of them at a time. net_photo_want()
 // asks for photo `index` (0 to count - 1); net_photo_get() copies it to a
-// canvas of 320 x 240 pixels once it is here.
+// canvas of 320 x 240 pixels once it is here. The photos around it come to
+// memory too, so the next and the one before are there at once.
 int net_photo_count(void);
 void net_photo_want(int index);
 bool net_photo_get(int index, uint16_t *canvas);

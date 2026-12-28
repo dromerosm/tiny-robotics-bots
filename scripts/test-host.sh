@@ -11,6 +11,9 @@ for test in tests/host/test_*.c; do
     test_watch) extra="stackchan/evo-19-watch/main/watch.c" ; libs="-lm" ;;
     test_timers) extra="cores3-lite/evo-07-kitchen/main/timers.c" ; libs="" ;;
     test_door) extra="cores3-lite/evo-07-kitchen/main/door.c" ; libs="-lm" ;;
+    test_pcache) extra="cores3-lite/evo-07-kitchen/main/pcache.c" ; libs="" ;;
+    # Its photo effects copy pixels between pictures: with the sanitizers.
+    test_fx) extra="cores3-lite/evo-07-kitchen/main/fx.c -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all" ; libs="" ;;
     test_door_nn) extra="cores3-lite/evo-07-kitchen/main/door_nn.c" ; libs="-lm" ;;
     # evo-07-kitchen's parsers read text from the network: with the sanitizers too.
     test_kdata) extra="cores3-lite/evo-07-kitchen/main/kdata.c -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all" ; libs="" ;;

@@ -12,6 +12,8 @@ typedef struct {
     const char *name;
     bool full;                                 // no header band: it gets every touch
     bool card;                                 // one of the cards a swipe goes through
+    bool pages;                                // a card with pages of its own: a swipe to the
+                                               // side goes to touch(), one up or down leaves it
     void (*enter)(void);                       // draw the first screen
     void (*tick)(void);                        // every 20 ms while open
     void (*touch)(ui_event_t e, int x, int y); // taps and swipes (not the back arrow)

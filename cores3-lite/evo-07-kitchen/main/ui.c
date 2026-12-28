@@ -418,9 +418,16 @@ static void ui_task(void *arg)
         } else if (down) { // finger up: a tap or a swipe
             const int dx = x - x0, dy = y - y0;
             const bool swipe = abs(dx) > 60 && abs(dx) > 2 * abs(dy);
-            if (open_app->card && (swipe || y0 >= UI_CARD_BOTTOM + 2)) {
+            // A card with pages of its own keeps the swipes to the side: there,
+            // one up goes to the next card and one down to the card before.
+            const bool up_down = open_app->pages && abs(dy) > 60 && abs(dy) > 2 * abs(dx);
+            const bool turn = open_app->pages ? up_down : swipe;
+            if (open_app->card && (turn || (!swipe && y0 >= UI_CARD_BOTTOM + 2))) {
                 // From card to card: a swipe, or a tap on the dots.
-                const int step = swipe ? (dx < 0 ? 1 : -1) : x0 < GFX_W / 2 ? -1 : 1;
+                const int step = up_down          ? (dy < 0 ? 1 : -1)
+                                 : swipe          ? (dx < 0 ? 1 : -1)
+                                 : x0 < GFX_W / 2 ? -1
+                                                  : 1;
                 sound_click();
                 show(cards[(card_index(open_app) + step + CARD_COUNT) % CARD_COUNT]);
             } else if (!open_app->full && !swipe && x0 < 64 && y0 < UI_HEADER_H) {
@@ -469,7 +476,7 @@ static void ui_task(void *arg)
 
 // ---- over the network ----
 
-// POST /ui?tap=160,120 or ?swipe=left|right (token): a touch, as a finger.
+// POST /ui?tap=160,120 or ?swipe=left|right|up|down (token): a touch, as a finger.
 // POST /ui?card=weather (rest, weather, transit, home, photos): open a card.
 static esp_err_t ui_post(httpd_req_t *req)
 {
@@ -486,8 +493,9 @@ static esp_err_t ui_post(httpd_req_t *req)
         f.x2 = f.x;
         f.y2 = f.y;
     } else if (httpd_query_key_value(q, "swipe", v, sizeof(v)) == ESP_OK) {
-        const bool left = v[0] == 'l';
-        f = (fake_t){left ? 250 : 70, 140, left ? 70 : 250, 140};
+        const bool left = v[0] == 'l', up = v[0] == 'u';
+        f = up || v[0] == 'd' ? (fake_t){160, up ? 190 : 60, 160, up ? 60 : 190}
+                              : (fake_t){left ? 250 : 70, 140, left ? 70 : 250, 140};
     } else if (httpd_query_key_value(q, "card", v, sizeof(v)) == ESP_OK) {
         for (int i = 0; i < CARD_COUNT; i++) {
             if (!strcmp(v, cards[i]->name)) {
@@ -499,7 +507,8 @@ static esp_err_t ui_post(httpd_req_t *req)
         tr_ota_send_error(req, "400 Bad Request", "card=rest|weather|transit|home|photos\n");
         return ESP_OK;
     } else {
-        tr_ota_send_error(req, "400 Bad Request", "tap=x,y, swipe=left|right or card=name\n");
+        tr_ota_send_error(req, "400 Bad Request",
+                          "tap=x,y, swipe=left|right|up|down or card=name\n");
         return ESP_OK;
     }
     xQueueSend(fakes, &f, 0);

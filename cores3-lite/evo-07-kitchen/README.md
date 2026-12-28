@@ -12,7 +12,7 @@ The CoreS3 Lite as a kitchen magnet. It sticks to the fridge door and shows a bi
 
 ## The screens
 
-The rest screen and four cards sit side by side. A swipe goes from one to the next, around and around. So does a tap on the dots at the bottom.
+The rest screen and four cards sit side by side. A swipe goes from one to the next, around and around. So does a tap on the dots at the bottom. The Photos card keeps the swipes to the side for its photos: there, a swipe up goes to the next card and a swipe down to the card before.
 
 | Screen | What it does |
 | --- | --- |
@@ -20,7 +20,7 @@ The rest screen and four cards sit side by side. A swipe goes from one to the ne
 | **Weather** | AEMET's forecast, in four pages. **Now:** the sky, the temperature, the weather station's last reading and a line when a warning is in force. **Hours:** the next hours, six at a time. **Days:** the week, with each day's range of temperatures as a bar. **Alerts:** AEMET's warnings. When AEMET did not answer, the card says that the warnings are not known. It never says "no warnings" without knowing |
 | **Bus and tram** | When the next ones leave from the stops near home, asked again every 30 seconds while the card is open. Three stops fit on a page; a tap shows the next page |
 | **Home** | The fridge door on top: closed or open and for how long, how many times it was opened today, and the longest time. Under it, one button for each plug. Blue is on. A tap switches it, and the dot turns amber until the bridge says it is done. A tap on the fridge panel opens **Teach the door** |
-| **Photos** | The pictures of a private bucket, one at a time, the whole screen. A tap on the right half shows the next one, on the left half the one before. Left alone, it moves on every 20 seconds |
+| **Photos** | The pictures of a private bucket, one at a time, the whole screen. A swipe to the left shows the next one, to the right the one before. Taps on the right and left halves do the same. Left alone, it moves on every 20 seconds. A photo slides in from the side the finger asked for, or fades in when it comes by itself. The board keeps 8 photos in memory around the one on the screen, so the next one is there before you ask |
 | **Timers** | Two pages; swipe to change. **Timer:** eight usual times as buttons (3, 5, 8, 10, 12, 18, 25 and 45 minutes), where one tap starts the timer, and a selector for any other time from 1 to 180 minutes. **Running:** the timers that count down, each with a red button that stops it |
 | **Alarm** | Opens by itself when a timer ends, also from sleep. Three beeps every 1.5 s for two minutes, or until you tap the screen |
 | **Teach the door** | A guided recording for the door model. The screen asks for one thing at a time ("Open the door", "Close it", "Knock"), with a beep, 31 times in a little under 4 minutes. The board keeps what the accelerometer felt and sends it to the Worker's private bucket. See [The door model](#the-door-model) |
@@ -151,7 +151,7 @@ The parsers are tested for this. `h2core.c` and `kdata.c` have host tests that r
 WIFI_ENV=path/to/wifi.env scripts/build.sh cores3-lite/evo-07-kitchen
 ```
 
-Output: `out/cores3-lite-evo-07-kitchen-esp32s3.bin` (merged image) and `cores3-lite/evo-07-kitchen/build/kitchen.bin` (app image for updates over Wi-Fi). With the four kitchen settings in the file, the app image is 1,341,840 bytes.
+Output: `out/cores3-lite-evo-07-kitchen-esp32s3.bin` (merged image) and `cores3-lite/evo-07-kitchen/build/kitchen.bin` (app image for updates over Wi-Fi). With the four kitchen settings in the file, the app image is 1,343,472 bytes.
 
 ## Run it
 
@@ -167,7 +167,7 @@ curl -m 300 -H "X-Token: <token>" --data-binary @cores3-lite/evo-07-kitchen/buil
 
 It uses the same partition table as the other CoreS3 Lite evos, so an update works in both directions.
 
-**On your computer.** `scripts/test-host.sh` runs the tests of the timers, the door, the door model, the Worker's text and the HTTP/2 client. `tests/host/h2_live.c` asks real servers through `openssl s_client`. Run that one by hand, and never with a real token.
+**On your computer.** `scripts/test-host.sh` runs the tests of the timers, the door, the door model, the Worker's text, the HTTP/2 client, the photo memory and the photo effects. `tests/host/h2_live.c` asks real servers through `openssl s_client`. Run that one by hand, and never with a real token.
 
 Every endpoint needs the header `X-Token`:
 
@@ -178,7 +178,7 @@ Every endpoint needs the header `X-Token`:
 | `POST /kitchen?after=N` | Seconds with no touch before it sleeps (10 to 86400), until a restart |
 | `POST /kitchen?prox=N` | How far above its rest value the proximity reading must go to wake the board (5 to 2000), until a restart |
 | `POST /kitchen?deep=N` | Sleep now as if on battery for N seconds (10 to 900), with the cable in: Wi-Fi off, the model on. For tests. The board cannot be reached until it is over |
-| `POST /ui?tap=160,120`, `?swipe=left\|right`, `?card=weather\|transit\|home\|photos\|rest` | A touch, as a finger, or a card, for tests |
+| `POST /ui?tap=160,120`, `?swipe=left\|right\|up\|down`, `?card=weather\|transit\|home\|photos\|rest` | A touch, as a finger, or a card, for tests |
 | `GET /screen.jpg` | What the apps last drew |
 | `GET /record` | The last recording as a `.kdr` file. 404 if there is none, 409 while one runs |
 | `POST /record?start=1`, `?stop=1` | Start a recording, or end it |
@@ -254,6 +254,26 @@ I (329759) record: recording d018752cdb1a90b3 is at the Worker
 
 Then `door_nn.py fetch` brought it to the computer, and it was the same, byte for byte, as what `GET /record` gave.
 
+The Photos card with 7 photos in the bucket, the same day. The first photo came in 0.9 s, and the other six were in memory 6 s later. Then 8 swipes went once around all of them with no new request. Each photo slid in with 7 frames in under half a second, and the one that came by itself after 20 s faded in:
+
+```
+I (39835) ui: open photos
+I (40125) net: /photos: ok in 296 ms
+I (40995) net: photo 1 of 7 in 875 ms
+I (41525) photos: photo 1: fade, 4 frames in 451 ms
+I (42025) net: photo 2 of 7 in 1016 ms, ahead of time
+I (42945) net: photo 7 of 7 in 923 ms, ahead of time
+I (43855) net: photo 3 of 7 in 904 ms, ahead of time
+I (44745) net: photo 6 of 7 in 892 ms, ahead of time
+I (45905) net: photo 4 of 7 in 1164 ms, ahead of time
+I (46705) net: photo 5 of 7 in 794 ms, ahead of time
+I (61635) photos: photo 2: fade, 5 frames in 437 ms
+I (65765) photos: photo 3: from the right, 7 frames in 465 ms
+I (67295) photos: photo 4: from the right, 7 frames in 465 ms
+```
+
+A swipe up from the Photos card opened the rest screen, and a swipe down opened the Home card. With the photos in memory and the two pictures of the effect, the board had 6,430 KB of memory free.
+
 The first request for the weather takes about 6 seconds: the TLS handshake, and the Worker asks AEMET. The next ones use the open connection (0.3 to 0.9 s).
 
 **Still to check on the board, by a person:**
@@ -263,6 +283,7 @@ The first request for the weather takes about 6 seconds: the TLS handshake, and 
 - A real finger on each button, and the wake by a hand, by the light and by a move.
 - A whole day on battery. The battery tests here were forced with the cable in.
 - A recording that cannot be sent: the tries every minute and the "Not saved" line were not seen on the board.
+- A photo deleted from the bucket while the board still has the old list. The board should ask for a new list at once, but this was not seen on the board.
 - The current asleep. It is not measured.
 
 ## How it works
@@ -272,6 +293,7 @@ The first request for the weather takes about 6 seconds: the TLS handshake, and 
 | `ui.c` | One task that reads the touch every 20 ms, turns presses into taps and swipes, calls the open app, moves the timers on, and decides when the board sleeps, what wakes it and when Wi-Fi goes off. Also `GET /kitchen` and the test endpoints |
 | `app_rest.c`, `app_timers.c`, `app_alarm.c`, `timers.c` | The rest screen, the Timers app, the alarm, and the three timers in plain C |
 | `app_weather.c`, `app_transit.c`, `app_home.c`, `app_photos.c` | The four cards |
+| `pcache.c`, `fx.c` | For the Photos card: which photos stay in memory, and the frames of a photo that comes in. Plain C |
 | `net.c` | One task that does every request, one at a time. The answers are parsed into a spare copy and swapped in under a lock, so the screens always read a whole answer. Everything big lives in PSRAM |
 | `h2.c`, `h2core.c` | The HTTP/2 client: the TLS part, and the protocol in plain C |
 | `kdata.c` | The Worker's text and the bridge's JSON as C structs. Plain C. A number further from 0 than 1,000,000 counts as missing |
