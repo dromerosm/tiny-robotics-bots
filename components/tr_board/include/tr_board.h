@@ -199,6 +199,9 @@ bool tr_touch_read(int *x, int *y);
 // stronger since the last read; 0 otherwise. A zone can stay high with no hand
 // on it, so only a rise counts as a touch.
 int tr_head_touch(void);
+// The zones as tr_head_touch() last read them, a rise or not; -1 if it could
+// not read them.
+int tr_head_levels(void);
 
 // The two microphones (ES7210 on I2S: MCLK G0, BCLK G34, WS G33, data G14).
 // start sets them up once, 16 bits, at sample_rate: channels 1 gives MIC1
