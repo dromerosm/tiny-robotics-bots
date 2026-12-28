@@ -15,8 +15,8 @@
 // The target grows by a block at each underrun (up to TGT_MAX) and comes back by half a block after
 // 10 s without one. Over the target by DRAIN, quiet blocks are skipped (no voice is cut); a jump
 // back to the target is kept for a buffer over CUT.
-// 160 ms, not evo-06-video's 100: on the StackChan the Wi-Fi held the voice back for 60 to 140 ms
-// two or three times a minute, and each time a 100 ms buffer ran dry in the middle of a word.
+// 160 ms, not evo-06-video's 100: on the StackChan the voice came 60 to 140 ms late two or three
+// times a minute, and each time a 100 ms buffer ran dry in the middle of a word.
 #define START   2560 // 160 ms buffered before playing starts: the target at the start of a talk
 #define TGT_MAX 4160 // 260 ms
 #define DRAIN   1600 // 100 ms over the target: skip quiet blocks
@@ -477,7 +477,12 @@ int voice_start(int aec)
     if (pkts && pcm && esp_opus_dec_open(&oc, sizeof oc, &d) == ESP_AUDIO_ERR_OK) {
         dec = d;
         dec_run = 1;
-        if (xTaskCreatePinnedToCoreWithCaps(opus_task, "opus", 16384, NULL, 6, &decoder, 0,
+        // On core 1, with the video (evo-06-video has it on core 0). On core 0 the Wi-Fi, the
+        // network task and the echo canceller run, and with the camera on the decoder left them
+        // no time: 3 % of core 0 idle while the robot spoke, and voice lost all through its
+        // answer. Here core 0 keeps 30 to 45 % idle. The video has a lower priority (3) and gives
+        // way: 5 to 7.9 frames a second while the robot speaks.
+        if (xTaskCreatePinnedToCoreWithCaps(opus_task, "opus", 16384, NULL, 6, &decoder, 1,
                                             MALLOC_CAP_SPIRAM) != pdPASS) {
             dec_run = 0;
             decoder = NULL;

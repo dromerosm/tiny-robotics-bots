@@ -194,8 +194,8 @@ static void cpu_mark(void);
 #endif
 static EXT_RAM_BSS_ATTR char event_types[600];
 #if CONFIG_EVO06_DEBUG
-static char last_event[700];       // the last event that is not a transcript delta, cut
-static char last_heard_event[300]; // the last input transcript event, cut
+static EXT_RAM_BSS_ATTR char last_event[700]; // the last event that is not a transcript delta, cut
+static EXT_RAM_BSS_ATTR char last_heard_event[300]; // the last input transcript event, cut
 #endif
 static char last_type[56];
 
@@ -856,6 +856,12 @@ esp_err_t live_get(httpd_req_t *req)
         send_text(req, text);
         send_text(req, "\n");
     }
+#if CONFIG_EVO06_DEBUG
+    send_text(req, "voice waits over 60 ms and gaps:\n");
+    for (int i = 0; webrtc_holds(i, text, sizeof(text)) == 0; i++) {
+        send_text(req, text);
+    }
+#endif
     audio_stats(text, sizeof(text));
     send_text(req, text);
     video_stats(text, sizeof(text));
@@ -1006,15 +1012,6 @@ esp_err_t live_post(httpd_req_t *req)
                              "\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":"
                              "\"Describe en una frase lo que ves ahora mismo por la camara.\"}]}}");
             send_event("{\"type\":\"response.create\"}");
-        }
-        // keep=0|2|3: which part of the encoder's memory stays in internal RAM (video.h), then
-        // a restart.
-        if (httpd_query_key_value(query, "keep", value, sizeof(value)) == ESP_OK &&
-            state == LIVE_OFF) {
-            video_keep(atoi(value));
-            httpd_resp_sendstr(req, "restarting\n");
-            vTaskDelay(pdMS_TO_TICKS(500));
-            esp_restart();
         }
 #endif
         // sleep=1: sleep now (not in a talk); wake=1: wake now.

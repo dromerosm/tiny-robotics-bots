@@ -34,6 +34,7 @@ int h264cam_init(h264cam_t *h, const h264cam_config_t *cfg, void *persist, void 
     h->enc = persist;
     h->scratch = scratch;
     h->yuv = frame;
+    h->uv = frame + cfg->width * cfg->height;
     h->force_key = 0;
     return H264E_init((H264E_persist_t *)persist, &p);
 }
@@ -41,7 +42,7 @@ int h264cam_init(h264cam_t *h, const h264cam_config_t *cfg, void *persist, void 
 void h264cam_load_yuyv(h264cam_t *h, const uint8_t *src)
 {
     int w = h->cfg.width, ht = h->cfg.height, pw = w;
-    uint8_t *y = h->yuv, *u = y + w * ht, *v = u + w * ht / 4;
+    uint8_t *y = h->yuv, *u = h->uv, *v = u + w * ht / 4;
     for (int r = 0; r < ht; r += 2) {
         const uint8_t *s0 = src + r * w * 2, *s1 = s0 + w * 2;
         uint8_t *y0 = y + r * pw, *y1 = y0 + pw;
@@ -72,7 +73,7 @@ int h264cam_encode(h264cam_t *h, uint8_t **out, int *len)
     }
     H264E_io_yuv_t io;
     io.yuv[0] = h->yuv;
-    io.yuv[1] = h->yuv + c->width * c->height;
+    io.yuv[1] = h->uv;
     io.yuv[2] = io.yuv[1] + c->width * c->height / 4;
     io.stride[0] = c->width;
     io.stride[1] = io.stride[2] = c->width / 2;

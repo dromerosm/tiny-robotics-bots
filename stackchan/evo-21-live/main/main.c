@@ -29,7 +29,7 @@
 //                               makes its Face buttons from these lines
 //   POST /face?blink=1          blink once (token needed)
 //   POST /face?follow=0|1       stop or start following faces (token needed)
-//   POST /face?tap=150,350,450  the double tap: its three times in ms (token needed)
+//   POST /face?tap=600,450      the double tap: its two times in ms (token needed)
 //   POST /face?view=face|status|track   change the screen (token needed)
 //   POST /face?half=..&fix=..&kick=..&smooth=..&zoom=..&score=..&aim=..&motion=..&watch=..
 //                               compare follow settings, as in 20-sleep (token needed)
@@ -54,6 +54,7 @@
 #include "audio.h"
 #include "crash.h"
 #include "crypto_check.h"
+#include "esp_attr.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
 #include "esp_random.h"
@@ -93,7 +94,7 @@ static const char *TAG = "main";
 #define NEAR_HOLD_US (1000 * 1000)           // a hand this long in front: the status screen
 #define LED_STEP_US  (200 * 1000)            // one more LED each step while a talk connects
 #define ERROR_US     (8 * 1000000)           // an error stays on the screen this long
-#define HEAD_BOOT_US (15 * 1000000) // the head sensor finds its levels: no touch counts yet
+#define HEAD_BOOT_US (20 * 1000000) // the head sensor finds its levels: no touch counts yet
 #define CANCEL_US    (1000 * 1000)  // a tap on the mouth this soon: no Cancel
 #define EYE_FOLLOW_X 40.0f // pixels the eyes and mouth move with the face at the frame's edge
 #define EYE_FOLLOW_Y 25.0f
@@ -102,43 +103,147 @@ static const char *TAG = "main";
 #define FACE_Y0 40
 #define FACE_Y1 210
 
-// A double tap on the head starts a talk. The sensor only says when a zone gets stronger (a
-// rise), not when the hand leaves. So a tap is a short group of rises, and a double tap is two
-// such groups with nothing after them. A stroke gives one long group, or three or more.
-// POST /face?tap= changes the three times until a restart.
-static volatile int tap_gap_ms = 150;   // rises closer than this are one touch
-static volatile int tap_max_ms = 350;   // a touch longer than this is a stroke
-static volatile int tap_after_ms = 450; // no rise for this long ends the gesture
+// A double tap on the head starts a talk, and ends it. The sensor gives a level (0 to 3) for each
+// of its three zones. A tap is a short touch: a zone that was at 0 gets stronger, and soon all the
+// zones are back where they were. A double tap is two taps close together, and then nothing. A
+// hand that stays, a stroke, three taps, or taps with a hand already on the head are not one.
+// Measured on the robot: a quick tap lasts 80 to 250 ms, a slow one 500 ms and more, and the next
+// one starts 80 to 350 ms later. So the sensor is read every HEAD_MS in its own small task: the
+// face's 15 frames a second miss taps, and in a talk the face task waits for the voice.
+// POST /face?tap= changes the two times until a restart.
+#define HEAD_MS 20
+static volatile int tap_max_ms = 600;   // a touch longer than this is not a tap
+static volatile int tap_after_ms = 450; // no new touch for this long ends the gesture
 static volatile int double_taps;        // how many were seen, for GET /face
+static volatile bool head_rose;         // a touch on the head the face task has not seen yet
+static volatile bool head_tapped;       // a double tap the face task has not seen yet
 
-// Once per frame, with whether the head sensor saw a rise. True once, when a double tap ends.
-static bool double_tap(int64_t now, bool rise)
+// Some zone of now is stronger than in rest; from_zero: only zones that rest at 0 count.
+static bool head_above(int now, int rest, bool from_zero)
 {
-    static int groups; // touches in this gesture so far (0: none going on)
-    static bool stroke;
-    static int64_t group_start, last_rise;
-    if (rise) {
-        if (!groups || now - last_rise >= tap_gap_ms * 1000LL) {
-            groups++;
-            group_start = now;
-        } else if (now - group_start > tap_max_ms * 1000LL) {
-            stroke = true;
+    for (int z = 0; z < 3; z++) {
+        const int n = now >> 2 * z & 3, r = rest >> 2 * z & 3;
+        if (n > r && (!from_zero || r == 0)) {
+            return true;
         }
-        last_rise = now;
+    }
+    return false;
+}
+
+// Every HEAD_MS, with the zones' levels (2 bits each; below 0: not read). True once, when a
+// double tap ends.
+static bool double_tap(int64_t now, int levels)
+{
+    static int rest = -1; // the levels with no touch going on
+    static int taps;      // touches in this gesture so far
+    static bool down, spoiled;
+    static int64_t t_down, t_up;
+#if CONFIG_EVO06_DEBUG
+    // What the zones did in this gesture, to tune the times: each change, as ms:levels.
+    static char seen[160];
+    static int seen_at, levels_before = -1;
+    static int64_t first;
+#endif
+    if (levels < 0) {
         return false;
     }
-    if (!groups || now - last_rise < tap_after_ms * 1000LL) {
+    if (rest < 0) {
+        rest = levels;
+    }
+    bool ended = false;
+    if (!down) {
+        if (head_above(levels, rest, true)) { // a touch begins
+            down = true;
+            t_down = now;
+            if (!taps) {
+                // With a hand on the head already (two zones or more), its small changes look
+                // like taps.
+                int on = 0;
+                for (int z = 0; z < 3; z++) {
+                    on += (rest >> 2 * z & 3) != 0;
+                }
+                spoiled = on >= 2;
+#if CONFIG_EVO06_DEBUG
+                first = now;
+                seen_at = snprintf(seen, sizeof(seen), "from %02x", rest);
+                levels_before = rest;
+#endif
+            }
+        } else {
+            rest = levels; // no zone that rests at 0 is up: the rest follows the levels
+            ended = taps && now - t_up >= tap_after_ms * 1000LL;
+        }
+    } else if (!head_above(levels, rest, false)) { // the touch ends
+        down = false;
+        t_up = now;
+        taps++;
+        spoiled |= now - t_down > tap_max_ms * 1000LL;
+        rest = levels;
+    } else if (now - t_down > 3000000) {
+        // Up for 3 s: a hand that stays, or a zone that stays at a level with no hand on it
+        // (ours did, for minutes). Either way this is the rest now.
+        down = false;
+        t_up = now;
+        taps++;
+        spoiled = true;
+        rest = levels;
+    }
+#if CONFIG_EVO06_DEBUG
+    if ((down || taps) && levels != levels_before && seen_at < (int)sizeof(seen) - 12) {
+        seen_at += snprintf(seen + seen_at, sizeof(seen) - seen_at, " %d:%02x",
+                            (int)((now - first) / 1000), levels);
+    }
+    levels_before = levels;
+#endif
+    if (!ended) {
         return false;
     }
-    const bool yes = groups == 2 && !stroke;
-    ESP_LOGI("face", "head: %d touch%s%s", groups, groups == 1 ? "" : "es",
-             stroke ? ", a stroke"
-             : yes  ? ": a double tap"
-                    : "");
-    groups = 0;
-    stroke = false;
+    const bool yes = taps == 2 && !spoiled;
+#if CONFIG_EVO06_DEBUG
+    ESP_LOGI("face", "head: %d touch%s%s (%s)", taps, taps == 1 ? "" : "es",
+             yes       ? ": a double tap"
+             : spoiled ? ", not taps"
+                       : "",
+             seen);
+#else
+    ESP_LOGI("face", "head: %d touch%s%s", taps, taps == 1 ? "" : "es",
+             yes       ? ": a double tap"
+             : spoiled ? ", not taps"
+                       : "");
+#endif
+    taps = 0;
+    spoiled = false;
     double_taps += yes;
     return yes;
+}
+
+static void head_task(void *arg)
+{
+    int64_t ok_at = HEAD_BOOT_US;
+    bool slept = false;
+    TickType_t wake = xTaskGetTickCount();
+    for (;;) {
+        vTaskDelayUntil(&wake, pdMS_TO_TICKS(HEAD_MS));
+        // Asleep, the sleep task reads the sensor. The touch that wakes the robot does nothing
+        // else.
+        if (tr_sleep_asleep()) {
+            slept = true;
+            continue;
+        }
+        const int64_t now = esp_timer_get_time();
+        if (slept) {
+            slept = false;
+            ok_at = now + 500000;
+            wake = xTaskGetTickCount();
+        }
+        // The rise keeps the robot awake and makes the eyes happy; the levels give the taps.
+        if (tr_head_touch() && now >= ok_at) {
+            head_rose = true;
+        }
+        if (double_tap(now, tr_head_levels()) && now >= ok_at) {
+            head_tapped = true;
+        }
+    }
 }
 
 typedef enum { VIEW_FACE, VIEW_STATUS, VIEW_TRACK, VIEW_COUNT } view_t;
@@ -286,7 +391,7 @@ static void face_task(void *arg)
     float mouth = 0, eye_x = 0, eye_y = 0;
     // After a start the head sensor sees rises with no hand on it for some seconds: they
     // started talks by themselves.
-    int64_t touch_ok_at = HEAD_BOOT_US, happy_end = 0, near_since = 0, talk_tap = 0, error_end = 0;
+    int64_t happy_end = 0, near_since = 0, talk_tap = 0, error_end = 0;
     uint32_t error_seen = live_error_seq();
     TickType_t wake = xTaskGetTickCount();
 
@@ -301,7 +406,6 @@ static void face_task(void *arg)
             open = VIEW_FACE;
             was_down = false;
             drawn.mouth = -1;
-            touch_ok_at = esp_timer_get_time() + 500000;
             wake = xTaskGetTickCount();
             continue;
         }
@@ -327,16 +431,22 @@ static void face_task(void *arg)
             near_since = 0;
         }
 
-        // A touch on the head changes the face: happy eyes. One stroke gives many touches (12 in
-        // a second); each one makes them last. Two short taps start a talk.
-        const bool head = tr_head_touch() && now >= touch_ok_at;
-        if (head) {
+        // A touch on the head changes the face: happy eyes. One stroke gives many touches; each
+        // one makes them last. Two short taps start a talk, or end the one going on.
+        if (__atomic_exchange_n(&head_rose, false, __ATOMIC_RELAXED)) {
             happy_end = now + HAPPY_US;
         }
-        if (double_tap(now, head) && live_state() == LIVE_OFF) {
-            ESP_LOGI("face", "head: start a talk");
-            talk_tap = now;
-            live_start();
+        if (__atomic_exchange_n(&head_tapped, false, __ATOMIC_RELAXED)) {
+            const live_state_t st = live_state();
+            if (st == LIVE_OFF) {
+                ESP_LOGI("face", "head: start a talk");
+                talk_tap = now;
+                live_start();
+            } else if (st == LIVE_TALKING ||
+                       (st == LIVE_CONNECTING && now - talk_tap > CANCEL_US)) {
+                ESP_LOGI("face", "head: end the talk");
+                live_stop();
+            }
         }
         leds_step(now, false);
 
@@ -538,11 +648,11 @@ static esp_err_t face_get(httpd_req_t *req)
     // The page (tr_web) shows a pair of buttons for each of the lines "talk:" and "following:",
     // and fills the button of the mode the robot is in. "view:" is the screen now, also after a
     // tap.
-    static char text[1024];
+    static EXT_RAM_BSS_ATTR char text[1024];
     const live_state_t talk = live_state();
     const int n = snprintf(text, sizeof(text),
                            "views: face status track\nview: %s\ntalk: %s\nvideo: %s\n"
-                           "following: %s\nhead double taps: %d (%d, %d, %d ms)\n",
+                           "following: %s\nhead double taps: %d (%d, %d ms)\n",
                            view_names[shown],
                            live_standby()            ? "on, standby"
                            : talk == LIVE_TALKING    ? "on, the robot listens"
@@ -550,7 +660,7 @@ static esp_err_t face_get(httpd_req_t *req)
                            : talk == LIVE_CLOSING    ? "closing"
                                                      : "off",
                            live_camera_on() ? "on" : "off", follow ? "on" : "off", double_taps,
-                           tap_gap_ms, tap_max_ms, tap_after_ms);
+                           tap_max_ms, tap_after_ms);
     const int t = track_status(text + n, sizeof(text) - n);
     if (t >= 0 && n + t < (int)sizeof(text)) {
         light_status(text + n + t, sizeof(text) - n - t);
@@ -583,14 +693,12 @@ static esp_err_t face_post(httpd_req_t *req)
         if (httpd_query_key_value(query, "fix", value, sizeof(value)) == ESP_OK) {
             track_tune(0, 0, value[0] != '0');
         }
-        // tap=150,350,450: the double tap on the head. Rises closer than the first are one
-        // touch, a touch longer than the second is a stroke, and no rise for the third ends the
-        // gesture (ms).
+        // tap=600,450: the double tap on the head. A touch longer than the first is not a tap,
+        // and no new touch for the second ends the gesture (ms).
         if (httpd_query_key_value(query, "tap", tune, sizeof(tune)) == ESP_OK) {
-            int gap = 0, max = 0, after = 0;
-            if (sscanf(tune, "%d,%d,%d", &gap, &max, &after) == 3 && gap >= 70 && max >= gap &&
-                after >= gap && after <= 2000) {
-                tap_gap_ms = gap;
+            int max = 0, after = 0;
+            if (sscanf(tune, "%d,%d", &max, &after) == 2 && max >= 60 && max <= 2000 &&
+                after >= 100 && after <= 2000) {
                 tap_max_ms = max;
                 tap_after_ms = after;
             }
@@ -662,7 +770,7 @@ static esp_err_t cam_get(httpd_req_t *req)
 {
     static const uint8_t regs[] = {0x01, 0x02, 0x03, 0x04, 0x0f, 0x12, 0xd2, 0xd3, 0xe2, 0xe3,
                                    0xe4, 0xe5, 0xe6, 0xe7, 0xe8, 0xe9, 0xea, 0xeb, 0xec, 0xfa};
-    static char text[512];
+    static EXT_RAM_BSS_ATTR char text[512];
     int at = track_cam_test(text, sizeof(text));
     for (size_t i = 0; i < sizeof(regs) && at < (int)sizeof(text) - 16; i++) {
         at += snprintf(text + at, sizeof(text) - at, "0x%02X=0x%02X%s", regs[i] & 0xFF,
@@ -709,7 +817,7 @@ void app_main(void)
     if (!crypto_claim_dma()) {
         ESP_LOGE(TAG, "SHA by DMA is wrong at boot");
     }
-    // Before Wi-Fi: the video keeps one big block of internal RAM (video.c).
+    // Before Wi-Fi: the encoder takes its two big blocks of internal RAM (video.c).
     esp_err_t err = video_init();
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "no video: %s (%s)", esp_err_to_name(err), video_error());
@@ -761,4 +869,7 @@ void app_main(void)
     // The face task's stack in PSRAM too (see track.c).
     xTaskCreatePinnedToCoreWithCaps(face_task, "face", 6144, NULL, 5, NULL, tskNO_AFFINITY,
                                     MALLOC_CAP_SPIRAM);
+    // Above the talk's audio tasks (6), so a tap is seen while the robot speaks, and on core 1,
+    // away from them: each read of the sensor takes half a millisecond.
+    xTaskCreatePinnedToCoreWithCaps(head_task, "head", 3072, NULL, 8, NULL, 1, MALLOC_CAP_SPIRAM);
 }

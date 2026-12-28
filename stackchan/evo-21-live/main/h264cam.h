@@ -18,6 +18,8 @@ typedef struct {
     h264cam_config_t cfg;
     void *enc, *scratch;    // minih264 persistent and scratch memory
     uint8_t *yuv;           // planar 4:2:0 frame (I420); after encode it holds the reconstruction
+    uint8_t *uv;            // its two chroma planes: right after the luma, unless the caller moves
+                            // them (after h264cam_init) to a block of width * height / 2 bytes
     volatile int force_key; // set by anyone (a receiver's PLI): the next frame is SPS+PPS+IDR
 } h264cam_t;
 

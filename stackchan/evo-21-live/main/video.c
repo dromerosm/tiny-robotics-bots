@@ -6,8 +6,8 @@
 // capture off whenever the video is off.
 //
 // On the StackChan the video runs only inside a talk, after the face finder has stopped and given
-// the camera back (track_quiet). The encoder takes its memory when the video starts and frees it
-// when it stops: out of a talk the finder and its camera driver need that internal RAM.
+// the camera back (track_quiet). The encoder's memory is taken at boot and kept, as in
+// evo-06-video: see enc_alloc().
 #include "video.h"
 
 #include <stdio.h>
@@ -29,11 +29,8 @@ static const char *TAG = "video";
 _Static_assert(VIDEO_W == CAM_W && VIDEO_H == CAM_H, "we encode the camera's own size");
 
 static h264cam_t enc;
-static void *mem[3];      // the encoder's persistent, scratch and frame memory, while it runs
-static int mem_mask = -1; // which of the three were in internal RAM last time (bits 0, 1, 2)
-// Internal RAM that must stay free next to the encoder: the talk's Wi-Fi, TLS and DTLS go on
-// taking and giving small blocks of it.
-#define ENC_RESERVE (32 * 1024)
+static void *mem[4];      // the encoder's state, its scratch, the frame's luma and its chroma
+static int mem_mask = -1; // which of them are in internal RAM (bits 0 to 3)
 static bool ready;
 static TaskHandle_t task;
 static SemaphoreHandle_t stopped;
@@ -54,58 +51,39 @@ static volatile unsigned preview_n;
 static SemaphoreHandle_t preview_lock;
 #endif
 
-// One part of the encoder's memory is taken in internal RAM at boot, before Wi-Fi, and kept: by
-// the time a talk starts the free internal RAM is in pieces of 68 KB at most, too small for any
-// part, and with all three in PSRAM a frame took 141 ms to encode (4 a second). There is no room
-// to keep two: the finder and the talk need the rest.
-#define KEEP_MAGIC 0x6b656570u
-static RTC_NOINIT_ATTR uint32_t keep_magic, keep_asked; // POST /video?keep=: for the next boots
-static int kept_part = 0;                               // 0 the persistent state, 2 the frame
-static void *kept;
-
-static void enc_free(void)
-{
-    for (int i = 0; i < 3; i++) {
-        if (mem[i] != kept) {
-            heap_caps_free(mem[i]);
-        }
-        mem[i] = NULL;
-    }
-}
-
-// Encoder memory: the persistent state (bit 0 of the mask), scratch (bit 1) and the frame (bit
-// 2). The part kept from boot is internal. Each of the others is too, if it fits and leaves
-// ENC_RESERVE free; if not, it goes to PSRAM. Returns the mask of the internal ones, or -1.
+// Encoder memory: the persistent state (bit 0 of the mask) and the frame's luma (bit 2) in
+// internal RAM; the chroma and the scratch in PSRAM. Taken once at boot, before Wi-Fi, and kept:
+// when a talk starts the free internal RAM is in pieces of 68 KB at most, and the state alone is
+// 97 KB. Measured on the StackChan, 2026-12-28, the time to encode a frame in a talk:
+//   state and luma in internal RAM (5):  76 to 86 ms, 7.9 frames a second
+//   only the state (1):                 115 ms, 4 frames a second
+//   only the luma (4):                  142 ms
+//   all in PSRAM (0):                   141 to 156 ms
+// The chroma in PSRAM costs nothing we could measure, and gives 25 KB of internal RAM back to
+// the face finder. While the robot speaks the voice decoder shares this core and goes first
+// (voice.c): then 5 to 7.9 frames a second.
 static int enc_alloc(const h264cam_config_t *c)
 {
-    static const int order[] = {0, 2, 1}; // what gains most from internal RAM first
-    int sz[3], mask = 0;
-    h264cam_sizeof(c, &sz[0], &sz[1], &sz[2]);
-    for (int t = 0; t < 3; t++) {
-        const int i = order[t];
-        if (i == kept_part && kept) {
-            mem[i] = kept;
-            mask |= 1 << i;
-            continue;
+    static const int order[] = {5, 1, 4, 0};
+    int sz[4], frame;
+    h264cam_sizeof(c, &sz[0], &sz[1], &frame);
+    sz[2] = c->width * c->height;
+    sz[3] = frame - sz[2];
+    for (int t = 0; t < 4; t++) {
+        for (int i = 0; i < 4; i++) {
+            mem[i] = heap_caps_aligned_alloc(
+                16, sz[i],
+                (order[t] >> i & 1) ? (MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) : MALLOC_CAP_SPIRAM);
         }
-        mem[i] = NULL;
-        if (heap_caps_get_free_size(MALLOC_CAP_INTERNAL) >= (size_t)sz[i] + ENC_RESERVE) {
-            mem[i] = heap_caps_aligned_alloc(16, sz[i], MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+        if (mem[0] && mem[1] && mem[2] && mem[3]) {
+            return order[t];
         }
-        if (mem[i]) {
-            mask |= 1 << i;
-        } else if (!(mem[i] = heap_caps_aligned_alloc(16, sz[i], MALLOC_CAP_SPIRAM))) {
-            enc_free();
-            return -1;
+        for (int i = 0; i < 4; i++) {
+            heap_caps_free(mem[i]);
+            mem[i] = NULL;
         }
     }
-    return mask;
-}
-
-void video_keep(int part)
-{
-    keep_asked = part == 2 ? 2 : part == 0 ? 0 : 3; // 3: keep nothing
-    keep_magic = KEEP_MAGIC;
+    return -1;
 }
 
 // Before the robot sleeps: the video off. Its capture must not run while the camera's power goes.
@@ -124,17 +102,13 @@ static void video_task(void *arg);
 
 esp_err_t video_init(void)
 {
-    // First, while the internal RAM is still in one piece: the part of the encoder's memory we
-    // keep.
-    if (keep_magic == KEEP_MAGIC && keep_asked <= 3) {
-        kept_part = (int)keep_asked;
-    }
-    if (kept_part <= 2) {
-        const h264cam_config_t c = {
-            .width = VIDEO_W, .height = VIDEO_H, .gop = 24, .qp = 30, .speed = 10};
-        int sz[3];
-        h264cam_sizeof(&c, &sz[0], &sz[1], &sz[2]);
-        kept = heap_caps_aligned_alloc(16, sz[kept_part], MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    // First, while the internal RAM is still in one piece: the encoder's memory.
+    const h264cam_config_t c = {
+        .width = VIDEO_W, .height = VIDEO_H, .gop = 24, .qp = 30, .speed = 10};
+    mem_mask = enc_alloc(&c);
+    if (mem_mask < 0) {
+        snprintf(error, sizeof(error), "no memory for the encoder");
+        return ESP_ERR_NO_MEM;
     }
     // gcam_init() holds the camera in reset; tr_sensors_init() and the finder's driver take it
     // out again. Nothing of ours holds the camera until the video starts.
@@ -166,6 +140,7 @@ esp_err_t video_init(void)
         return ESP_ERR_NO_MEM;
     }
     tr_sleep_add_hook(on_sleep);
+    ESP_LOGI(TAG, "encoder memory in internal RAM: mask %d", mem_mask);
     ready = true;
     return ESP_OK;
 }
@@ -189,22 +164,14 @@ static void run(void)
     const int f = fps;
     const h264cam_config_t c = {
         .width = VIDEO_W, .height = VIDEO_H, .gop = 2 * f, .qp = qp, .speed = 10};
-    mem_mask = enc_alloc(&c);
-    if (mem_mask < 0) {
-        snprintf(error, sizeof(error), "no memory for the encoder");
-        return;
-    }
-    ESP_LOGI(TAG, "encoder memory in internal RAM: mask %d; %u KB of it free", mem_mask,
-             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024);
     if (h264cam_init(&enc, &c, mem[0], mem[1], mem[2])) {
         snprintf(error, sizeof(error), "encoder");
-        enc_free();
         return;
     }
+    enc.uv = mem[3];
     if (gcam_start()) {
         snprintf(error, sizeof(error), "camera does not answer");
         gcam_stop();
-        enc_free();
         return;
     }
     error[0] = 0;
@@ -251,7 +218,8 @@ static void run(void)
 #if CONFIG_EVO06_DEBUG
         // enc.yuv now holds the frame as the decoder will see it.
         if (xSemaphoreTake(preview_lock, 0) == pdTRUE) { // busy: skip this one
-            memcpy(preview, enc.yuv, VIDEO_W * VIDEO_H * 3 / 2);
+            memcpy(preview, enc.yuv, VIDEO_W * VIDEO_H);
+            memcpy(preview + VIDEO_W * VIDEO_H, enc.uv, VIDEO_W * VIDEO_H / 2);
             preview_n++;
             xSemaphoreGive(preview_lock);
         }
@@ -259,7 +227,6 @@ static void run(void)
     }
     gcam_stop(); // cam_fps, sent_fps and enc_ms keep the last numbers, for GET /video after the
                  // talk
-    enc_free();
 }
 
 static void video_task(void *arg)
@@ -350,10 +317,9 @@ void video_stats(char *text, size_t size)
     snprintf(
         text, size,
         "video: %s, %d x %d, %d fps asked, qp %d; camera %.1f fps, sent %.1f fps, encode %d ms, "
-        "%d frames skipped by the sensor; encoder memory mask %d (part %d kept); stack left "
-        "%u%s%s\n",
+        "%d frames skipped by the sensor; encoder memory mask %d; stack left %u%s%s\n",
         running ? "on" : "off", VIDEO_W, VIDEO_H, fps, qp, cam_fps, sent_fps, enc_ms, skipped_n,
-        mem_mask, kept ? kept_part : -1, task ? (unsigned)uxTaskGetStackHighWaterMark(task) : 0u,
+        mem_mask, task ? (unsigned)uxTaskGetStackHighWaterMark(task) : 0u,
         error[0] ? ", error: " : "", error);
 }
 

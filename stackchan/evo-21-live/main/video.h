@@ -15,13 +15,9 @@
 // One encoded frame (Annex B, with start codes) and the time it was taken (esp_timer, us).
 typedef void (*video_sink_fn)(const uint8_t *h264, int len, int64_t ts_us);
 
-// Set up the video task, and take the one part of the encoder's memory that is kept in internal
-// RAM: call it early, before Wi-Fi. Nothing holds the camera or the rest of the encoder's memory
-// until video_on().
+// Set up the video task and take the encoder's memory (internal RAM first, so call it early,
+// before Wi-Fi). Nothing holds the camera until video_on().
 esp_err_t video_init(void);
-// Test: which part to keep from the next boot on, until a power cycle: 0 the persistent state, 2
-// the frame, any other none.
-void video_keep(int part);
 // Start or stop the camera and the encoder. Frames go to sink while on. The caller makes sure
 // nothing else uses the camera (the finder's driver, track.c) from video_on() until video_off()
 // returns.

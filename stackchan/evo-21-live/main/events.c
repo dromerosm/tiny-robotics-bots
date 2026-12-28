@@ -3,6 +3,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -149,7 +150,7 @@ esp_err_t events_csv(httpd_req_t *req)
     const uint32_t end = count;
     taskEXIT_CRITICAL(&lock);
     const uint32_t start = end > MAX_EVENTS ? end - MAX_EVENTS : 0;
-    static char buf[2048]; // the web server has one task, so one buffer is enough
+    static EXT_RAM_BSS_ATTR char buf[2048]; // the web server has one task: one buffer is enough
     int at = 0;
     for (uint32_t i = start; i < end; i++) {
         event_t e;
