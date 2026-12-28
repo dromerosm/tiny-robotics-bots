@@ -193,6 +193,13 @@ static void drag(int dx, int dy)
         drag_at = esp_timer_get_time();
         dragging = true;
     }
+    if (n < 2) {
+        // The list changed under the finger and has no other photo now: the
+        // one on the screen goes back to its place.
+        drag_to = -1;
+        drag_in = 0;
+        return;
+    }
     // The photo on the side the finger opens. It changes if the finger crosses back.
     const int to = ((shown + (dy < 0 ? 1 : -1)) % n + n) % n;
     if (to != drag_to || (dy < 0) != (fx_kind == FX_NEXT)) {
