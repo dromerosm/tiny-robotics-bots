@@ -78,7 +78,7 @@ The model is trained with [tools/door-nn](../../tools/door-nn), from recordings 
 
 1. Put the board on the fridge door, open the Home card and tap the fridge panel. Or send `POST /record?start=1`.
 2. Do what the screen asks, once, after each beep. A higher beep means open, a lower one means close.
-3. When the session ends, the board sends the recording to the Worker (`POST /recordings/<id>`), and the last page says "Saved in the cloud". If there is no answer it tries again every minute, up to 10 times. So you can record one session after another.
+3. When the session ends, the board sends the recording to the Worker (`POST /recordings/<id>`), and the last page says "Saved in the cloud". If there is no answer it tries again every minute, up to 10 times. On battery with the screen off, Wi-Fi stays on for this for 15 minutes at most; after that the recording waits until the board wakes. So you can record one session after another.
 4. On the computer, bring the recordings with `door_nn.py fetch` and train. The tool's README has the commands and says how many recordings it wants.
 
 The last recording also stays in the board's memory until the next one or a restart: `GET /record` gives it. A build with no Worker has only that way.

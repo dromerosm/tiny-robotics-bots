@@ -41,8 +41,9 @@ static volatile int64_t touched_at; // last touch, or when keep_awake ended
 typedef struct {
     int x, y, x2, y2, ms;
 } fake_t;
-#define FAKE_MS      120
-#define FAKE_REST_MS 60
+#define UPLOAD_WIFI_S 900 // Wi-Fi stays on this long for a recording, screen off, on battery
+#define FAKE_MS       120
+#define FAKE_REST_MS  60
 static QueueHandle_t fakes;
 static fake_t fake;
 static int64_t fake_at; // when the fake touch went down, 0 with none
@@ -180,12 +181,21 @@ static void power_check(int64_t now, const status_t *s)
         ESP_LOGI(TAG, "power: %s", battery ? "battery" : "USB");
         fridge_use_gyro(!battery);
     }
-    // A recording that still has to go to the Worker keeps Wi-Fi on. It gives
-    // up after a few minutes (record.c), so this cannot last.
+    // A recording that still has to go to the Worker keeps Wi-Fi on with the
+    // screen off, for UPLOAD_WIFI_S at most. record.c gives up after a few
+    // tries, but it only counts the tries that reach the network: with the
+    // access point down none does, and the battery must not pay for that.
+    static int64_t sending_since;
     record_state_t rec;
     record_get(&rec);
     const bool sending = rec.upload == REC_UP_WAITING || rec.upload == REC_UP_SENDING;
-    radio(screen_on || !battery || sending);
+    if (!sending || screen_on || !battery) {
+        sending_since = 0;
+    } else if (!sending_since) {
+        sending_since = now;
+    }
+    const bool wait = sending_since && now - sending_since < UPLOAD_WIFI_S * 1000000LL;
+    radio(screen_on || !battery || wait);
 }
 
 // Every second with the screen on: the light; every 5 s: the battery.

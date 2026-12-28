@@ -26,12 +26,13 @@ void status_init(void)
     setenv("TZ", "UTC0", 1);
     tzset();
     uint8_t b[7];
-    for (int i = 0; i < 7; i++) {
-        if (tr_board_reg_read(0x51, (uint8_t)(0x02 + i), &b[i]) != ESP_OK) {
-            return;
-        }
+    bool read = true;
+    for (int i = 0; i < 7 && read; i++) {
+        read = tr_board_reg_read(0x51, (uint8_t)(0x02 + i), &b[i]) == ESP_OK;
     }
-    if (!(b[0] & 0x80)) { // bit 7: the clock lost power
+    // A clock that cannot be read: the time comes from the network later,
+    // and the timezone below still has to be set.
+    if (read && !(b[0] & 0x80)) { // bit 7: the clock lost power
         struct tm t = {
             .tm_sec = bcd(b[0] & 0x7F),
             .tm_min = bcd(b[1] & 0x7F),
