@@ -435,13 +435,6 @@ static bool head_rise(int now, int before)
     return false;
 }
 
-static volatile int head_levels = -1;
-
-int tr_head_levels(void)
-{
-    return head_levels;
-}
-
 int tr_head_touch(void)
 {
     if (!lock || !dev[HEAD_TOUCH]) {
@@ -456,7 +449,6 @@ int tr_head_touch(void)
     const bool ok = rd(HEAD_TOUCH, 0x10, &v, 1) == ESP_OK;
     xSemaphoreGive(lock);
     const int now = ok ? v & 0x3F : 0;
-    head_levels = ok ? now : -1;
     const bool rise = before >= 0 && head_rise(now, before);
     if (ok || before >= 0) {
         before = now;

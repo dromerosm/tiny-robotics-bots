@@ -1,4 +1,4 @@
-idf_component_register(SRCS "main.c" "tap.c" "track.c" "events.c" "light.c" "aim.c" "watch.c" "face.cpp"
+idf_component_register(SRCS "main.c" "track.c" "events.c" "light.c" "aim.c" "watch.c" "face.cpp"
                             "audio.c" "codec.c" "voice.c" "video.c" "cam.c" "h264cam.c"
                             "live.c" "webrtc.c" "srtp.c" "sctp.c" "sdp.c" "stun.c" "crash.c" "json_text.c" "crypto_check.c"
                        PRIV_REQUIRES tr_ota tr_board tr_web esp_http_server esp_http_client esp_wifi esp_netif

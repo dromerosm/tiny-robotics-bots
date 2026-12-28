@@ -2,7 +2,7 @@
 
 Two robots in one, and they take turns. Out of a talk it is [20-sleep](../evo-20-sleep): the head follows one face and turns toward movement. In a talk it is the CoreS3 Lite's [06-video](../../cores3-lite/evo-06-video): GPT-Live (`gpt-live-1.2`) over our own WebRTC, with the camera as live video when you ask for it.
 
-Tap the head twice to start a talk, and twice again to end it. In a talk, tap the camera icon under the mouth and the model sees what the robot sees.
+Tap the mouth on the screen to start a talk, and tap it again to end it. In a talk, tap the camera icon under the mouth and the model sees what the robot sees. Stroke the head and the eyes turn happy.
 
 Removed from 20-sleep: the recorder, the StickS3 remote and the old talk over a WebSocket. The camera view, the status screen and the page at `http://stackchan.local/app` stay.
 
@@ -19,7 +19,6 @@ Removed from 20-sleep: the recorder, the StickS3 remote and the old talk over a 
 - How two heavy jobs share one small chip by never running together
 - Why the voice was lost when the model sent many text events at once, and how we found it
 - How to give one camera to two drivers, one after the other
-- How to read a double tap from a touch chip that only gives levels
 
 ## Tracking and talk take turns
 
@@ -35,17 +34,17 @@ Two reasons. The servos make noise in the microphones. And the chip has no room 
 
 The talk's files are copies of 06-video's. A check in `scripts/test-host.sh` fails if one of the unchanged copies no longer matches its original. Four files differ on purpose: `webrtc.c` (the receive loop below, and a record of voice waits in the debug build), `voice.c` (the buffer and the decoder's core), `video.c` and `h264cam.c` (the encoder's memory). How the WebRTC stack, the audio and the video work is in [06-video's README](../../cores3-lite/evo-06-video#how-it-works).
 
-## The double tap
+## The controls
 
-The head sensor (Si12T) has three zones and gives a level from 0 to 3 for each. It has no interrupt line, so a small task reads it every 20 ms.
+| Touch | What it does |
+| --- | --- |
+| The mouth on the screen | Starts a talk. In a talk it ends it. While the talk connects it cancels it, after the first second |
+| The camera icon, under the mouth | In a talk: starts and stops the video |
+| The left eye | Opens the camera view, out of a talk |
+| A hand held in front | Opens and closes the status screen |
+| The head | Happy eyes (^ ^) for 1.5 s, and it wakes the robot. Nothing else |
 
-- A **tap** is a short touch: a zone that was at 0 gets stronger, and within 0.6 s all the zones are back where they were.
-- A **double tap** is two taps with less than 0.45 s between them, and then nothing.
-- A hand that stays, a stroke, three taps, or taps with a hand already on the head do nothing but make the eyes happy.
-
-The rule is in `tap.c`, with no hardware in it, and `tests/host/test_tap.c` runs it on gestures recorded on the robot. `POST /face?tap=600,450` changes the two times until a restart. In the debug build the log shows what the zones did in each gesture, for example `2 touches: a double tap (from 00 0:01 200:00 440:01 620:00)`: the time in ms and the three levels in hex.
-
-The first rule counted rises of the sensor at the face's 15 frames a second. It saw 4 double taps in about 20 tries.
+The head is only for stroking. We tried a double tap on the head to start a talk, and took it out. The sensor (Si12T) gives a level from 0 to 3 for three zones, not clean taps: a light tap is one zone at level 1 for 0.1 to 0.2 s, a zone can stay at level 1 after the hand has gone, and a slow press looks like a stroke. The first rule saw 4 double taps in about 20 tries.
 
 ## What we changed in the talk
 
@@ -101,7 +100,7 @@ How we got there: the app is built for size (`-Os`), and only our code, the came
 
 On our robot, on USB power, 2026-12-28, with the debug build.
 
-- A talk connects 2.8 to 3.8 s after the double tap.
+- A talk connects 2.8 to 4.6 s after it starts.
 - In a talk with the camera on, core 0 is idle 19 to 49 % of the time and core 1 26 to 60 %.
 - The model described what the camera saw ("a light sofa with flowered cushions and a black bag on the right").
 - After a talk the finder is back in 0.6 s. With no face in front it looks for a face 2.4 times a second (85 ms each) and for movement 9.9 times a second, as 20-sleep does.
@@ -120,15 +119,14 @@ Output: `out/stackchan-evo-21-live-esp32s3.bin` (merged image) and `stackchan/ev
 curl -H "X-Token: <token>" --data-binary @stackchan/evo-21-live/build/live.bin http://stackchan.local/update
 ```
 
-Stand in front of the robot: the head follows your face. Tap its head twice: the face turns yellow while the talk connects, then blue. Speak. Tap the camera icon and ask what it sees. Tap the head twice, or the mouth on the screen, to end the talk.
+Stand in front of the robot: the head follows your face. Tap the mouth: the face turns yellow while the talk connects, then blue. Speak. Tap the camera icon and ask what it sees. Tap the mouth again to end the talk.
 
 A talk ends by itself after 5 minutes, and after 2 minutes on standby (nobody speaks).
 
 | Request | What it does |
 | --- | --- |
-| `GET /face` | The screen, the talk, the double taps seen and the finder, in short. No token needed |
+| `GET /face` | The screen, the talk and the finder, in short. No token needed |
 | `POST /face?follow=0\|1`, `?view=face\|status\|track`, `?blink=1` | Stop or start following, change the screen, blink |
-| `POST /face?tap=600,450` | The double tap's two times in ms |
 | `POST /face?half=..&fix=..&zoom=..&aim=..&motion=..&watch=..` | Follow settings, as in 20-sleep |
 | `GET /video` | The talk: its state and steps, audio, video, WebRTC and data channel numbers, the talk so far, RAM, stacks, the last crash and the boot steps |
 | `POST /video?start=1` / `stop=1` | Start or end a talk. `POST /talk` is the same, for the page at `/app` |
@@ -144,7 +142,7 @@ Only in the debug build:
 | Request | What it does |
 | --- | --- |
 | `GET /video` | Also the CPU per task, the last events, and every wait for voice over 60 ms: how long, the packets lost, the video sent around it, the data channel's datagrams handled, and how far the sender's clock moved |
-| `POST /video?ask=1` / `ask=2` | In a talk: asks the model by text what the camera shows, or for a story of a minute |
+| `POST /video?ask=1` / `ask=2` / `ask=3` | In a talk: asks the model by text what the camera shows, for a story of a minute, or for something from the owner's notes |
 | `POST /video?droprx=N` | Drops every Nth incoming audio packet, to test the concealment |
 | `GET /video/frame` | The last frame as the encoder rebuilt it: 256 x 192 I420, no header |
 | The rest | As in [06-video](../../cores3-lite/evo-06-video#endpoints): `tls`, `warm`, `crypto`, `gdma`, `reg` |
@@ -153,15 +151,15 @@ Only in the debug build:
 
 On 2026-12-28, on USB power:
 
-- A double tap started a talk and another one ended it.
 - A talk stopped the finder and the servos, and the finder came back after it.
 - The camera icon started the video in a talk, and the model saw the picture.
 - The voice numbers above, in talks started from the Mac (`POST /video?start=1`).
+- The talk still reaches the owner's notes (the Second Brain of the [talk-key](../../workers/talk-key#second-brain) Worker). Asked by text for a pending task, the model handed the question to `gpt-6-luna`, the Worker ran `brain_ask`, and the robot said a task that is in the notes.
 - The emulator test (`scripts/smoke.sh`) and the host tests.
 
 Not checked yet:
 
-- **The double tap with the new rule.** The 0.6 s and 0.45 s come from the log of real tries, and the host test replays those tries. Nobody has tried it on the robot yet.
+- **A tap on the mouth to start a talk.** The code is 20-sleep's, but every talk here was started from the Mac.
 - **Following a face**, compared with 20-sleep. The room was dark and empty during the tests.
 - **Sleep on battery**, and the current asleep. Without the two Wi-Fi sleep options it should be near 28 mA, where 20-sleep has 15 mA.
 - **The release build.** Every number here is from the debug build.
@@ -170,12 +168,10 @@ Not checked yet:
 ## Known problems
 
 - **The voice can still pause.** When it comes more than 160 ms late the buffer runs empty: 1 to 3 times in a minute, 6 in the worst talk. A bigger buffer would hide it and make every answer later.
-- **The double tap needs short taps.** Two slow presses of about a second each do nothing.
 - **The video slows down while the robot speaks**, to 5 frames a second in some talks.
 - **`GET /video` in a talk delays the voice** by 150 to 350 ms. Do not poll it while you listen.
 
 ## Try next
 
-- Open the connection to the Worker at the first tap on the head: the TLS handshake is about 1.6 s of the 3 s a talk takes to connect.
 - The same receive loop in 06-video. It has the same socket queue and the same events.
 - A reorder buffer for incoming audio, as in 06-video's list.

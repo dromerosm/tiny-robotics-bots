@@ -9,7 +9,6 @@ for test in tests/host/test_*.c; do
     test_pid)  extra="components/tr_pid/tr_pid.c" ; libs="-lm" ;;
     test_aim)  extra="stackchan/evo-18-aim/main/aim.c" ; libs="-lm" ;;
     test_watch) extra="stackchan/evo-19-watch/main/watch.c" ; libs="-lm" ;;
-    test_tap)  extra="stackchan/evo-21-live/main/tap.c" ; libs="" ;;
     test_font) extra="components/tr_board/tr_font.c -Icomponents/tr_board" ; libs="" ;;
     # evo-06-video's network parsers: built with AddressSanitizer and UndefinedBehaviorSanitizer,
     # against test-only stand-ins for PSA Crypto and ESP-IDF (tests/host/shim).
