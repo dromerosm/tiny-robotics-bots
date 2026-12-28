@@ -97,10 +97,41 @@ static unsigned drop_k;
 // 150 ms (Wi-Fi delivers in bursts).
 static int64_t ia_last;
 static int ia_max, ia60, ia100, ia150;
+// Where the voice is held or lost, against the video going out: each wait over 60 ms and each gap
+// (the last HOLD_MAX), with the video frame sent last before the wait began.
+#define HOLD_MAX 64
+#define SENT_MAX 8
+static EXT_RAM_BSS_ATTR struct {
+    int64_t at;
+    uint16_t pkts, ms;
+    uint8_t key;
+} v_sent[SENT_MAX];
+static unsigned v_sent_n;
+static EXT_RAM_BSS_ATTR struct {
+    uint32_t at_ms;                   // into the call
+    uint16_t wait_ms, lost, after_ms; // after_ms: from that frame's first packet to the wait
+    uint16_t pkts, send_ms, during;   // that frame; during: frames sent while waiting
+    uint16_t data, busy_ms; // since the audio packet before: data channel datagrams, and the
+                            // time the rx task worked
+    uint8_t key, key_during;
+    uint16_t ts_ms; // how far the sender's own clock moved from the packet before to this one
+} hold[HOLD_MAX];
+static unsigned hold_n;
+static uint32_t ia_ts; // the RTP timestamp of the audio packet before
+static int64_t call_t0;
+// The data channel's datagrams (DTLS): how many, the time they took in all, and the slowest.
+static int dt_n, dt_ms_max, since_dt;
+static int64_t dt_us, since_us;
 #endif
 static webrtc_audio_cb on_audio;
 static webrtc_text_cb on_text;
-static uint8_t *dtls_in; // a DTLS datagram waiting for mbedtls_ssl_read (rx task)
+// The data channel's datagrams wait here while the socket holds more: see rx_loop.
+#define DQ 96
+static EXT_RAM_BSS_ATTR uint8_t dq[DQ][1500];
+static uint16_t dq_len[DQ];
+static unsigned dq_wr, dq_rd;
+static int dq_max, dq_full; // the most that waited, and those dropped for lack of room
+static uint8_t *dtls_in;    // a DTLS datagram waiting for mbedtls_ssl_read (rx task)
 static int dtls_in_n;
 static uint8_t *app; // decrypted DTLS application data (an SCTP packet), PSRAM
 #define APP_SIZE 4096
@@ -597,6 +628,14 @@ static int d_send(void *c, const unsigned char *b, size_t n)
     return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
 }
 
+// A datagram that is already in the socket: its length, or 0 with none.
+static int poll_pkt(uint8_t *b, int size, struct sockaddr_in *from)
+{
+    socklen_t fl = sizeof *from;
+    int n = recvfrom(sock, b, size, MSG_DONTWAIT, (struct sockaddr *)from, &fl);
+    return n > 0 ? n : 0;
+}
+
 // Waits for a datagram up to ms; answers STUN on the way. Returns its length, 0 on timeout.
 static int wait_pkt(uint8_t *b, int size, int ms, struct sockaddr_in *from)
 {
@@ -692,6 +731,11 @@ void webrtc_video(int64_t ts_us, const uint8_t *au, int len)
 {
     if (sock < 0)
         return;
+#if CONFIG_EVO06_DEBUG
+    const int64_t v_t0 = esp_timer_get_time();
+    const int v_p0 = vs.pkts;
+    int v_key = 0;
+#endif
     uint32_t ts = vs.ts0 + (uint32_t)(ts_us * 9 / 100);
     const uint8_t *end = au + len, *p = au;
     while (p + 3 <= end && !(p[0] == 0 && p[1] == 0 && p[2] == 1))
@@ -709,6 +753,9 @@ void webrtc_video(int64_t ts_us, const uint8_t *au, int len)
             p = next;
             continue;
         }
+#if CONFIG_EVO06_DEBUG
+        v_key |= (nal[0] & 0x1f) == 5;
+#endif
         if (n <= MTU)
             rtp_send(&vs, last, ts, nal, n, NULL, 0);
         else { // FU-A (RFC 6184 5.8)
@@ -728,6 +775,16 @@ void webrtc_video(int64_t ts_us, const uint8_t *au, int len)
         }
         p = next;
     }
+#if CONFIG_EVO06_DEBUG
+    {
+        const unsigned i = v_sent_n % SENT_MAX;
+        v_sent[i].at = v_t0;
+        v_sent[i].pkts = (uint16_t)(vs.pkts - v_p0);
+        v_sent[i].ms = (uint16_t)((esp_timer_get_time() - v_t0) / 1000);
+        v_sent[i].key = (uint8_t)v_key;
+        v_sent_n++; // after the entry is whole: the rx task reads it
+    }
+#endif
 }
 
 void webrtc_audio(const uint8_t *ulaw, int n)
@@ -814,6 +871,9 @@ static void rtp_in(uint8_t *b, int n)
         return;
     } // packet of it has authenticated
     uint16_t seq = b[2] << 8 | b[3];
+#if CONFIG_EVO06_DEBUG
+    int lost_now = 0;
+#endif
     if (same) {
         int16_t d = seq - a_seq;
         if (d <= 0) { // late or repeated: already past it
@@ -839,6 +899,9 @@ static void rtp_in(uint8_t *b, int n)
             }
         }
         a_lost += d - 1;
+#if CONFIG_EVO06_DEBUG
+        lost_now = d - 1;
+#endif
         if (d > 1 && on_audio)
             on_audio(NULL, d - 1, pt == PT_OPUS); // before this packet, so it plays in order
     }
@@ -861,8 +924,39 @@ static void rtp_in(uint8_t *b, int n)
             ia60 += ms > 60;
             ia100 += ms > 100;
             ia150 += ms > 150;
+            if (ms > 60 || lost_now) {
+                typeof(hold[0]) *h = &hold[hold_n % HOLD_MAX];
+                memset(h, 0, sizeof *h);
+                h->at_ms = (uint32_t)((now - call_t0) / 1000);
+                h->wait_ms = (uint16_t)ms;
+                h->lost = (uint16_t)lost_now;
+                h->after_ms = 0xffff;
+                h->data = (uint16_t)since_dt;
+                h->busy_ms = (uint16_t)(since_us / 1000);
+                const uint32_t moved = (get32(b + 4) - ia_ts) / (pt == PT_OPUS ? 48 : 8);
+                h->ts_ms = moved > 60000 ? 60000 : (uint16_t)moved;
+                // The video frames sent: the last one before the wait began, and those in it.
+                const unsigned n_v = v_sent_n;
+                for (unsigned k = 0; k < SENT_MAX && k < n_v; k++) {
+                    const typeof(v_sent[0]) *v = &v_sent[(n_v - 1 - k) % SENT_MAX];
+                    if (v->at > ia_last) {
+                        h->during++;
+                        h->key_during |= v->key;
+                        continue;
+                    }
+                    h->after_ms = (uint16_t)((ia_last - v->at) / 1000);
+                    h->pkts = v->pkts;
+                    h->send_ms = v->ms;
+                    h->key = v->key;
+                    break;
+                }
+                hold_n++;
+            }
         }
         ia_last = now;
+        ia_ts = get32(b + 4);
+        since_dt = 0;
+        since_us = 0;
     }
 #endif
     if (n > h && on_audio)
@@ -914,18 +1008,43 @@ static void rx_loop(void *arg)
     mbedtls_ssl_set_bio(&ssl, NULL, d_send, d_pending, NULL);
     if (sctp_start("oai-events", sctp_out, sctp_msg))
         ended = "no memory for the data channel";
+    dq_wr = dq_rd = 0;
     while (rx_run) {
         struct sockaddr_in from;
-        int n = wait_pkt(b, sizeof b, 20, &from);
+        // The socket first, and the voice at once. A datagram of the data channel takes 5 to
+        // 10 ms (DTLS, SCTP, its answer), and the events of a reply come many at a time. Handled
+        // as they came, they kept the socket's queue full for a moment, and the voice that
+        // arrived then was lost: 2 to 13 packets in the first second of a reply. So they wait in
+        // a queue of ours, and one is handled each time the socket is empty.
+        int n = dq_rd != dq_wr ? poll_pkt(b, sizeof b, &from) : wait_pkt(b, sizeof b, 20, &from);
         int from_peer =
             n > 0 && from.sin_addr.s_addr == peer.sin_addr.s_addr && from.sin_port == peer.sin_port;
-        if (n > 0 && b[0] < 4)
+#if CONFIG_EVO06_DEBUG
+        const int64_t rx_t0 = esp_timer_get_time();
+        bool is_dtls = false;
+#endif
+        if (n <= 0) {
+            if (dq_rd != dq_wr) {
+                dtls_rx(dq[dq_rd % DQ], dq_len[dq_rd % DQ]);
+                dq_rd++;
+#if CONFIG_EVO06_DEBUG
+                is_dtls = true;
+#endif
+            }
+        } else if (b[0] < 4)
             stun_in(b, n, &from); // checked by its message integrity
         else if (!from_peer)
             ; // the rest only from the selected pair
-        else if (b[0] >= 20 && b[0] < 64)
-            dtls_rx(b, n);
-        else if (b[0] >= 128 && b[0] < 192 && b[1] >= 192 && b[1] <= 223)
+        else if (b[0] >= 20 && b[0] < 64) {
+            if (dq_wr - dq_rd < DQ) {
+                memcpy(dq[dq_wr % DQ], b, n);
+                dq_len[dq_wr % DQ] = (uint16_t)n;
+                dq_wr++;
+                if ((int)(dq_wr - dq_rd) > dq_max)
+                    dq_max = (int)(dq_wr - dq_rd);
+            } else
+                dq_full++; // no room: the peer sends its data again (SCTP)
+        } else if (b[0] >= 128 && b[0] < 192 && b[1] >= 192 && b[1] <= 223)
             rtcp_in_pkt(b, n);
         else if (b[0] >= 128 && b[0] < 192)
             rtp_in(b, n);
@@ -948,6 +1067,19 @@ static void rx_loop(void *arg)
             rx_stack = uxTaskGetStackHighWaterMark(NULL);
             next_stack = esp_timer_get_time() + 1000000;
         }
+#if CONFIG_EVO06_DEBUG
+        {
+            const int64_t us = esp_timer_get_time() - rx_t0;
+            since_us += us;
+            if (is_dtls) {
+                dt_n++;
+                since_dt++;
+                dt_us += us;
+                if (us / 1000 > dt_ms_max)
+                    dt_ms_max = (int)(us / 1000);
+            }
+        }
+#endif
     }
     sctp_stop(); // ABORT to the peer, while the rx task still owns DTLS
     rx_stack = uxTaskGetStackHighWaterMark(NULL);
@@ -978,13 +1110,38 @@ int webrtc_stats(char *line, int size)
         ended ? " " : "");
 #if CONFIG_EVO06_DEBUG
     if (n < size)
-        n += snprintf(line + n, size - n, "wait max %d ms, >60 %d, >100 %d, >150 %d ", ia_max, ia60,
-                      ia100, ia150);
+        n += snprintf(
+            line + n, size - n,
+            "wait max %d ms, >60 %d, >100 %d, >150 %d data=%d pkt in %lld ms (slowest %d), "
+            "%d waiting at most, %d dropped ",
+            ia_max, ia60, ia100, ia150, dt_n, dt_us / 1000, dt_ms_max, dq_max, dq_full);
 #endif
     if (n < size)
         sctp_stats(line + n, size - n);
     return alive ? 0 : -1;
 }
+
+#if CONFIG_EVO06_DEBUG
+int webrtc_holds(int i, char *line, int size)
+{
+    const unsigned n = hold_n, have = n < HOLD_MAX ? n : HOLD_MAX;
+    if (i < 0 || (unsigned)i >= have)
+        return -1;
+    const typeof(hold[0]) *h = &hold[(n - have + i) % HOLD_MAX];
+    int at = snprintf(line, size, "  %6.1f s: wait %3u ms, lost %u; ", h->at_ms / 1000.0,
+                      h->wait_ms, h->lost);
+    if (h->after_ms == 0xffff)
+        at += snprintf(line + at, size - at, "no video before");
+    else
+        at += snprintf(line + at, size - at, "%3u ms after a %sframe of %u packets (sent in %u ms)",
+                       h->after_ms, h->key ? "key " : "", h->pkts, h->send_ms);
+    if (at < size)
+        snprintf(line + at, size - at,
+                 ", %u frame(s) in the wait%s; %u data, %u ms busy; sender's clock +%u ms\n",
+                 h->during, h->key_during ? " (a key frame)" : "", h->data, h->busy_ms, h->ts_ms);
+    return 0;
+}
+#endif
 
 void webrtc_close(void)
 {
@@ -1074,8 +1231,13 @@ static int connect_steps(const char *url, const char *token, char *why, int ws)
 #if CONFIG_EVO06_DEBUG
     ia_last = 0;
     ia_max = ia60 = ia100 = ia150 = 0;
+    hold_n = v_sent_n = 0;
+    dt_n = dt_ms_max = since_dt = 0;
+    dt_us = since_us = 0;
+    call_t0 = esp_timer_get_time();
 #endif
     a_late = a_late40 = a_late_max = a_dup = 0;
+    dq_max = dq_full = 0;
     memset(gap, 0, sizeof gap);
     rtcp_have = 0;
     app = heap_caps_malloc(APP_SIZE, MALLOC_CAP_SPIRAM);

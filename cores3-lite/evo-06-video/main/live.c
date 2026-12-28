@@ -857,6 +857,12 @@ esp_err_t live_get(httpd_req_t *req)
         send_text(req, text);
         send_text(req, "\n");
     }
+#if CONFIG_EVO06_DEBUG
+    send_text(req, "voice waits over 60 ms and gaps:\n");
+    for (int i = 0; webrtc_holds(i, text, sizeof(text)) == 0; i++) {
+        send_text(req, text);
+    }
+#endif
     audio_stats(text, sizeof(text));
     send_text(req, text);
     video_stats(text, sizeof(text));
