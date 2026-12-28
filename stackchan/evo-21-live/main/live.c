@@ -516,9 +516,12 @@ static void talk_task(void *arg)
         }
         session_end();
         // Off, and a tap on Home while it was closing starts the next talk: both under the lock, so
-        // that tap is either seen here or finds the state off.
+        // that tap is either seen here or finds the state off. The video choice ends with the
+        // talk, here and not in the face task: a talk that starts again at once never shows
+        // that task the state off.
         taskENTER_CRITICAL(&state_lock);
         state = LIVE_OFF;
+        cam_on = false;
         const bool again = restart_asked;
         restart_asked = false;
         taskEXIT_CRITICAL(&state_lock);
@@ -671,9 +674,12 @@ bool live_hold(bool on)
     return ok;
 }
 
+// Only a talk has video: asked for with no talk, or while one closes, it stays off.
 void live_camera(bool on)
 {
-    cam_on = on;
+    taskENTER_CRITICAL(&state_lock);
+    cam_on = on && (state == LIVE_CONNECTING || state == LIVE_TALKING);
+    taskEXIT_CRITICAL(&state_lock);
 }
 
 bool live_camera_on(void)

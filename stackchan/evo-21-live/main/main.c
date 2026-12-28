@@ -298,8 +298,7 @@ static void face_task(void *arg)
         const live_state_t talk = live_state();
         const bool quiet = talk != LIVE_OFF;
         if (was_quiet && !quiet) {
-            live_camera(false); // the next talk starts with no video
-            track_settle(now);  // the first frames after a talk do not count as movement
+            track_settle(now); // the first frames after a talk do not count as movement
         }
         if (was_quiet != quiet) {
             // In a talk the screen waits for the voice: under the talk's network task (4), so
