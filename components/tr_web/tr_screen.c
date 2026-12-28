@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "esp_attr.h"
 #include "esp_app_desc.h"
 #include "esp_netif.h"
 #include "esp_ota_ops.h"
@@ -25,7 +26,7 @@
 #define EXIT_BG   TR_LCD_RGB(170, 40, 40)
 #define LINE_FG   TR_LCD_RGB(110, 110, 130)
 
-static char lines[MAX_LINES][COLS + 1];
+static EXT_RAM_BSS_ATTR char lines[MAX_LINES][COLS + 1];
 static uint16_t line_color[MAX_LINES];
 static int line_count;
 
@@ -214,7 +215,7 @@ static void build_network(void)
 static void build_sensors(bool touch)
 {
     static const char *touch_lines[] = {"head touch", "screen touch", "accel", "gyro"};
-    static char text[700];
+    static EXT_RAM_BSS_ATTR char text[700];
     tr_sensors_status(text, sizeof(text));
     for (const char *p = text; *p;) {
         const char *nl = strchr(p, '\n');

@@ -276,6 +276,14 @@ void tr_sleep_head_only(bool on);
 // plugging it in wakes it). For a robot that stays on its cable, as a
 // CoreS3 on a desk: the screen still goes off when nobody uses it.
 void tr_sleep_on_usb(bool on);
+// True when the time to sleep has passed and only USB power keeps the robot
+// awake. An example can turn its screen off then, and keep the rest running
+// (21-live). Any activity makes it false again, and so does tr_sleep_seen().
+bool tr_sleep_idle(void);
+// Something that should keep the screen on, but is not worth staying awake
+// for on battery (movement in the room): tr_sleep_idle() counts from now.
+// It does not change when the robot sleeps.
+void tr_sleep_seen(void);
 // fn(true) runs before the robot sleeps, fn(false) after it wakes, in the
 // sleep task. Up to 4.
 typedef void (*tr_sleep_fn)(bool going_to_sleep);

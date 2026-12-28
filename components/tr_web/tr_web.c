@@ -23,6 +23,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "esp_attr.h"
 #include "esp_check.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
@@ -408,7 +409,7 @@ static esp_err_t reg_post(httpd_req_t *req)
 // GET /sensors: all the other sensors, as text.
 static esp_err_t sensors_get(httpd_req_t *req)
 {
-    static char text[1024];
+    static EXT_RAM_BSS_ATTR char text[1024];
     tr_sensors_status(text, sizeof(text));
     httpd_resp_set_type(req, "text/plain; charset=utf-8");
     return httpd_resp_sendstr(req, text);

@@ -90,6 +90,14 @@ static EXT_RAM_BSS_ATTR struct {
     uint32_t ms; // esp_timer ms when the gap opened
 } gap[GAP_MAX];
 static uint16_t a_seq;
+#if CONFIG_EVO06_DEBUG
+int webrtc_drop_audio;
+static unsigned drop_k;
+// Time between incoming audio packets (ms): the longest, and how many waits were over 60, 100 and
+// 150 ms (Wi-Fi delivers in bursts).
+static int64_t ia_last;
+static int ia_max, ia60, ia100, ia150;
+#endif
 static webrtc_audio_cb on_audio;
 static webrtc_text_cb on_text;
 static uint8_t *dtls_in; // a DTLS datagram waiting for mbedtls_ssl_read (rx task)
@@ -793,6 +801,10 @@ static void rtp_in(uint8_t *b, int n)
     const int pt = n >= 12 ? b[1] & 0x7f : -1;
     if (pt != PT_PCMU && pt != PT_OPUS)
         return;
+#if CONFIG_EVO06_DEBUG
+    if (webrtc_drop_audio > 0 && ++drop_k % webrtc_drop_audio == 0)
+        return; // as lost on the way: the next packet opens a gap
+#endif
     uint32_t ssrc = get32(b + 8);
     int same = a_have && ssrc == a_ssrc;
     srtp_rx_t st =
@@ -827,6 +839,8 @@ static void rtp_in(uint8_t *b, int n)
             }
         }
         a_lost += d - 1;
+        if (d > 1 && on_audio)
+            on_audio(NULL, d - 1, pt == PT_OPUS); // before this packet, so it plays in order
     }
     a_rx = st;
     a_have = 1;
@@ -838,6 +852,19 @@ static void rtp_in(uint8_t *b, int n)
     if (b[0] & 0x20)
         n -= b[n - 1]; // padding
     a_pkts++;
+#if CONFIG_EVO06_DEBUG
+    {
+        const int64_t now = esp_timer_get_time();
+        if (ia_last) {
+            const int ms = (int)((now - ia_last) / 1000);
+            ia_max = ms > ia_max ? ms : ia_max;
+            ia60 += ms > 60;
+            ia100 += ms > 100;
+            ia150 += ms > 150;
+        }
+        ia_last = now;
+    }
+#endif
     if (n > h && on_audio)
         on_audio(b + h, n - h, pt == PT_OPUS);
 }
@@ -949,6 +976,11 @@ int webrtc_stats(char *line, int size)
         vs.pkts, vs.bytes, as.pkts, rtcp_in, pli_in, alive ? "alive" : "silent", a_pkts, a_lost,
         a_bad, a_late, a_late40, a_late_max, a_dup, send_lost, ended ? ended : "",
         ended ? " " : "");
+#if CONFIG_EVO06_DEBUG
+    if (n < size)
+        n += snprintf(line + n, size - n, "wait max %d ms, >60 %d, >100 %d, >150 %d ", ia_max, ia60,
+                      ia100, ia150);
+#endif
     if (n < size)
         sctp_stats(line + n, size - n);
     return alive ? 0 : -1;
@@ -1039,6 +1071,10 @@ static int connect_steps(const char *url, const char *token, char *why, int ws)
     rtcp_in = pli_in = want_key = 0;
     memset(&a_rx, 0, sizeof a_rx);
     a_have = a_pkts = a_lost = a_bad = 0;
+#if CONFIG_EVO06_DEBUG
+    ia_last = 0;
+    ia_max = ia60 = ia100 = ia150 = 0;
+#endif
     a_late = a_late40 = a_late_max = a_dup = 0;
     memset(gap, 0, sizeof gap);
     rtcp_have = 0;
