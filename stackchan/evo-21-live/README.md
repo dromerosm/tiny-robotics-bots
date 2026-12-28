@@ -50,11 +50,11 @@ The head is only for stroking. We tried a double tap on the head to start a talk
 
 ## The screen turns off when nobody is there
 
-On battery the robot sleeps after 2 minutes with no face, no touch and no talk, as 20-sleep does. The screen, the camera and the servos turn off, and a touch on the head wakes it.
+On battery the robot sleeps after 2 minutes with no face, no touch and no talk, as 20-sleep does. Movement alone does not keep it awake. The screen, the camera and the servos turn off, and a touch on the head wakes it.
 
-On USB power it never sleeps, so the screen stayed on all day. Now the screen alone turns off after the same 2 minutes (`tr_sleep_idle()` in [tr_board](../../components/tr_board#sleep)). The rest keeps running: the camera still looks for faces and the head still turns.
+On USB power it never sleeps, so the screen stayed on all day. Now the screen alone turns off after 2 minutes with none of those and no movement (`tr_sleep_idle()` in [tr_board](../../components/tr_board#sleep)). The rest keeps running: the camera still looks for faces and the head still turns.
 
-The screen comes back when the robot finds a face, when you touch the screen or the head, or when a talk starts. The touch that turns it on does nothing else, so it cannot start a talk by mistake. `GET /face` shows `screen: off (nobody there)` while it is off.
+The screen comes back when the robot finds a face or sees movement, when you touch the screen or the head, or when a talk starts. Movement counts as it does for the head: not in a dark room (under 0.5 lux the picture is noise), and not with something right in front of the camera. The touch that turns it on does nothing else, so it cannot start a talk by mistake. `GET /face` shows `screen: off (nobody there)` while it is off.
 
 Checked on the robot with the time set to 15 s (`POST /sleep?after=15`). The screen went off after 15 s. A request from the page and a talk started from the page turned it on, and it went off again 15 s after each. With the screen off the finder still looked for a face 2.5 times a second.
 
@@ -194,7 +194,7 @@ Not checked yet:
 - **A tap on the mouth to start a talk.** The code is 20-sleep's, but every talk here was started from the Mac.
 - **Following a face**, compared with 20-sleep. The room was dark and empty during the tests.
 - **Sleep on battery**, and the current asleep. Without the two Wi-Fi sleep options it should be near 28 mA, where 20-sleep has 15 mA.
-- **The screen coming back with a touch or a face.** Only requests from the page were tried.
+- **The screen coming back with a touch, a face or movement.** Only requests from the page were tried.
 - **The backlight at 1 %, 50 % and 100 %.** On the robot we only saw 20 % in a lit room. The two upper limits are a guess: we have no reading in daylight.
 - **Numbers from the release build.** It runs on the robot, but every number here is from the debug build.
 - **A long talk with a person**, not a story asked by text.

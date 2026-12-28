@@ -26,8 +26,8 @@
 // A touch on the head only changes the face: happy eyes (^ ^) for 1.5 s. Stroke it.
 //
 // On battery the robot sleeps after 2 minutes with nobody there. On USB power it never sleeps:
-// only the screen turns off then, and a face, a touch or a talk turns it on again. The backlight
-// follows the room's light (backlight.c).
+// only the screen turns off then, and a face, movement, a touch or a talk turns it on again. The
+// backlight follows the room's light (backlight.c).
 //
 //   GET  /face                  the screen, the talk and the finder, in short. The page at /app
 //                               makes its Face buttons from these lines
@@ -286,8 +286,8 @@ static void face_task(void *arg)
 
         // On USB power the robot never sleeps, so the screen would stay on for days. When nobody
         // has been there for the time it takes to sleep on battery, only the screen goes off. The
-        // head still follows, and a face, a touch or a talk turns the screen on again. The touch
-        // that turns it on does nothing else.
+        // head still follows, and a face, movement, a touch or a talk turns the screen on again.
+        // The touch that turns it on does nothing else.
         const bool idle = screen && tr_sleep_idle();
         if (idle && !dark) {
             ESP_LOGI("face", "nobody there, on USB power: screen off");
