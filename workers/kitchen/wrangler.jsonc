@@ -1,0 +1,24 @@
+// The kitchen board's data source: weather, tram and bus times, and photos,
+// as short plain-text lines. See README.md.
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "kitchen",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-20",
+  // Only on its own domain: the Cache API does nothing on workers.dev, so
+  // every request there would go to AEMET. No preview URLs.
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "kitchen.diegoromero.es", "custom_domain": true }],
+  // The photos: 320x240 RGB565 files, in a private bucket.
+  "r2_buckets": [
+    { "binding": "PHOTOS", "bucket_name": "kitchen-photos" },
+    // What the accelerometer felt in the guided sessions that teach the door
+    // model (.kdr files), one folder for each robot. Private too.
+    { "binding": "RECORDINGS", "bucket_name": "kitchen-recordings" },
+  ],
+  // Workers Logs and traces: the upstream failures show up here.
+  "observability": { "enabled": true, "traces": { "enabled": true } },
+  // Secrets (wrangler secret put): AEMET_API_KEY, ROBOT_TOKENS (one token per
+  // robot, JSON) and CONFIG (the place and the stops, JSON). See README.md.
+}

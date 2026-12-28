@@ -46,8 +46,8 @@ Code that more than one evo needs lives in one place, outside the device folders
 
 | Component | What it is | Used by |
 | --- | --- | --- |
-| [tr_ota](components/tr_ota) | Home Wi-Fi, updates over Wi-Fi and rollback for the ESP32-S3 boards. Every evo that runs on one of them calls `tr_ota_start()` | StackChan 05–16, CoreS3 Lite 01–03, StickS3 01–04 |
-| [tr_board](components/tr_board) | StackChan's board: screen, touch, head servos, side LEDs, microphones, camera, battery, other sensors, and sleep. It also runs on the CoreS3 Lite, which has no body. Changed on 2026-11-29 for that work, not yet tested on StackChan: see [its README](components/tr_board/README.md#on-a-cores3-lite-2026-11-29) | StackChan 05–16, CoreS3 Lite 02–03, StickS3 01–04 (headers only) |
+| [tr_ota](components/tr_ota) | Home Wi-Fi, updates over Wi-Fi and rollback for the ESP32-S3 boards. Every evo that runs on one of them calls `tr_ota_start()` | StackChan 05–16, CoreS3 Lite 01–07, StickS3 01–04 |
+| [tr_board](components/tr_board) | StackChan's board: screen, touch, head servos, side LEDs, microphones, camera, battery, other sensors, and sleep. It also runs on the CoreS3 Lite, which has no body. Changed on 2026-11-29 for that work, not yet tested on StackChan: see [its README](components/tr_board/README.md#on-a-cores3-lite-2026-11-29) | StackChan 05–16, CoreS3 Lite 02–07, StickS3 01–04 (headers only) |
 | [tr_web](components/tr_web) | The robot's web page (`http://stackchan.local/app`), the head and sleep endpoints, and the status screen | StackChan 05–15 |
 | [tr_remote](components/tr_remote) | The message a remote sends to a robot over ESP-NOW: the stick's tilt | StackChan 15, StickS3 02 |
 | [tr_lab_client](components/tr_lab_client) | Lab Wi-Fi joins, profile and TLS checks, display and diagnostic evidence | StickS3 03–04 |
@@ -75,6 +75,9 @@ Code that more than one evo needs lives in one place, outside the device folders
 | --- | --- | --- |
 | [workers/talk-key](workers/talk-key) | The bridge to GPT-Live. The OpenAI key stays in the Worker | StackChan 12–15, CoreS3 Lite 03 (Talk) |
 | [workers/rec](workers/rec) | Recordings in R2, in the EU, deleted after 30 days | StackChan 14–15 |
+| [workers/kitchen](workers/kitchen) | AEMET's weather and warnings, tram and bus times and photos from a private R2 bucket, as plain text for a small board. It also keeps the board's recordings in a second bucket | CoreS3 Lite 07 |
+| [tools/kitchen-photos](tools/kitchen-photos) | Gets photos ready for the board's screen (320 x 240, 16-bit colors) and uploads them, in Python | CoreS3 Lite 07 |
+| [tools/door-nn](tools/door-nn) | Trains the small neural network that knows when the fridge door moves, in Python | CoreS3 Lite 07 |
 | [tools/transcribe](tools/transcribe) | Speech to text and who spoke when on a Mac, in Python | Recordings from StackChan 14–15 |
 | [tools/scribe](tools/scribe) | A native Mac app for the same job, in Swift. It lists the recordings in R2 | Recordings from StackChan 14–15 |
 
@@ -145,7 +148,7 @@ accessories/             Notes on units that are not a device (ToF4M, Servo Kit 
 components/              Shared ESP-IDF components
 parts/                   Virtual parts for esp-emu, in Rust (built to .wasm)
 workers/                 Cloudflare Workers the devices talk to
-tools/                   Mac tools (speech to text for the recordings)
+tools/                   Computer tools (speech to text, photos for a screen, a door model)
 tests/host/              Unit tests that run on your computer (no ESP-IDF)
 scripts/                 build, build-all, list-examples, changed-evos, build-parts, smoke, test-host, format, install-esp-emu
 docs/                    Emulator guide and how to write an evo

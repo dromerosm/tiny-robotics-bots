@@ -1,0 +1,17 @@
+menu "07-kitchen network"
+    # From environment variables, as the Wi-Fi settings: scripts/build.sh
+    # passes them from the file in WIFI_ENV. Never in git. A build without
+    # them (the emulator, CI) shows made-up data.
+    config KITCHEN_URL
+        string "Kitchen Worker URL (https://..., no slash at the end)"
+        default "$(KITCHEN_URL)"
+    config KITCHEN_TOKEN
+        string "Robot token for the kitchen Worker"
+        default "$(KITCHEN_TOKEN)"
+    config KITCHEN_PLUGS_URL
+        string "Home bridge URL for the plugs (http://..., no slash at the end)"
+        default "$(KITCHEN_PLUGS_URL)"
+    config KITCHEN_PLUGS_TOKEN
+        string "Token for the home bridge"
+        default "$(KITCHEN_PLUGS_TOKEN)"
+endmenu

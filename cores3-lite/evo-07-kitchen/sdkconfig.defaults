@@ -1,0 +1,78 @@
+CONFIG_IDF_TARGET="esp32s3"
+CONFIG_LOG_COLORS=y
+# 16 MB flash and two app slots, for updates over Wi-Fi (tr_ota's table, so
+# the other CoreS3 Lite evos can still be sent over Wi-Fi).
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="../../components/tr_ota/partitions.csv"
+# A new app must mark itself valid, or the bootloader goes back to the old one.
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+# Its own name on the network: http://cores3-lite.local/
+CONFIG_TR_OTA_HOSTNAME="cores3-lite"
+# 8 MB PSRAM on the CoreS3, for the screen's canvas. Go on without it if it
+# is not found.
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_QUAD=y
+CONFIG_SPIRAM_IGNORE_NOTFOUND=y
+CONFIG_SPIRAM_SPEED_80M=y
+# The camera is not used, but tr_board brings its driver: keep only the
+# GC0308 (smaller, and no probes of other chips on our bus).
+CONFIG_OV7670_SUPPORT=n
+CONFIG_OV7725_SUPPORT=n
+CONFIG_NT99141_SUPPORT=n
+CONFIG_OV2640_SUPPORT=n
+CONFIG_OV3660_SUPPORT=n
+CONFIG_OV3640_SUPPORT=n
+CONFIG_OV5640_SUPPORT=n
+CONFIG_CAMERA_AF_SUPPORT=n
+CONFIG_GC2145_SUPPORT=n
+CONFIG_GC032A_SUPPORT=n
+CONFIG_BF3005_SUPPORT=n
+CONFIG_BF20A6_SUPPORT=n
+CONFIG_SC101IOT_SUPPORT=n
+CONFIG_SC030IOT_SUPPORT=n
+CONFIG_SC031GS_SUPPORT=n
+CONFIG_HM1055_SUPPORT=n
+CONFIG_HM0360_SUPPORT=n
+CONFIG_MEGA_CCM_SUPPORT=n
+CONFIG_GC0308_SUPPORT=y
+# Low power (settings.c, on by default): the CPU between 40 and 80 MHz, and
+# light sleep between ticks. Wi-Fi stays connected (modem sleep).
+CONFIG_PM_ENABLE=y
+CONFIG_FREERTOS_USE_TICKLESS_IDLE=y
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+# Shorter wakes for each beacon of the router, and the radio's digital part
+# off in between: about 10 mA less asleep on StackChan (stackchan/evo-20-sleep
+# has the numbers). They cost about 12 KB of internal RAM. The last two pay
+# for it: the Wi-Fi code that is kept in internal RAM for speed goes back to
+# the flash.
+CONFIG_ESP_WIFI_SLP_IRAM_OPT=y
+CONFIG_ESP_PHY_MAC_BB_PD=y
+CONFIG_ESP_WIFI_IRAM_OPT=n
+CONFIG_ESP_WIFI_RX_IRAM_OPT=n
+# An IPv6 link-local address (tr_ota), so cores3-lite.local resolves at once
+# on macOS. Skip the duplicate check: with it the address never became valid.
+CONFIG_LWIP_IPV6_DUP_DETECT_ATTEMPTS=0
+# Code built for size (-Os), as 03-apps.
+CONFIG_COMPILER_OPTIMIZATION_SIZE=y
+# HTTPS to the kitchen Worker (net.c). TLS buffers in PSRAM: a handshake
+# needs about 40 KB. The Worker's chain ends in GTS Root R4 cross-signed by
+# GlobalSign Root CA, which ESP-IDF's bundle does not have (as 04-talk and
+# 06-video): added from the macOS system roots, valid until 2028-01-28.
+CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_CROSS_SIGNED_VERIFY=y
+CONFIG_MBEDTLS_CUSTOM_CERTIFICATE_BUNDLE=y
+CONFIG_MBEDTLS_CUSTOM_CERTIFICATE_BUNDLE_PATH="certs/globalsign_root_ca.pem"
+
+# GET / and GET /log need the token too: the log has the fridge door's events,
+# which say when somebody is home.
+CONFIG_TR_OTA_PRIVATE_READS=y
+
+# The update server keeps up to 7 connections. With lwIP's 10 sockets, a
+# device that holds them all open would leave none for the app's own requests.
+CONFIG_LWIP_MAX_SOCKETS=16
+
+# A certificate past its date is refused. The clock comes from the board's
+# RTC at boot and from SNTP after that.
+CONFIG_MBEDTLS_HAVE_TIME_DATE=y
