@@ -1,0 +1,143 @@
+CONFIG_IDF_TARGET="esp32s3"
+CONFIG_LOG_COLORS=y
+# 16 MB flash and two app slots, for updates over Wi-Fi (tr_ota's table).
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="../../components/tr_ota/partitions.csv"
+# A new app must mark itself valid, or the bootloader goes back to the old one.
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+# Its own name on the network: http://stackchan.local/
+CONFIG_TR_OTA_HOSTNAME="stackchan"
+# An IPv6 link-local address (tr_ota), so stackchan.local resolves at once
+# on macOS. Skip the duplicate check: with it the address never became valid.
+CONFIG_LWIP_IPV6_DUP_DETECT_ATTEMPTS=0
+
+# No /camera.jpg: track.c and video.c start and stop the camera by themselves.
+CONFIG_TR_WEB_CAMERA=n
+# The finder's camera driver (esp32-camera): only the GC0308 (smaller, and no
+# probes of other chips on our bus).
+CONFIG_OV7670_SUPPORT=n
+CONFIG_OV7725_SUPPORT=n
+CONFIG_NT99141_SUPPORT=n
+CONFIG_OV2640_SUPPORT=n
+CONFIG_OV3660_SUPPORT=n
+CONFIG_OV3640_SUPPORT=n
+CONFIG_OV5640_SUPPORT=n
+CONFIG_CAMERA_AF_SUPPORT=n
+CONFIG_GC2145_SUPPORT=n
+CONFIG_GC032A_SUPPORT=n
+CONFIG_BF3005_SUPPORT=n
+CONFIG_BF20A6_SUPPORT=n
+CONFIG_SC101IOT_SUPPORT=n
+CONFIG_SC030IOT_SUPPORT=n
+CONFIG_SC031GS_SUPPORT=n
+CONFIG_HM1055_SUPPORT=n
+CONFIG_HM0360_SUPPORT=n
+CONFIG_MEGA_CCM_SUPPORT=n
+CONFIG_GC0308_SUPPORT=y
+# Its buffer in internal RAM: 8 KB, as in 20-sleep. (Frames straight into
+# PSRAM, CONFIG_CAMERA_PSRAM_DMA, saved it all, but the camera timed out on
+# most frames.)
+CONFIG_CAMERA_DMA_BUFFER_SIZE_MAX=8192
+# Face detection (esp-dl): the small two-stage model (MSR + MNP, 190 KB),
+# kept in the app's flash.
+CONFIG_FLASH_HUMAN_FACE_DETECT_MSRMNP_S8_V1=y
+CONFIG_HUMAN_FACE_DETECT_MSRMNP_S8_V1=y
+CONFIG_HUMAN_FACE_DETECT_MODEL_IN_FLASH_RODATA=y
+
+# 8 MB quad PSRAM: the camera frames, the face model, most of the encoder's
+# work, the talk's packets and logs. The CPU at 240 MHz and PSRAM at 80 MHz.
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_QUAD=y
+CONFIG_SPIRAM_SPEED_80M=y
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+# Code for size, as evo-06-video: built for speed, the code kept in internal
+# RAM grew by about 5 KB, which the encoder needs. main/ and the face model
+# are -O2 (main/CMakeLists.txt).
+CONFIG_COMPILER_OPTIMIZATION_SIZE=y
+# 1 ms ticks: the ICE checks and the playback's 20 ms blocks keep time better.
+CONFIG_FREERTOS_HZ=1000
+# Static buffers marked EXT_RAM_BSS_ATTR (webrtc.c's packets and streams, used
+# only in a talk) live in PSRAM, not in internal RAM all the time.
+CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
+# lwIP on core 0 with Wi-Fi: unpinned, its priority-18 task took core 1 from
+# the encoder for every packet sent.
+CONFIG_LWIP_TCPIP_TASK_AFFINITY_CPU0=y
+# Room for 32 datagrams on a UDP socket (default 6). Wi-Fi can stall 100-170 ms
+# and then hand over a burst; with 6, lwIP dropped the audio that did not fit
+# while the network task was busy (5 % of the incoming voice). The datagrams are
+# in Wi-Fi buffers already: only the queue grows, 32 pointers.
+CONFIG_LWIP_UDP_RECVMBOX_SIZE=32
+# 32 KB instruction cache (default 16): in a talk Wi-Fi, lwIP and mbedTLS run
+# from flash next to the encoder, and with 16 KB a P frame took 61-72 ms
+# instead of 46-51. Costs 16 KB of internal RAM.
+CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB=y
+
+# Internal RAM: the encoder takes 170 KB of it at boot (video.c), TLS and
+# DTLS need some more, and so do the finder and its camera out of a talk.
+# TLS, Wi-Fi and lwIP buffers in PSRAM; Wi-Fi and lwIP code out of IRAM (IRAM
+# and data share the same 512 KB); 6 fixed receive buffers. Allocations above
+# 256 bytes in PSRAM too, as in 20-sleep (2 KB in evo-06-video): the face
+# model makes many small ones.
+CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
+CONFIG_LWIP_IRAM_OPTIMIZATION=n
+CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
+CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=256
+CONFIG_ESP_WIFI_IRAM_OPT=n
+CONFIG_ESP_WIFI_RX_IRAM_OPT=n
+CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=6
+# The block-ack window: how many frames the router may send in one burst. As
+# many as the fixed receive buffers: ESP-IDF asks for no more (the help of
+# ESP_WIFI_STATIC_RX_BUFFER_NUM). evo-06-video has 12.
+CONFIG_ESP_WIFI_RX_BA_WIN=6
+# The Worker over HTTPS: its chain ends in GTS Root R4
+# cross-signed by GlobalSign Root CA, which is not in the bundle (04-talk).
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_CROSS_SIGNED_VERIFY=y
+# The Worker (stackchan-talk.diegoromero.es, and workers.dev too) sends WE1/WE6 -> GTS Root R4 cross-signed
+# by GlobalSign Root CA (R1), and the board looks for that last one, which ESP-IDF's bundle does not have. Added
+# from the macOS system roots; SHA-256 EB:D4:10:40:...:D4:33:1C:99, valid until 2028-01-28.
+CONFIG_MBEDTLS_CUSTOM_CERTIFICATE_BUNDLE=y
+CONFIG_MBEDTLS_CUSTOM_CERTIFICATE_BUNDLE_PATH="certs/globalsign_root_ca.pem"
+# WebRTC (main/webrtc.c): a DTLS 1.2 client with the SRTP extension and the
+# keying material export, a self-signed certificate made at boot, and
+# records no bigger than a talk needs.
+CONFIG_MBEDTLS_SSL_PROTO_DTLS=y
+CONFIG_MBEDTLS_SSL_DTLS_SRTP=y
+CONFIG_MBEDTLS_SSL_KEYING_MATERIAL_EXPORT=y
+CONFIG_MBEDTLS_PK_WRITE_C=y
+CONFIG_MBEDTLS_X509_CREATE_C=y
+CONFIG_MBEDTLS_X509_CRT_WRITE_C=y
+CONFIG_MBEDTLS_TLS_CLIENT_ONLY=y
+CONFIG_MBEDTLS_ASYMMETRIC_CONTENT_LEN=y
+CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN=4096
+CONFIG_MBEDTLS_SSL_OUT_CONTENT_LEN=4096
+# No static-RSA key exchange (no forward secrecy; no peer here uses it) and
+# no renegotiation.
+CONFIG_MBEDTLS_KEY_EXCHANGE_RSA=n
+CONFIG_MBEDTLS_SSL_RENEGOTIATION=n
+# Precomputed tables for the curves' base point, in flash (about 29 KB), no RAM: faster ECDHE and
+# ECDSA in the TLS handshake with the Worker and the DTLS handshake with OpenAI.
+CONFIG_MBEDTLS_ECP_FIXED_POINT_OPTIM=y
+
+# GET / and GET /log need the X-Token: the log can hold what was said.
+CONFIG_TR_OTA_PRIVATE_READS=y
+# The CPU per task and the bench tools are in the debug build only
+# (sdkconfig.debug).
+# Low power (tr_sleep, on battery after 2 minutes with no face, no touch and
+# no talk): the CPU at 80 MHz with light sleep between ticks, Wi-Fi still
+# connected (modem sleep). Awake, tr_sleep holds the CPU at full speed and
+# keeps light sleep off, so talks run as before.
+CONFIG_PM_ENABLE=y
+CONFIG_FREERTOS_USE_TICKLESS_IDLE=y
+# The CPU keeps its power in light sleep: powering it down needs about 18 KB
+# of internal RAM, which the talk needs. 20-sleep's two Wi-Fi sleep options
+# (CONFIG_ESP_WIFI_SLP_IRAM_OPT and CONFIG_ESP_PHY_MAC_BB_PD, about 10 mA less
+# asleep) stay off for the same reason: here they took 19 KB of internal RAM
+# for code, and the encoder needs it.
+CONFIG_PM_POWER_DOWN_CPU_IN_LIGHT_SLEEP=n
+
+# mDNS (stackchan.local) is not urgent: its task stack and its memory in
+# PSRAM, to keep internal RAM for talks.
+CONFIG_MDNS_TASK_CREATE_FROM_SPIRAM=y
+CONFIG_MDNS_MEMORY_ALLOC_SPIRAM=y

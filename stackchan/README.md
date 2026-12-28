@@ -30,7 +30,8 @@ Each evo is one ESP-IDF project. It builds with `scripts/build.sh stackchan/<evo
 | [evo-17-motion](evo-17-motion) | 15-follow, but with no face the head turns toward movement, with help from the light and proximity sensor. A 2x zoom finds faces farther away. No radar | tested on robot | tr_ota, tr_board, tr_web, tr_remote |
 | [evo-18-aim](evo-18-aim) | 17-motion, but the head keeps to one face, smooths its place and aims at where it is now | tested on robot | tr_ota, tr_board, tr_web, tr_remote |
 | [evo-19-watch](evo-19-watch) | 18-aim, but with no face it looks for movement 10 times per second, not 2, and turns only when 2 of the last 3 frames agree | tested on robot | tr_ota, tr_board, tr_web, tr_remote |
-| [evo-20-sleep](evo-20-sleep) | 19-watch, but on battery it sleeps after 2 minutes with no face, with Wi-Fi connected, and a touch on the head wakes it. About 15 mA asleep, not 111 | **on the robot now** | tr_ota, tr_board, tr_web, tr_remote |
+| [evo-20-sleep](evo-20-sleep) | 19-watch, but on battery it sleeps after 2 minutes with no face, with Wi-Fi connected, and a touch on the head wakes it. About 15 mA asleep, not 111 | tested on robot | tr_ota, tr_board, tr_web, tr_remote |
+| [evo-21-live](evo-21-live) | 20-sleep's following, and a talk with GPT-Live over our own WebRTC with live video from the camera. They take turns: a tap on the mouth starts and ends the talk. No recorder, no remote | **on the robot now** (debug build) | tr_ota, tr_board, tr_web |
 | 17 | Removed (home project) | retired | |
 
 Status:

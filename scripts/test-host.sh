@@ -22,3 +22,22 @@ for test in tests/host/test_*.c; do
      "$test" $extra $libs -o ".tools/$name"
   ".tools/$name"
 done
+
+# stackchan/evo-21-live holds copies. Its talk stack is cores3-lite/evo-06-video's, which is tested
+# and fuzzed there, and its aim and watch maths are the files tested above. A copy that changes
+# must change in both places, or leave this list.
+same() {
+  cmp -s "$1" "stackchan/evo-21-live/main/$(basename "$1")" ||
+    { echo "error: stackchan/evo-21-live/main/$(basename "$1") differs from $1" >&2; exit 1; }
+}
+for f in audio.c audio.h cam.c cam.h codec.c codec.h crash.c crash.h crypto_check.c \
+         crypto_check.h gc0308_init.h json_text.c json_text.h sctp.c sctp.h sdp.c sdp.h srtp.c \
+         srtp.h stun.c stun.h voice.h; do
+  same "cores3-lite/evo-06-video/main/$f"
+done
+diff -rq cores3-lite/evo-06-video/main/third_party stackchan/evo-21-live/main/third_party
+same stackchan/evo-18-aim/main/aim.c
+same stackchan/evo-18-aim/main/aim.h
+same stackchan/evo-19-watch/main/watch.c
+same stackchan/evo-19-watch/main/watch.h
+echo "copies: ok (21-live)"
