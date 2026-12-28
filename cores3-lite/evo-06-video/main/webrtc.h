@@ -18,6 +18,8 @@ void webrtc_prewarm(const char *url, const char *token);
 // Debug: https_post of body to url with no token (the Worker answers 404), as a talk's POST.
 int webrtc_https_test(const char *url, const char *body, bool *prewarmed, bool *whole, int *len);
 extern bool webrtc_warm_dead;
+// Debug: drop every nth incoming audio packet, as if the network lost it (0: none).
+extern int webrtc_drop_audio;
 #endif
 // Offer to url, connectivity checks and DTLS. 0 when media can flow, or a negative step:
 // -1 network (no IP, socket), -2 HTTP, -3 answer, -4 ICE, -5 DTLS, -6 SRTP, -7 cancelled, -8 this
@@ -35,7 +37,8 @@ void webrtc_video(int64_t ts_us, const uint8_t *au, int len);
 // One RTP packet of PCMU (n samples at 8 kHz).
 void webrtc_audio(const uint8_t *ulaw, int n);
 // Where incoming audio and data channel text go; both are called on the network task.
-// One audio payload from the peer: PCMU (u-law, 8 kHz) or, when opus, Opus.
+// One audio payload from the peer: PCMU (u-law, 8 kHz) or, when opus, Opus. p NULL: n packets
+// were lost just before the next one (a gap in the sequence numbers), so the sink can conceal them.
 typedef void (*webrtc_audio_cb)(const uint8_t *p, int n, bool opus);
 // One text message from the data channel: n bytes, ended by a zero (s[n] == 0). s is writable, and
 // valid only during the call.
