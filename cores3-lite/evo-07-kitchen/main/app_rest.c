@@ -213,7 +213,7 @@ static void refresh(bool all)
         draw_top(&lt, n);
     }
     int at = snprintf(key, sizeof(key), "%s %d", n ? "" : st.time, st.clock_set);
-    for (int i = 0; i < n; i++) {
+    for (int i = 0; i < n && at < (int)sizeof(key); i++) {
         at += snprintf(key + at, sizeof(key) - at, " %d:%d", slots[i],
                        timers_left_s(slots[i], now_ms));
     }

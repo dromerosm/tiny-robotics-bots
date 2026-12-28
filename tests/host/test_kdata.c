@@ -66,12 +66,15 @@ static void test_weather(void)
     // More lines than fit: the rest is dropped, with no overflow.
     static char many[8000];
     int at = snprintf(many, sizeof(many), "kitchen 1 weather\n");
-    for (int i = 0; i < 80; i++) {
+    for (int i = 0; i < 80 && at < (int)sizeof(many); i++) {
         at += snprintf(many + at, sizeof(many) - at, "h 2026-12-28 %d rain 1 1 1 1 1 N 1 1\n",
                        i % 24);
-        at += snprintf(many + at, sizeof(many) - at, "w red wind a b a very long text %d\n", i);
+        if (at < (int)sizeof(many)) {
+            at += snprintf(many + at, sizeof(many) - at, "w red wind a b a very long text %d\n", i);
+        }
     }
-    snprintf(many + at, sizeof(many) - at, "end\n");
+    CHECK(at < (int)sizeof(many)); // the test text itself fits
+    snprintf(many + at, sizeof(many) - (size_t)at, "end\n");
     CHECK(weather_parse(many, &w) && w.n_hours == WX_HOURS && w.n_warns == WX_WARNS);
     // Numbers no thermometer gives: read as "not known", so the Days tab
     // never scales its bars with them.
@@ -175,7 +178,7 @@ static void test_plugs(void)
     // More outlets than fit.
     static char many[2000];
     int at = snprintf(many, sizeof(many), "{\"devices\":[{\"name\":\"Big\",\"outlets\":[");
-    for (int i = 0; i < 20; i++) {
+    for (int i = 0; i < 20 && at < (int)sizeof(many); i++) {
         at += snprintf(many + at, sizeof(many) - at, "%s{\"name\":\"o%d\",\"on\":true}",
                        i ? "," : "", i);
     }

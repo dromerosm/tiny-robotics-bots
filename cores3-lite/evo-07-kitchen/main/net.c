@@ -194,8 +194,9 @@ bool net_weather_now(int *temp, wx_icon_t *icon, int *warn_level)
     bool ok = false;
     xSemaphoreTake(lock, portMAX_DELAY);
     const weather_t *w = &d->weather;
-    if (src[NET_WEATHER].version && (w->n_hours || w->has_now)) {
-        const bool station = w->has_now && w->temp10 != KD_NONE;
+    // A reading with no temperature and no forecast: nothing to show, not 0 degrees.
+    const bool station = w->has_now && w->temp10 != KD_NONE;
+    if (src[NET_WEATHER].version && (w->n_hours || station)) {
         *temp = station ? (w->temp10 + (w->temp10 < 0 ? -5 : 5)) / 10 : w->hours[0].temp;
         *icon = w->n_hours ? w->hours[0].icon : (wx_icon_t){WX_UNKNOWN, false};
         *warn_level = 0;
@@ -642,10 +643,12 @@ static void demo_fetch(net_kind_t kind)
         ok = transit_parse(d->text, &d->transit_new);
     } else if (kind == NET_PHOTOS) {
         int at = snprintf(d->text, TEXT_MAX, "kitchen 1 photos\n");
-        for (int i = 0; i < DEMO_PHOTOS; i++) {
+        for (int i = 0; i < DEMO_PHOTOS && at < TEXT_MAX; i++) {
             at += snprintf(d->text + at, TEXT_MAX - at, "p demo-%d.565 %d\n", i + 1, PHOTO_BYTES);
         }
-        snprintf(d->text + at, TEXT_MAX - at, "end\n");
+        if (at < TEXT_MAX) {
+            snprintf(d->text + at, TEXT_MAX - at, "end\n");
+        }
         ok = photos_parse(d->text, &d->photos_new);
     } else {
         demo_plugs_json(d->text, TEXT_MAX, demo_plug_bits, ++demo_reads);

@@ -441,8 +441,11 @@ static void touch(ui_event_t e, int x, int y)
         draw();
         return;
     }
+    if (e != UI_TAP) {
+        return; // a swipe to the side must not change a setting
+    }
     if (page == 1) {
-        if (e == UI_TAP && x < VAL_X) { // tap the level: pan back to 0
+        if (x < VAL_X) { // tap the level: pan back to 0
             pan_deg = 0;
             sound_click();
         }

@@ -192,6 +192,9 @@ static void touch(ui_event_t e, int x, int y)
         draw();
         return;
     }
+    if (e != UI_TAP) {
+        return; // a swipe to the side must not start or stop a timer
+    }
     if (page == 1) {
         int slots[TIMERS_MAX];
         const int n = timers_running(slots);
