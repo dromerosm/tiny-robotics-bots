@@ -1,6 +1,7 @@
 // The Bus and tram card: when the next ones leave from the stops near home,
 // from the kitchen Worker, asked again every 30 seconds while the card is
-// open. Three stops fit on a page; a tap shows the next page.
+// open. Three stops fit on a page: a swipe up shows the next page and a
+// swipe down the one before. A tap goes on too, and around.
 #include <stdio.h>
 #include <string.h>
 #include "esp_timer.h"
@@ -137,9 +138,13 @@ static void touch(ui_event_t e, int x, int y)
 {
     (void)x;
     (void)y;
-    if (e == UI_TAP && pages() > 1) {
+    const int n = pages();
+    const int to = e == UI_TAP        ? (page + 1) % n
+                   : e == UI_SWIPE_UP ? page + 1
+                                      : page - 1; // the swipes stop at the ends
+    if (to >= 0 && to < n && to != page) {
         sound_click();
-        page = (page + 1) % pages();
+        page = to;
         draw();
     }
 }

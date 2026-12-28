@@ -23,29 +23,21 @@ int fx_slide_in(int step, int from, int to)
     return to - (int)((to - from) * left * left * left / ((int64_t)FX_END * FX_END * FX_END));
 }
 
-void fx_slide(fx_kind_t kind, int in, const uint16_t *from, const uint16_t *to, uint16_t *out,
-              int w, int h)
+void fx_slide_parts(fx_kind_t kind, int in, int h, fx_part_t *old, fx_part_t *fresh)
 {
-    if (w <= 0 || h <= 0) {
-        return;
-    }
-    in = in < 0 ? 0 : in > w ? w : in;
-    const int stay = w - in;
-    for (int y = 0; y < h; y++) {
-        const uint16_t *const a = from + (size_t)y * w, *const b = to + (size_t)y * w;
-        uint16_t *const row = out + (size_t)y * w;
-        if (kind == FX_BACK) { // the new one comes in from the left
-            memcpy(row, b + stay, (size_t)in * sizeof(*row));
-            memcpy(row + in, a, (size_t)stay * sizeof(*row));
-        } else {
-            memcpy(row, a + in, (size_t)stay * sizeof(*row));
-            memcpy(row + stay, b, (size_t)in * sizeof(*row));
-        }
+    h = h < 0 ? 0 : h;
+    in = in < 0 ? 0 : in > h ? h : in;
+    const int stay = h - in;
+    if (kind == FX_BACK) { // the new one comes down from the top: its last rows first
+        *fresh = (fx_part_t){.y = 0, .rows = in, .src = stay};
+        *old = (fx_part_t){.y = in, .rows = stay, .src = 0};
+    } else {
+        *old = (fx_part_t){.y = 0, .rows = stay, .src = in};
+        *fresh = (fx_part_t){.y = stay, .rows = in, .src = 0};
     }
 }
 
-void fx_frame(fx_kind_t kind, int step, const uint16_t *from, const uint16_t *to, uint16_t *out,
-              int w, int h)
+void fx_fade(int step, const uint16_t *from, const uint16_t *to, uint16_t *out, int w, int h)
 {
     if (w <= 0 || h <= 0) {
         return;
@@ -55,12 +47,8 @@ void fx_frame(fx_kind_t kind, int step, const uint16_t *from, const uint16_t *to
         memcpy(out, step <= 0 ? from : to, all * sizeof(*out));
         return;
     }
-    if (kind == FX_FADE) {
-        const uint32_t weight = (uint32_t)step * 32 / FX_END;
-        for (size_t i = 0; i < all; i++) {
-            out[i] = mix(from[i], to[i], weight);
-        }
-        return;
+    const uint32_t weight = (uint32_t)step * 32 / FX_END;
+    for (size_t i = 0; i < all; i++) {
+        out[i] = mix(from[i], to[i], weight);
     }
-    fx_slide(kind, fx_slide_in(step, 0, w), from, to, out, w, h);
 }

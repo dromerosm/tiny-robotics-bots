@@ -8,23 +8,28 @@
 
 typedef enum {
     FX_FADE, // the new one shows through the old one
-    FX_NEXT, // the new one comes in from the right and pushes the old one out
-    FX_BACK, // the same, from the left
+    FX_NEXT, // the new one comes in from the bottom and pushes the old one up
+    FX_BACK, // the same, from the top
 } fx_kind_t;
 
 #define FX_END 1024
 
-// Writes to `out` the frame at `step`: 0 is all `from`, FX_END is all `to`.
-// A slide starts fast and ends slow. `out` must not be `from` or `to`.
-void fx_frame(fx_kind_t kind, int step, const uint16_t *from, const uint16_t *to, uint16_t *out,
-              int w, int h);
+// A fade. Writes to `out` the frame at `step`: 0 is all `from`, FX_END is
+// all `to`. `out` must not be `from` or `to`.
+void fx_fade(int step, const uint16_t *from, const uint16_t *to, uint16_t *out, int w, int h);
 
-// A slide (FX_NEXT or FX_BACK) by hand, for a photo that follows a finger:
-// writes the frame with `in` columns of `to` on the screen, from 0 (all
-// `from`) to w (all `to`). The pictures can be a few rows of a bigger one.
-void fx_slide(fx_kind_t kind, int in, const uint16_t *from, const uint16_t *to, uint16_t *out,
-              int w, int h);
+// A slide (FX_NEXT or FX_BACK) moves whole rows, so a frame is two pieces:
+// what is left of the old picture and what shows of the new one. Each piece
+// is `rows` rows that go to row `y` of the screen, taken from row `src` of
+// its picture. A piece can have no rows.
+typedef struct {
+    int y, rows, src;
+} fx_part_t;
 
-// The columns of a slide that goes from `from` columns to `to` columns, at
-// `step` of FX_END: fast at first, slow at the end.
+// The two pieces with `in` rows of the new picture on a screen of h rows:
+// from 0 (all old) to h (all new).
+void fx_slide_parts(fx_kind_t kind, int in, int h, fx_part_t *old, fx_part_t *fresh);
+
+// The rows of a slide that goes from `from` rows to `to` rows, at `step` of
+// FX_END: fast at first, slow at the end.
 int fx_slide_in(int step, int from, int to);

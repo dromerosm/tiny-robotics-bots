@@ -7,7 +7,9 @@
 //   Days    the week, with each day's range of temperatures as a bar
 //   Alerts  AEMET's warnings for this place
 //
-// A tap on a name at the top changes the page.
+// A tap on a name at the top changes the page. A swipe up goes on through
+// all of it, as one long page: Now, each six hours, Days, each page of
+// Alerts. A swipe down goes back the same way. It stops at both ends.
 #include <stdio.h>
 #include <string.h>
 #include "esp_timer.h"
@@ -434,8 +436,43 @@ static void tick(void)
     }
 }
 
+// One step down the long page, or up. False at its ends.
+static bool scroll(bool on)
+{
+    const int hours = hour_pages(), warns = (wx.n_warns + WARN_ROWS - 1) / WARN_ROWS;
+    if (on) {
+        if (tab == TAB_HOURS && hour_page + 1 < hours) {
+            hour_page++;
+        } else if (tab == TAB_ALERTS && warn_page + 1 < warns) {
+            warn_page++;
+        } else if (tab + 1 < TABS) {
+            tab++;
+            hour_page = warn_page = 0;
+        } else {
+            return false;
+        }
+    } else if (tab == TAB_HOURS && hour_page > 0) {
+        hour_page--;
+    } else if (tab == TAB_ALERTS && warn_page > 0) {
+        warn_page--;
+    } else if (tab > 0) {
+        tab--;
+        hour_page = tab == TAB_HOURS ? hours - 1 : 0; // its last six hours
+    } else {
+        return false;
+    }
+    return true;
+}
+
 static void touch(ui_event_t e, int x, int y)
 {
+    if (e == UI_SWIPE_UP || e == UI_SWIPE_DOWN) {
+        if (scroll(e == UI_SWIPE_UP)) {
+            sound_click();
+            draw();
+        }
+        return;
+    }
     if (e != UI_TAP) {
         return;
     }

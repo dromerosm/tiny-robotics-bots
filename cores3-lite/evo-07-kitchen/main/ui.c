@@ -434,24 +434,22 @@ static void ui_task(void *arg)
             }
         } else if (down) { // finger up: a tap or a swipe
             const int dx = x - x0, dy = y - y0;
-            const bool swipe = abs(dx) > 60 && abs(dx) > 2 * abs(dy);
-            // A card with pages of its own keeps the swipes to the side: there,
-            // one up goes to the next card and one down to the card before.
-            const bool up_down = open_app->pages && abs(dy) > 60 && abs(dy) > 2 * abs(dx);
-            const bool turn = open_app->pages ? up_down : swipe;
-            if (open_app->card && (turn || (!swipe && y0 >= UI_CARD_BOTTOM + 2))) {
-                // From card to card: a swipe, or a tap on the dots.
-                const int step = up_down          ? (dy < 0 ? 1 : -1)
-                                 : swipe          ? (dx < 0 ? 1 : -1)
-                                 : x0 < GFX_W / 2 ? -1
-                                                  : 1;
+            const bool side = abs(dx) > 60 && abs(dx) > 2 * abs(dy);
+            const bool up_down = abs(dy) > 60 && abs(dy) > 2 * abs(dx);
+            const bool tap = !side && !up_down;
+            if (open_app->card && (side || (tap && y0 >= UI_CARD_BOTTOM + 2))) {
+                // From card to card: a swipe to the side, or a tap on the dots.
+                const int step = side ? (dx < 0 ? 1 : -1) : x0 < GFX_W / 2 ? -1 : 1;
                 sound_click();
                 show(cards[(card_index(open_app) + step + CARD_COUNT) % CARD_COUNT]);
-            } else if (!open_app->full && !swipe && x0 < 64 && y0 < UI_HEADER_H) {
+            } else if (!open_app->full && tap && x0 < 64 && y0 < UI_HEADER_H) {
                 sound_click();
                 show(&app_rest);
             } else if (open_app->touch) {
-                open_app->touch(swipe ? (dx < 0 ? UI_SWIPE_LEFT : UI_SWIPE_RIGHT) : UI_TAP, x0, y0);
+                open_app->touch(side      ? (dx < 0 ? UI_SWIPE_LEFT : UI_SWIPE_RIGHT)
+                                : up_down ? (dy < 0 ? UI_SWIPE_UP : UI_SWIPE_DOWN)
+                                          : UI_TAP,
+                                x0, y0);
             }
         }
         down = now;

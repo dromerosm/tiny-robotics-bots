@@ -1,4 +1,4 @@
-// Status and settings, in two pages; swipe to change.
+// Status and settings, in two pages; swipe up or down to change.
 //
 // Status: the board's state at the top, refreshed every 2 s, and three
 // settings at the bottom (kept in NVS): brightness (Auto, or 10 to 100 %),
@@ -430,7 +430,10 @@ static void touch(ui_event_t e, int x, int y)
         confirm();
         return;
     }
-    if (e == UI_SWIPE_LEFT || e == UI_SWIPE_RIGHT) {
+    if (e == UI_SWIPE_UP || e == UI_SWIPE_DOWN) {
+        if (page == (e == UI_SWIPE_UP)) {
+            return; // the last page, or the first
+        }
         page = !page;
         pan_deg = 0;
         gyro_at = 0;

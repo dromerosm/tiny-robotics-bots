@@ -6,14 +6,16 @@
 #include <stdint.h>
 #include "esp_err.h"
 
-typedef enum { UI_TAP, UI_SWIPE_LEFT, UI_SWIPE_RIGHT } ui_event_t;
+// A swipe to the side goes from one function to the next. A swipe up or
+// down moves inside the function that is open: up for what comes after (the
+// next page, the next photo), down for what was before.
+typedef enum { UI_TAP, UI_SWIPE_LEFT, UI_SWIPE_RIGHT, UI_SWIPE_UP, UI_SWIPE_DOWN } ui_event_t;
 
 typedef struct {
     const char *name;
     bool full;                                 // no header band: it gets every touch
-    bool card;                                 // one of the cards a swipe goes through
-    bool pages;                                // a card with pages of its own: a swipe to the
-                                               // side goes to touch(), one up or down leaves it
+    bool card;                                 // one of the cards: a swipe to the side goes
+                                               // to the next one, and never to touch()
     void (*enter)(void);                       // draw the first screen
     void (*tick)(void);                        // every 20 ms while open
     void (*touch)(ui_event_t e, int x, int y); // taps and swipes (not the back arrow)
@@ -34,7 +36,7 @@ void app_record_now(void);
 // The cards: the rest screen and four more next to it. A swipe to the left
 // or the right goes from one to the next, around and around. So does a tap
 // on the dots at the bottom (left half back, right half on). The cards never
-// see those touches.
+// see those touches. A swipe up or down is theirs: the pages of a card.
 extern const app_t app_weather, app_transit, app_home, app_photos;
 enum { CARD_REST, CARD_WEATHER, CARD_TRANSIT, CARD_HOME, CARD_PHOTOS, CARD_COUNT };
 #define UI_CARD_TOP    38  // under a card's title line
