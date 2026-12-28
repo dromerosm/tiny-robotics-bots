@@ -1,0 +1,239 @@
+// The rest screen: what the board shows when nobody is using an app.
+//
+// With no timer it is a clock, big enough to read from across the kitchen.
+// With timers it shows their countdowns, and the clock moves to the top line.
+// The row at the bottom starts a timer with one tap: three quick ones, and a
+// plus for the Timers app with the rest. The gear opens Status.
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+#include <time.h>
+#include "esp_timer.h"
+#include "gfx.h"
+#include "sound.h"
+#include "status.h"
+#include "timers.h"
+#include "ui.h"
+
+#define TOP_H   36 // the date line
+#define MAIN_Y  36 // the clock or the countdowns
+#define MAIN_H  140
+#define BTN_Y   182 // the quick timers
+#define BTN_H   48
+#define BTN_W   70
+#define BTN_GAP 8
+#define GEAR_X  296
+#define GEAR_Y  19
+
+static const int quick[] = {3, 10, 18}; // minutes
+#define QUICK ((int)(sizeof(quick) / sizeof(quick[0])))
+
+static status_t st;
+static int64_t st_at, tick_at;
+static char top_key[64], main_key[64]; // what is on the screen now
+
+static int btn_x(int i)
+{
+    return BTN_GAP + i * (BTN_W + BTN_GAP);
+}
+
+static void draw_gear(void)
+{
+    gfx_ring(GEAR_X, GEAR_Y, 7, 3, C_INK2);
+    for (int i = 0; i < 8; i++) {
+        const float a = (float)i * (float)M_PI / 4.0f;
+        gfx_line(GEAR_X + (int)lroundf(8 * cosf(a)), GEAR_Y + (int)lroundf(8 * sinf(a)),
+                 GEAR_X + (int)lroundf(10 * cosf(a)), GEAR_Y + (int)lroundf(10 * sinf(a)), 3,
+                 C_INK2);
+    }
+}
+
+static void draw_buttons(void)
+{
+    gfx_rect(0, MAIN_Y + MAIN_H, GFX_W, GFX_H - MAIN_Y - MAIN_H, C_BG);
+    for (int i = 0; i < QUICK; i++) {
+        char n[8];
+        snprintf(n, sizeof(n), "%d", quick[i]);
+        ui_pill(btn_x(i), BTN_Y, BTN_W, BTN_H, C_BAND);
+        gfx_text_center(btn_x(i) + BTN_W / 2, BTN_Y + 2, 4, C_INK, -1, n);
+        gfx_text_center(btn_x(i) + BTN_W / 2, BTN_Y + 33, 1, C_INK2, -1, "min");
+    }
+    // The plus: the Timers app, with more times and the running timers.
+    const int x = btn_x(QUICK), cx = x + BTN_W / 2, cy = BTN_Y + BTN_H / 2;
+    ui_pill(x, BTN_Y, BTN_W, BTN_H, C_BAND);
+    gfx_line(cx - 10, cy, cx + 10, cy, 4, C_BLUE);
+    gfx_line(cx, cy - 10, cx, cy + 10, 4, C_BLUE);
+}
+
+// "2:59" under 100 minutes, "125:07" above.
+static void left_text(char *text, size_t size, int left_s)
+{
+    snprintf(text, size, "%d:%02d", left_s / 60, left_s % 60);
+}
+
+static void draw_top(const struct tm *lt, int running)
+{
+    static const char *const days[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+    static const char *const months[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                         "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    gfx_rect(0, 0, GFX_W, TOP_H, C_BG);
+    int x = 14;
+    if (st.clock_set) {
+        char text[24];
+        if (running) { // the big clock gave its place to the timers
+            x = gfx_text(x, 11, 2, C_INK, -1, st.time) + 12;
+        }
+        snprintf(text, sizeof(text), "%s %d %s", days[lt->tm_wday % 7], lt->tm_mday,
+                 months[lt->tm_mon % 12]);
+        gfx_text(x, 11, 2, C_INK2, -1, text);
+    }
+    // On the right, only what is wrong: no Wi-Fi, or running on the battery.
+    char note[12] = "";
+    uint16_t color = C_INK2;
+    if (!st.online) {
+        snprintf(note, sizeof(note), "no Wi-Fi");
+        color = C_RED;
+    } else if (st.battery && !st.usb) {
+        snprintf(note, sizeof(note), "%d%%", st.percent);
+        color = st.percent < 15 ? C_RED : C_INK2;
+    }
+    gfx_text(GEAR_X - 24 - gfx_text_width(2, note), 11, 2, color, -1, note);
+    draw_gear();
+}
+
+static void draw_main(int n, const int slots[TIMERS_MAX], int64_t now_ms)
+{
+    gfx_rect(0, MAIN_Y, GFX_W, MAIN_H, C_BG);
+    char text[28];
+    if (n == 0) {
+        if (st.clock_set) {
+            ui_time(GFX_W / 2, MAIN_Y + 22, true, C_INK, st.time);
+        } else {
+            gfx_text_center(GFX_W / 2, MAIN_Y + 60, 2, C_INK2, -1, "Waiting for the time");
+        }
+        return;
+    }
+    if (n == 1) {
+        const cook_timer_t *t = timers_get(slots[0]);
+        const int left = timers_left_s(slots[0], now_ms);
+        left_text(text, sizeof(text), left);
+        const bool big = left < 100 * 60; // "100:00" does not fit in the big font
+        ui_time(GFX_W / 2, MAIN_Y + (big ? 2 : 26), big, C_AMBER, text);
+        snprintf(text, sizeof(text), "%d min", t->minutes);
+        gfx_text_center(GFX_W / 2, MAIN_Y + 92, 2, C_INK2, -1, text);
+        // How much is left, as a bar that empties.
+        const int w = 272 * left / (t->minutes * 60);
+        gfx_rrect(24, MAIN_Y + 120, 272, 6, 3, C_BAND);
+        if (w >= 6) {
+            gfx_rrect(24, MAIN_Y + 120, w, 6, 3, C_AMBER);
+        }
+        return;
+    }
+    // Two or three: one row each, the one that ends first at the top.
+    const int h = n == 2 ? 62 : 42, gap = n == 2 ? 8 : 5;
+    for (int i = 0; i < n; i++) {
+        ui_timer_row(12, MAIN_Y + (n == 2 ? 6 : 2) + i * (h + gap), 296, h,
+                     timers_left_s(slots[i], now_ms), timers_get(slots[i])->minutes);
+    }
+}
+
+// Draw what changed since the last pass, and send only that to the screen.
+static void refresh(bool all)
+{
+    const int64_t now = esp_timer_get_time();
+    if (all || now - st_at > 5000000) { // Wi-Fi and battery: every 5 s
+        st_at = now;
+        status_get(&st, false);
+    }
+    const time_t tt = time(NULL); // the time: every pass
+    struct tm lt;
+    localtime_r(&tt, &lt);
+    strftime(st.time, sizeof(st.time), "%H:%M", &lt);
+    st.clock_set = tt > 1700000000;
+    int slots[TIMERS_MAX];
+    const int n = timers_running(slots);
+    const int64_t now_ms = ui_now_ms();
+
+    char key[64];
+    snprintf(key, sizeof(key), "%s %d %d %d %d %d %d", st.time, st.clock_set, lt.tm_yday, n > 0,
+             st.online, st.battery && !st.usb, st.percent);
+    const bool top = all || strcmp(key, top_key) != 0;
+    if (top) {
+        strlcpy(top_key, key, sizeof(top_key));
+        draw_top(&lt, n);
+    }
+    int at = snprintf(key, sizeof(key), "%s %d", n ? "" : st.time, st.clock_set);
+    for (int i = 0; i < n; i++) {
+        at += snprintf(key + at, sizeof(key) - at, " %d:%d", slots[i],
+                       timers_left_s(slots[i], now_ms));
+    }
+    const bool body = all || strcmp(key, main_key) != 0;
+    if (body) {
+        strlcpy(main_key, key, sizeof(main_key));
+        draw_main(n, slots, now_ms);
+    }
+    if (all) {
+        gfx_flush_all();
+    } else if (top && body) {
+        gfx_flush(0, MAIN_Y + MAIN_H);
+    } else if (top) {
+        gfx_flush(0, TOP_H);
+    } else if (body) {
+        gfx_flush(MAIN_Y, MAIN_H);
+    }
+}
+
+static void enter(void)
+{
+    gfx_fill(C_BG);
+    draw_buttons();
+    refresh(true);
+}
+
+static void tick(void)
+{
+    const int64_t now = esp_timer_get_time();
+    if (now - tick_at > 200000) { // five looks a second are plenty for a clock
+        tick_at = now;
+        refresh(false);
+    }
+}
+
+static void touch(ui_event_t e, int x, int y)
+{
+    if (e != UI_TAP) {
+        return;
+    }
+    if (x >= GEAR_X - 32 && y < TOP_H + 8) {
+        sound_click();
+        ui_open(&app_status);
+        return;
+    }
+    int slots[TIMERS_MAX];
+    if (y >= MAIN_Y + MAIN_H) {
+        for (int i = 0; i <= QUICK; i++) {
+            if (!ui_hit(x, y, btn_x(i), BTN_Y - 4, BTN_W, BTN_H + 12)) {
+                continue;
+            }
+            if (i == QUICK) { // the plus
+                sound_click();
+                app_timers_page(0);
+                ui_open(&app_timers);
+            } else if (timers_start(quick[i], ui_now_ms()) >= 0) {
+                sound_click();
+                refresh(false);
+            } else { // three already run: show them
+                sound_beep(400, 200);
+                app_timers_page(1);
+                ui_open(&app_timers);
+            }
+            return;
+        }
+    } else if (y >= MAIN_Y && timers_running(slots) > 0) {
+        sound_click();
+        app_timers_page(1); // where a timer can be stopped
+        ui_open(&app_timers);
+    }
+}
+
+const app_t app_rest = {.name = "rest", .full = true, .enter = enter, .tick = tick, .touch = touch};

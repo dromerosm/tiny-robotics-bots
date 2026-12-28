@@ -46,8 +46,8 @@ Code that more than one evo needs lives in one place, outside the device folders
 
 | Component | What it is | Used by |
 | --- | --- | --- |
-| [tr_ota](components/tr_ota) | Home Wi-Fi, updates over Wi-Fi and rollback for the ESP32-S3 boards. Every evo that runs on one of them calls `tr_ota_start()` | StackChan 05–16, CoreS3 Lite 01–03, StickS3 01–04 |
-| [tr_board](components/tr_board) | StackChan's board: screen, touch, head servos, side LEDs, microphones, camera, battery, other sensors, and sleep. It also runs on the CoreS3 Lite, which has no body. Changed on 2026-11-29 for that work, not yet tested on StackChan: see [its README](components/tr_board/README.md#on-a-cores3-lite-2026-11-29) | StackChan 05–16, CoreS3 Lite 02–03, StickS3 01–04 (headers only) |
+| [tr_ota](components/tr_ota) | Home Wi-Fi, updates over Wi-Fi and rollback for the ESP32-S3 boards. Every evo that runs on one of them calls `tr_ota_start()` | StackChan 05–16, CoreS3 Lite 01–07, StickS3 01–04 |
+| [tr_board](components/tr_board) | StackChan's board: screen, touch, head servos, side LEDs, microphones, camera, battery, other sensors, and sleep. It also runs on the CoreS3 Lite, which has no body. Changed on 2026-11-29 for that work, not yet tested on StackChan: see [its README](components/tr_board/README.md#on-a-cores3-lite-2026-11-29) | StackChan 05–16, CoreS3 Lite 02–07, StickS3 01–04 (headers only) |
 | [tr_web](components/tr_web) | The robot's web page (`http://stackchan.local/app`), the head and sleep endpoints, and the status screen | StackChan 05–15 |
 | [tr_remote](components/tr_remote) | The message a remote sends to a robot over ESP-NOW: the stick's tilt | StackChan 15, StickS3 02 |
 | [tr_lab_client](components/tr_lab_client) | Lab Wi-Fi joins, profile and TLS checks, display and diagnostic evidence | StickS3 03–04 |
