@@ -25,10 +25,15 @@
 //
 // A touch on the head only changes the face: happy eyes (^ ^) for 1.5 s. Stroke it.
 //
+// On battery the robot sleeps after 2 minutes with nobody there. On USB power it never sleeps:
+// only the screen turns off then, and a face, a touch or a talk turns it on again. The backlight
+// follows the room's light (backlight.c).
+//
 //   GET  /face                  the screen, the talk and the finder, in short. The page at /app
 //                               makes its Face buttons from these lines
 //   POST /face?blink=1          blink once (token needed)
 //   POST /face?follow=0|1       stop or start following faces (token needed)
+//   POST /face?backlight=N      keep the backlight at N % (1 to 100); 0 follows the light again
 //   POST /face?view=face|status|track   change the screen (token needed)
 //   POST /face?half=..&fix=..&kick=..&smooth=..&zoom=..&score=..&aim=..&motion=..&watch=..
 //                               compare follow settings, as in 20-sleep (token needed)
@@ -59,6 +64,7 @@
 #include "esp_http_server.h"
 #include "esp_log.h"
 #include "esp_random.h"
+#include "backlight.h"
 #include "esp_timer.h"
 #include "events.h"
 #include "freertos/FreeRTOS.h"
@@ -76,7 +82,7 @@
 
 static const char *TAG = "main";
 
-#define SLEEP_AFTER_S 120 // with no face, on battery
+#define SLEEP_AFTER_S 120 // with no face: sleep on battery, only the screen off on USB power
 
 #define FRAME_MS 66 // about 15 frames per second
 #define BG       TR_LCD_RGB(0, 0, 0)
@@ -90,7 +96,6 @@ static const char *TAG = "main";
 #define CAM_OFF      TR_LCD_RGB(110, 110, 110) // the camera icon: an outline while the video is off,
 #define CAM_ON       TR_LCD_RGB(255, 60, 60)   // filled red while the model sees,
 #define CAM_PAUSED   TR_LCD_RGB(120, 50, 50) // dark red while it is asked for but paused (standby)
-#define BRIGHTNESS   20                      // screen backlight, in %
 #define HAPPY_US     (1500 * 1000)           // happy eyes after a touch on the head
 #define NEAR_HOLD_US (3000 * 1000)           // a hand this long in front: the status screen
 #define LED_STEP_US  (200 * 1000)            // one more LED each step while a talk connects
@@ -108,6 +113,8 @@ static const char *view_names[] = {"face", "status", "track"};
 static volatile view_t want_view = VIEW_FACE; // set by POST /face?view=..
 static volatile bool view_request;
 static volatile view_t shown = VIEW_FACE; // the view on the screen now, for GET /face
+static volatile bool screen_off; // the screen is off because nobody is there, for GET /face
+static volatile int backlight = BACKLIGHT_START; // percent, for GET /face
 static volatile bool blink_now;
 static volatile bool follow = true; // POST /face?follow=0 stops the finder
 
@@ -244,7 +251,7 @@ static void face_task(void *arg)
 {
     const bool screen = tr_lcd_init() == ESP_OK;
     if (screen) {
-        tr_lcd_brightness(BRIGHTNESS);
+        tr_lcd_brightness(BACKLIGHT_START);
     }
     int64_t next_blink = esp_timer_get_time() + 2000000, blink_end = 0, next_update = 0;
     face_t drawn = {.mouth = -1}; // -1: the whole screen must be drawn again
@@ -254,6 +261,7 @@ static void face_task(void *arg)
     int tap_x = 0, tap_y = 0;
     float mouth = 0, eye_x = 0, eye_y = 0;
     int64_t touch_ok_at = 0, happy_end = 0, near_since = 0, talk_tap = 0, error_end = 0;
+    bool dark = false, wake_touch = false;
     uint32_t error_seen = live_error_seq();
     TickType_t wake = xTaskGetTickCount();
 
@@ -265,6 +273,8 @@ static void face_task(void *arg)
             track_show(false); // the camera view closes too
             leds_step(0, true);
             tr_sleep_wait_awake();
+            dark = false; // the sleep task has turned the screen on again
+            screen_off = false;
             open = VIEW_FACE;
             was_down = false;
             drawn.mouth = -1;
@@ -272,7 +282,31 @@ static void face_task(void *arg)
             wake = xTaskGetTickCount();
             continue;
         }
-        const int64_t now = esp_timer_get_time();
+        int64_t now = esp_timer_get_time();
+
+        // On USB power the robot never sleeps, so the screen would stay on for days. When nobody
+        // has been there for the time it takes to sleep on battery, only the screen goes off. The
+        // head still follows, and a face, a touch or a talk turns the screen on again. The touch
+        // that turns it on does nothing else.
+        const bool idle = screen && tr_sleep_idle();
+        if (idle && !dark) {
+            ESP_LOGI("face", "nobody there, on USB power: screen off");
+            track_show(false); // the camera view closes too
+            open = VIEW_FACE;
+            tr_lcd_power(false);
+            dark = true;
+        } else if (!idle && dark) {
+            ESP_LOGI("face", "screen on again");
+            tr_lcd_power(true); // 120 ms
+            dark = false;
+            wake_touch = true;
+            drawn.mouth = -1;
+            now = esp_timer_get_time();
+            touch_ok_at = now + 500000;
+            happy_end = 0;
+            wake = xTaskGetTickCount();
+        }
+        screen_off = dark;
 
         // The light sensor, every 200 ms.
         light_poll(now);
@@ -287,6 +321,12 @@ static void face_task(void *arg)
             track_settle(now);
         }
         near_was = near;
+        // The backlight follows the room's light (backlight.c).
+        const int light_now = backlight_step(light_lux(), near, now);
+        if (screen && light_now != backlight && tr_lcd_brightness(light_now) == ESP_OK) {
+            ESP_LOGI("face", "backlight %d %% (%.1f lux)", light_now, backlight_lux());
+            backlight = light_now;
+        }
         // A hand held in front for NEAR_HOLD_US opens or closes the status screen, once: it must
         // go away before it counts again.
         const bool hand = near && near_since && now - near_since >= NEAR_HOLD_US;
@@ -327,13 +367,24 @@ static void face_task(void *arg)
 
         // A tap is a touch that ends: act on where the finger was last.
         int x, y;
-        const bool down = screen && tr_touch_read(&x, &y);
+        const bool touched = screen && tr_touch_read(&x, &y);
+        if (!touched) {
+            wake_touch = false;
+        }
+        const bool down = touched && !wake_touch;
         if (down) {
             tap_x = x;
             tap_y = y;
         }
         const bool tap = was_down && !down;
         was_down = down;
+        // The screen is off: nothing to tap and nothing to draw. The touch above has counted as
+        // activity, so the next round turns the screen on.
+        if (dark) {
+            was_down = false;
+            vTaskDelayUntil(&wake, pdMS_TO_TICKS(FRAME_MS));
+            continue;
+        }
         // The camera view: every frame the finder took, with a box on each face. A tap closes it.
         // So does a talk, because the finder's camera stops then.
         if (open == VIEW_TRACK && !view_request) {
@@ -504,12 +555,19 @@ static esp_err_t face_get(httpd_req_t *req)
     // The page (tr_web) shows a pair of buttons for each of the lines "talk:" and "following:",
     // and fills the button of the mode the robot is in. "view:" is the screen now, also after a
     // tap.
-    static EXT_RAM_BSS_ATTR char text[1024];
+    static EXT_RAM_BSS_ATTR char text[1280];
     const live_state_t talk = live_state();
+    char light[48];
+    if (backlight_fixed()) {
+        snprintf(light, sizeof(light), "backlight %d %% (fixed)", backlight);
+    } else {
+        snprintf(light, sizeof(light), "backlight %d %% (follows the light, %.1f lux)", backlight,
+                 backlight_lux());
+    }
     const int n = snprintf(text, sizeof(text),
-                           "views: face status track\nview: %s\ntalk: %s\nvideo: %s\n"
-                           "following: %s\n",
-                           view_names[shown],
+                           "views: face status track\nview: %s\nscreen: %s, %s\ntalk: %s\n"
+                           "video: %s\nfollowing: %s\n",
+                           view_names[shown], screen_off ? "off (nobody there)" : "on", light,
                            live_standby()            ? "on, standby"
                            : talk == LIVE_TALKING    ? "on, the robot listens"
                            : talk == LIVE_CONNECTING ? "connecting"
@@ -532,6 +590,12 @@ static esp_err_t face_post(httpd_req_t *req)
     if (httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK) {
         if (httpd_query_key_value(query, "blink", value, sizeof(value)) == ESP_OK) {
             blink_now = true;
+            tr_sleep_activity(); // someone wants to see it: the screen comes on
+        }
+        // backlight=1 to 100 keeps that level until a restart; backlight=0 follows the light.
+        if (httpd_query_key_value(query, "backlight", value, sizeof(value)) == ESP_OK) {
+            backlight_fix(atoi(value));
+            tr_sleep_activity();
         }
         if (httpd_query_key_value(query, "follow", value, sizeof(value)) == ESP_OK) {
             follow = value[0] != '0'; // the face task stops the camera if nobody needs it
@@ -599,6 +663,7 @@ static esp_err_t face_post(httpd_req_t *req)
         if (httpd_query_key_value(query, "view", value, sizeof(value)) == ESP_OK) {
             for (int v = 0; v < VIEW_COUNT; v++) {
                 if (strcmp(value, view_names[v]) == 0) {
+                    tr_sleep_activity(); // the screen comes on first, if it was off
                     want_view = v;
                     view_request = true;
                 }

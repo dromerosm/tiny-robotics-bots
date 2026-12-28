@@ -99,6 +99,12 @@ void tr_sleep_on_usb(bool on)
     tr_sleep_activity();
 }
 
+bool tr_sleep_idle(void)
+{
+    return task && !asleep && usb && !on_usb && after_s > 0 &&
+           esp_timer_get_time() - last_activity >= after_s * 1000000LL;
+}
+
 void tr_sleep_head_only(bool on)
 {
     head_only = on;
