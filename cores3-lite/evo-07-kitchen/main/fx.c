@@ -14,6 +14,36 @@ static uint16_t mix(uint16_t a, uint16_t b, uint32_t weight)
     return (uint16_t)(c >> 8 | c << 8);
 }
 
+int fx_slide_in(int step, int from, int to)
+{
+    if (step <= 0 || step >= FX_END) {
+        return step <= 0 ? from : to;
+    }
+    const int64_t left = FX_END - step;
+    return to - (int)((to - from) * left * left * left / ((int64_t)FX_END * FX_END * FX_END));
+}
+
+void fx_slide(fx_kind_t kind, int in, const uint16_t *from, const uint16_t *to, uint16_t *out,
+              int w, int h)
+{
+    if (w <= 0 || h <= 0) {
+        return;
+    }
+    in = in < 0 ? 0 : in > w ? w : in;
+    const int stay = w - in;
+    for (int y = 0; y < h; y++) {
+        const uint16_t *const a = from + (size_t)y * w, *const b = to + (size_t)y * w;
+        uint16_t *const row = out + (size_t)y * w;
+        if (kind == FX_BACK) { // the new one comes in from the left
+            memcpy(row, b + stay, (size_t)in * sizeof(*row));
+            memcpy(row + in, a, (size_t)stay * sizeof(*row));
+        } else {
+            memcpy(row, a + in, (size_t)stay * sizeof(*row));
+            memcpy(row + stay, b, (size_t)in * sizeof(*row));
+        }
+    }
+}
+
 void fx_frame(fx_kind_t kind, int step, const uint16_t *from, const uint16_t *to, uint16_t *out,
               int w, int h)
 {
@@ -32,19 +62,5 @@ void fx_frame(fx_kind_t kind, int step, const uint16_t *from, const uint16_t *to
         }
         return;
     }
-    // How many columns of the new picture show: fast at first, slow at the end.
-    const int64_t left = FX_END - step;
-    const int in = w - (int)(w * left * left * left / ((int64_t)FX_END * FX_END * FX_END));
-    const int stay = w - in;
-    for (int y = 0; y < h; y++) {
-        const uint16_t *const a = from + (size_t)y * w, *const b = to + (size_t)y * w;
-        uint16_t *const row = out + (size_t)y * w;
-        if (kind == FX_NEXT) {
-            memcpy(row, a + in, (size_t)stay * sizeof(*row));
-            memcpy(row + stay, b, (size_t)in * sizeof(*row));
-        } else {
-            memcpy(row, b + stay, (size_t)in * sizeof(*row));
-            memcpy(row + in, a, (size_t)stay * sizeof(*row));
-        }
-    }
+    fx_slide(kind, fx_slide_in(step, 0, w), from, to, out, w, h);
 }

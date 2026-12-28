@@ -18,3 +18,13 @@ typedef enum {
 // A slide starts fast and ends slow. `out` must not be `from` or `to`.
 void fx_frame(fx_kind_t kind, int step, const uint16_t *from, const uint16_t *to, uint16_t *out,
               int w, int h);
+
+// A slide (FX_NEXT or FX_BACK) by hand, for a photo that follows a finger:
+// writes the frame with `in` columns of `to` on the screen, from 0 (all
+// `from`) to w (all `to`). The pictures can be a few rows of a bigger one.
+void fx_slide(fx_kind_t kind, int in, const uint16_t *from, const uint16_t *to, uint16_t *out,
+              int w, int h);
+
+// The columns of a slide that goes from `from` columns to `to` columns, at
+// `step` of FX_END: fast at first, slow at the end.
+int fx_slide_in(int step, int from, int to);

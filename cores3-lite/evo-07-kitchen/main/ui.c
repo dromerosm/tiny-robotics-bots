@@ -35,13 +35,17 @@ static volatile bool keep_awake;
 static volatile int64_t touched_at; // last touch, or when keep_awake ended
 
 // Touches sent over the network (POST /ui), for tests: a press at (x, y)
-// held for a few frames, then a release at (x2, y2).
+// and a release at (x2, y2). With `ms` the finger moves from one to the
+// other in that time, at an even speed, and rests at the end for a moment.
+// Without it, it is down for FAKE_MS and jumps half way.
 typedef struct {
-    int x, y, x2, y2;
+    int x, y, x2, y2, ms;
 } fake_t;
+#define FAKE_MS      120
+#define FAKE_REST_MS 60
 static QueueHandle_t fakes;
 static fake_t fake;
-static int fake_frames; // > 0 while a fake touch is down
+static int64_t fake_at; // when the fake touch went down, 0 with none
 
 // ---- sleep: what the board knows while the screen is off ----
 
@@ -320,19 +324,29 @@ static void ui_task(void *arg)
     for (;;) {
         int tx, ty;
         bool now = tr_touch_read(&tx, &ty);
-        if (!now && fake_frames == 0 && fakes && xQueueReceive(fakes, &fake, 0) == pdTRUE) {
-            fake_frames = 6; // 120 ms down
-        }
-        if (!now && fake_frames > 0) {
-            // Down at (x, y), then moving to (x2, y2) on the last frames.
-            fake_frames--;
-            now = fake_frames > 0;
-            tx = fake_frames > 2 ? fake.x : fake.x2;
-            ty = fake_frames > 2 ? fake.y : fake.y2;
-        }
         const int64_t t = esp_timer_get_time();
+        if (!now && !fake_at && fakes && xQueueReceive(fakes, &fake, 0) == pdTRUE) {
+            fake_at = t;
+        }
+        if (!now && fake_at) {
+            const int ms = (int)((t - fake_at) / 1000);
+            const int move_ms = fake.ms ? fake.ms : FAKE_MS / 2;
+            if (ms >= move_ms + FAKE_REST_MS) {
+                fake_at = 0; // the finger goes up
+            } else {
+                // A jump half way, or an even move; then a rest at the end.
+                const int part = !fake.ms ? 0 : ms < move_ms ? ms : move_ms;
+                const bool there = ms >= move_ms;
+                now = true;
+                tx = there ? fake.x2 : fake.x + (fake.x2 - fake.x) * part / move_ms;
+                ty = there ? fake.y2 : fake.y + (fake.y2 - fake.y) * part / move_ms;
+            }
+        }
         if (now) {
             touched_at = t;
+            // The chip gives 12 bits: the apps trust a touch to be on the screen.
+            tx = tx < 0 ? 0 : tx >= GFX_W ? GFX_W - 1 : tx;
+            ty = ty < 0 ? 0 : ty >= GFX_H ? GFX_H - 1 : ty;
         }
         // A timer ended: the alarm takes the screen, asleep or not.
         if (timers_update(ui_now_ms()) > 0) {
@@ -415,6 +429,9 @@ static void ui_task(void *arg)
             }
             x = tx;
             y = ty;
+            if (open_app->drag) {
+                open_app->drag(x - x0, y - y0);
+            }
         } else if (down) { // finger up: a tap or a swipe
             const int dx = x - x0, dy = y - y0;
             const bool swipe = abs(dx) > 60 && abs(dx) > 2 * abs(dy);
@@ -470,20 +487,26 @@ static void ui_task(void *arg)
         if (open_app->tick) {
             open_app->tick();
         }
-        vTaskDelay(pdMS_TO_TICKS(20));
+        // A pass that took this long sent a whole picture to the screen: the
+        // next one is late already, and the task rested while the picture
+        // went out.
+        const bool late = esp_timer_get_time() - t >= 20000;
+        vTaskDelay(late ? 0 : pdMS_TO_TICKS(20));
     }
 }
 
 // ---- over the network ----
 
 // POST /ui?tap=160,120 or ?swipe=left|right|up|down (token): a touch, as a finger.
+// POST /ui?drag=250,120,70,120,600 (token): a finger that moves from the first
+// point to the second in 600 ms (100 to 5000), and then goes up.
 // POST /ui?card=weather (rest, weather, transit, home, photos): open a card.
 static esp_err_t ui_post(httpd_req_t *req)
 {
     if (!tr_ota_token_ok(req)) {
         return ESP_OK;
     }
-    char q[40], v[16];
+    char q[56], v[32];
     fake_t f = {0};
     if (httpd_req_get_url_query_str(req, q, sizeof(q)) != ESP_OK) {
         q[0] = 0;
@@ -492,10 +515,14 @@ static esp_err_t ui_post(httpd_req_t *req)
         sscanf(v, "%d,%d", &f.x, &f.y) == 2) {
         f.x2 = f.x;
         f.y2 = f.y;
+    } else if (httpd_query_key_value(q, "drag", v, sizeof(v)) == ESP_OK &&
+               sscanf(v, "%d,%d,%d,%d,%d", &f.x, &f.y, &f.x2, &f.y2, &f.ms) == 5 && f.ms >= 100 &&
+               f.ms <= 5000) {
+        // as asked
     } else if (httpd_query_key_value(q, "swipe", v, sizeof(v)) == ESP_OK) {
         const bool left = v[0] == 'l', up = v[0] == 'u';
-        f = up || v[0] == 'd' ? (fake_t){160, up ? 190 : 60, 160, up ? 60 : 190}
-                              : (fake_t){left ? 250 : 70, 140, left ? 70 : 250, 140};
+        f = up || v[0] == 'd' ? (fake_t){160, up ? 190 : 60, 160, up ? 60 : 190, 0}
+                              : (fake_t){left ? 250 : 70, 140, left ? 70 : 250, 140, 0};
     } else if (httpd_query_key_value(q, "card", v, sizeof(v)) == ESP_OK) {
         for (int i = 0; i < CARD_COUNT; i++) {
             if (!strcmp(v, cards[i]->name)) {
@@ -508,7 +535,13 @@ static esp_err_t ui_post(httpd_req_t *req)
         return ESP_OK;
     } else {
         tr_ota_send_error(req, "400 Bad Request",
-                          "tap=x,y, swipe=left|right|up|down or card=name\n");
+                          "tap=x,y, swipe=left|right|up|down, drag=x,y,x2,y2,ms or card=name\n");
+        return ESP_OK;
+    }
+    // The apps trust a touch to be on the screen.
+    if (f.x < 0 || f.x >= GFX_W || f.y < 0 || f.y >= GFX_H || f.x2 < 0 || f.x2 >= GFX_W ||
+        f.y2 < 0 || f.y2 >= GFX_H) {
+        tr_ota_send_error(req, "400 Bad Request", "x from 0 to 319, y from 0 to 239\n");
         return ESP_OK;
     }
     xQueueSend(fakes, &f, 0);

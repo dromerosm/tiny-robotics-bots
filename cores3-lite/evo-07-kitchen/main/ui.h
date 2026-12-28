@@ -17,6 +17,9 @@ typedef struct {
     void (*enter)(void);                       // draw the first screen
     void (*tick)(void);                        // every 20 ms while open
     void (*touch)(ui_event_t e, int x, int y); // taps and swipes (not the back arrow)
+    void (*drag)(int dx, int dy);              // at every pass with the finger down: how far
+                                               // it is from where it went down. touch() or
+                                               // leave() comes when it goes up
     void (*leave)(void);                       // stop what it started
 } app_t;
 

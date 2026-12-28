@@ -122,6 +122,66 @@ static void test_slide(void)
     }
 }
 
+// A slide by hand: the frame has the columns asked for, for any number, and
+// a few rows of a picture work as a picture.
+static void test_slide_by_hand(void)
+{
+    enum { W = 9, H = 5, N = W * H };
+    uint16_t *from = malloc(N * 2), *to = malloc(N * 2), *out = malloc(N * 2);
+    pictures(from, to, W, H);
+    static const int asked[] = {-100000, -1, 0, 1, 4, 8, 9, 10, 1 << 30};
+    for (int kind = FX_NEXT; kind <= FX_BACK; kind++) {
+        for (int i = 0; i < 9; i++) {
+            const int in = asked[i] < 0 ? 0 : asked[i] > W ? W : asked[i], stay = W - in;
+            memset(out, 0xAA, N * 2);
+            fx_slide((fx_kind_t)kind, asked[i], from, to, out, W, H);
+            for (int j = 0; j < N; j++) {
+                const int x = j % W;
+                const uint16_t next =
+                    x < stay ? (uint16_t)(0x1000 | (x + in)) : (uint16_t)(0x2000 | (x - stay));
+                const uint16_t back =
+                    x < in ? (uint16_t)(0x2000 | (x + stay)) : (uint16_t)(0x1000 | (x - in));
+                CHECK(out[j] == (kind == FX_NEXT ? next : back));
+            }
+        }
+    }
+    // Rows 2 and 3 only, into a picture of two rows: nothing else is read or written.
+    uint16_t *band = malloc(2 * W * 2);
+    fx_slide(FX_NEXT, 4, from + 2 * W, to + 2 * W, band, W, 2);
+    fx_slide(FX_NEXT, 4, from, to, out, W, H);
+    CHECK(!memcmp(band, out + 2 * W, 2 * W * 2));
+    // No picture at all: nothing is written.
+    memset(out, 0xAA, N * 2);
+    fx_slide(FX_NEXT, 4, from, to, out, 0, H);
+    fx_slide(FX_BACK, 4, from, to, out, W, -1);
+    CHECK(out[0] == 0xAAAA && out[N - 1] == 0xAAAA);
+    free(from);
+    free(to);
+    free(out);
+    free(band);
+}
+
+// Where a slide is at each step: it starts and ends where asked, goes one
+// way only, and never leaves the two ends, forward or back.
+static void test_slide_in(void)
+{
+    static const int ends[][2] = {{0, 320}, {180, 320}, {40, 0}, {320, 0}, {7, 7}, {0, 1}};
+    for (int k = 0; k < 6; k++) {
+        const int from = ends[k][0], to = ends[k][1];
+        CHECK(fx_slide_in(0, from, to) == from && fx_slide_in(-5, from, to) == from);
+        CHECK(fx_slide_in(FX_END, from, to) == to && fx_slide_in(1 << 30, from, to) == to);
+        int last = from;
+        for (int step = 1; step < FX_END; step++) {
+            const int in = fx_slide_in(step, from, to);
+            CHECK(between(in, from, to) && between(in, last, to));
+            last = in;
+        }
+    }
+    // Fast at first: more than half of the way in the first third.
+    CHECK(fx_slide_in(FX_END / 3, 0, 320) > 160);
+    CHECK(fx_slide_in(FX_END / 3, 320, 0) < 160);
+}
+
 // A fade: every channel of every pixel stays between the two pictures and
 // goes one way only, and equal pixels do not change.
 static void test_fade(void)
@@ -170,6 +230,8 @@ int main(void)
     printf("fx host tests\n");
     test_ends();
     test_slide();
+    test_slide_by_hand();
+    test_slide_in();
     test_fade();
     if (failures) {
         printf("%d checks failed\n", failures);
