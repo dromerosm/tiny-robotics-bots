@@ -135,3 +135,49 @@ void icon_weather(int icx, int icy, int size, wx_icon_t icon, uint16_t bg)
             break;
     }
 }
+
+// ---- the cards ----
+
+void icon_bus(int icx, int icy, int size, uint16_t c, uint16_t bg)
+{
+    const float cx = (float)icx, cy = (float)icy, s = (float)size / 28.0f;
+    // The body, its window, the lights and the wheels under it.
+    gfx_rrect(px(cx - 10 * s), px(cy - 12 * s), px(20 * s), px(21 * s), px(4 * s), c);
+    gfx_rrect(px(cx - 7 * s), px(cy - 8 * s), px(14 * s), px(9 * s), px(2 * s), bg);
+    gfx_circle(px(cx - 6 * s), px(cy + 5 * s), px(1.6f * s), bg);
+    gfx_circle(px(cx + 6 * s), px(cy + 5 * s), px(1.6f * s), bg);
+    gfx_rrect(px(cx - 9 * s), px(cy + 8 * s), px(5 * s), px(5 * s), px(1.5f * s), c);
+    gfx_rrect(px(cx + 4 * s), px(cy + 8 * s), px(5 * s), px(5 * s), px(1.5f * s), c);
+}
+
+void icon_plug(int icx, int icy, int size, uint16_t c, uint16_t bg)
+{
+    (void)bg;
+    const float cx = (float)icx, cy = (float)icy, s = (float)size / 28.0f;
+    const int t = px(3 * s) < 2 ? 2 : px(3 * s);
+    // Two pins, a body with a round end, and the cable.
+    gfx_line(px(cx - 4 * s), px(cy - 11 * s), px(cx - 4 * s), px(cy - 5 * s), t, c);
+    gfx_line(px(cx + 4 * s), px(cy - 11 * s), px(cx + 4 * s), px(cy - 5 * s), t, c);
+    gfx_rrect(px(cx - 9 * s), px(cy - 6 * s), px(18 * s), px(8 * s), px(2 * s), c);
+    gfx_circle(px(cx), px(cy), px(9 * s), c);
+    gfx_rect(px(cx - 10 * s), px(cy - 14 * s), px(20 * s), px(8 * s) - t / 2,
+             bg); // not above the body
+    gfx_line(px(cx - 4 * s), px(cy - 11 * s), px(cx - 4 * s), px(cy - 5 * s), t, c);
+    gfx_line(px(cx + 4 * s), px(cy - 11 * s), px(cx + 4 * s), px(cy - 5 * s), t, c);
+    gfx_line(px(cx), px(cy + 9 * s), px(cx), px(cy + 12 * s), t, c);
+}
+
+void icon_photo(int icx, int icy, int size, uint16_t c, uint16_t bg)
+{
+    const float cx = (float)icx, cy = (float)icy, s = (float)size / 28.0f;
+    const int t = px(2 * s) < 2 ? 2 : px(2 * s);
+    // A frame, a sun and two hills.
+    gfx_rrect(px(cx - 12 * s), px(cy - 10 * s), px(24 * s), px(20 * s), px(4 * s), c);
+    gfx_rrect(px(cx - 12 * s) + t, px(cy - 10 * s) + t, px(24 * s) - 2 * t, px(20 * s) - 2 * t,
+              px(2 * s), bg);
+    gfx_circle(px(cx + 5 * s), px(cy - 4 * s), px(2.2f * s), c);
+    gfx_line(px(cx - 8 * s), px(cy + 5 * s), px(cx - 3 * s), px(cy - 1 * s), t, c);
+    gfx_line(px(cx - 3 * s), px(cy - 1 * s), px(cx + 1 * s), px(cy + 4 * s), t, c);
+    gfx_line(px(cx + 1 * s), px(cy + 4 * s), px(cx + 4 * s), px(cy + 1 * s), t, c);
+    gfx_line(px(cx + 4 * s), px(cy + 1 * s), px(cx + 8 * s), px(cy + 5 * s), t, c);
+}
