@@ -105,9 +105,21 @@ I (489701) ui: sleep: nobody here
 I (542041) ui: wake: near
 ```
 
-The emulator also prints `i2s_channel_disable ... the channel has not been enabled yet` at each sound. It has the speaker chip's settings but no sound.
+The emulator also prints `i2s_channel_disable ... the channel has not been enabled yet` at each sound. It has the speaker chip's settings but no sound. The board prints the same line.
 
-**Not tested on the board yet.** The sound, the real sensors and light sleep still need a check there.
+On the board, on 2026-12-28, the app went in over Wi-Fi. Every step was then driven over the network, with `POST /ui` and `GET /screen.jpg`: a quick timer, the Timers app, the swipe to Running, the stop button, a 1-minute timer from the selector, its alarm and the tap that stops it. Then the board slept after 20 s (`POST /kitchen?after=20`), answered `GET /kitchen` in 0.3 s while asleep, and woke on request:
+
+```
+kitchen v0.9.0-48-gf9ac1d0, built Dec 28 2026 13:00:37, running from ota_0 (valid)
+I (209187) ui: sleep: nobody here
+I (258347) ui: wake: request
+```
+
+```json
+{"screen":"off","wake":"boot","idle_s":41,"sleep_after_s":20,"proximity":21,"prox_base":15,"prox_wake":40,"lux":1.7,"brightness":21,"timers":[...]}
+```
+
+**Still to check on the board, by a person:** that the alarm is heard, a real finger on each button, and the wake by a hand, by the light and by a move. The current asleep is not measured.
 
 ## How it works
 
