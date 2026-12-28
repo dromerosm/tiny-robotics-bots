@@ -3,13 +3,20 @@
 // With no timer it is a clock, big enough to read from across the kitchen.
 // With timers it shows their countdowns, and the clock moves to the top line.
 // The row at the bottom starts a timer with one tap: three quick ones, and a
-// plus for the Timers app with the rest. The gear opens Status.
+// plus for the Timers app with the rest. The gear opens Status. Next to the
+// gear: the temperature outside and its sky, with a dot in the color of a
+// weather warning when one is in force.
+//
+// It is the first of the cards: a swipe goes to the weather, the bus and the
+// tram, the home and the photos (ui.c).
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
 #include "esp_timer.h"
 #include "gfx.h"
+#include "icons.h"
+#include "net.h"
 #include "sound.h"
 #include "status.h"
 #include "timers.h"
@@ -18,8 +25,8 @@
 #define TOP_H   36 // the date line
 #define MAIN_Y  36 // the clock or the countdowns
 #define MAIN_H  140
-#define BTN_Y   182 // the quick timers
-#define BTN_H   48
+#define BTN_Y   179 // the quick timers
+#define BTN_H   44
 #define BTN_W   70
 #define BTN_GAP 8
 #define GEAR_X  296
@@ -55,14 +62,15 @@ static void draw_buttons(void)
         char n[8];
         snprintf(n, sizeof(n), "%d", quick[i]);
         ui_pill(btn_x(i), BTN_Y, BTN_W, BTN_H, C_BAND);
-        gfx_text_center(btn_x(i) + BTN_W / 2, BTN_Y + 2, 4, C_INK, -1, n);
-        gfx_text_center(btn_x(i) + BTN_W / 2, BTN_Y + 33, 1, C_INK2, -1, "min");
+        gfx_text_center(btn_x(i) + BTN_W / 2, BTN_Y + 1, 4, C_INK, -1, n);
+        gfx_text_center(btn_x(i) + BTN_W / 2, BTN_Y + 31, 1, C_INK2, -1, "min");
     }
     // The plus: the Timers app, with more times and the running timers.
     const int x = btn_x(QUICK), cx = x + BTN_W / 2, cy = BTN_Y + BTN_H / 2;
     ui_pill(x, BTN_Y, BTN_W, BTN_H, C_BAND);
     gfx_line(cx - 10, cy, cx + 10, cy, 4, C_BLUE);
     gfx_line(cx, cy - 10, cx, cy + 10, 4, C_BLUE);
+    ui_dots(CARD_REST);
 }
 
 // "2:59" under 100 minutes, "125:07" above.
@@ -98,6 +106,19 @@ static void draw_top(const struct tm *lt, int running)
         color = st.percent < 15 ? C_RED : C_INK2;
     }
     gfx_text(GEAR_X - 24 - gfx_text_width(2, note), 11, 2, color, -1, note);
+    // With nothing wrong to say: the weather outside.
+    int temp, warn;
+    wx_icon_t icon;
+    if (!note[0] && net_weather_now(&temp, &icon, &warn)) {
+        char text[12];
+        snprintf(text, sizeof(text), "%d" GFX_DEG, temp);
+        const int tx = GEAR_X - 22 - gfx_text_width(2, text);
+        gfx_text(tx, 11, 2, C_INK, -1, text);
+        icon_weather(tx - 16, 19, 24, icon, C_BG);
+        if (warn) {
+            gfx_circle(tx - 36, 19, 4, warn >= 3 ? C_RED : warn == 2 ? C_ORANGE : C_AMBER);
+        }
+    }
     draw_gear();
 }
 
@@ -155,8 +176,12 @@ static void refresh(bool all)
     const int64_t now_ms = ui_now_ms();
 
     char key[64];
-    snprintf(key, sizeof(key), "%s %d %d %d %d %d %d", st.time, st.clock_set, lt.tm_yday, n > 0,
-             st.online, st.battery && !st.usb, st.percent);
+    int temp = 0, warn = 0;
+    wx_icon_t icon = {WX_UNKNOWN, false};
+    const bool weather = net_weather_now(&temp, &icon, &warn);
+    snprintf(key, sizeof(key), "%s %d %d %d %d %d %d %d %d %d %d %d", st.time, st.clock_set,
+             lt.tm_yday, n > 0, st.online, st.battery && !st.usb, st.percent, weather, temp,
+             icon.sky, icon.night, warn);
     const bool top = all || strcmp(key, top_key) != 0;
     if (top) {
         strlcpy(top_key, key, sizeof(top_key));
@@ -212,7 +237,7 @@ static void touch(ui_event_t e, int x, int y)
     int slots[TIMERS_MAX];
     if (y >= MAIN_Y + MAIN_H) {
         for (int i = 0; i <= QUICK; i++) {
-            if (!ui_hit(x, y, btn_x(i), BTN_Y - 4, BTN_W, BTN_H + 12)) {
+            if (!ui_hit(x, y, btn_x(i), BTN_Y - 4, BTN_W, BTN_H + 8)) {
                 continue;
             }
             if (i == QUICK) { // the plus
@@ -236,4 +261,5 @@ static void touch(ui_event_t e, int x, int y)
     }
 }
 
-const app_t app_rest = {.name = "rest", .full = true, .enter = enter, .tick = tick, .touch = touch};
+const app_t app_rest = {
+    .name = "rest", .full = true, .card = true, .enter = enter, .tick = tick, .touch = touch};

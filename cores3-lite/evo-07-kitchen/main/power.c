@@ -23,6 +23,9 @@ static int reg(uint8_t r)
 
 static esp_err_t power_get(httpd_req_t *req)
 {
+    if (!tr_ota_token_ok(req)) {
+        return ESP_OK;
+    }
     static const uint8_t regs[] = {0x00, 0x01, 0x18, 0x48, 0x49, 0x4A, 0x50, 0x61,
                                    0x62, 0x63, 0x64, 0x69, 0xA4, 0x23, 0x99};
     int v[sizeof(regs)];

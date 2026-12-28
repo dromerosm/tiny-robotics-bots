@@ -39,6 +39,11 @@ void gfx_rect(int x, int y, int w, int h, uint16_t c)
     if (y + h > GFX_H) {
         h = GFX_H - y;
     }
+    // Sizes so big that the sums above went round: nothing to draw, and
+    // nothing may be written outside the canvas.
+    if (x < 0 || y < 0 || x >= GFX_W || y >= GFX_H || w > GFX_W || h > GFX_H) {
+        return;
+    }
     for (int j = 0; j < h; j++) {
         uint16_t *row = gfx + (y + j) * GFX_W + x;
         for (int i = 0; i < w; i++) {

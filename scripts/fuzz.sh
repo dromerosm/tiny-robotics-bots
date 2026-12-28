@@ -1,6 +1,6 @@
 #!/bin/sh
-# Coverage-guided fuzzing (libFuzzer) of evo-06-video's network parsers, and a differential test of
-# its SRTP against libSRTP. Linux with clang and libsrtp2 (Debian/Ubuntu: clang libsrtp2-dev).
+# Coverage-guided fuzzing (libFuzzer) of evo-06-video's network parsers and evo-07-kitchen's HTTP/2
+# client, and a differential test of evo-06's SRTP against libSRTP. Linux with clang and libsrtp2 (Debian/Ubuntu: clang libsrtp2-dev).
 # Apple's clang has no libFuzzer: on a Mac, run it in a Linux container.
 #   scripts/fuzz.sh [seconds per target, default 60]
 set -eu
@@ -16,7 +16,12 @@ san="-fsanitize=address,undefined -fno-sanitize-recover=all"
 $cc $flags $san -Wall -Wextra -Werror tests/fuzz/diff_srtp.c -lsrtp2 -o "$out/diff_srtp"
 "$out/diff_srtp"
 
-for t in srtp sctp stun sdp; do
+# fuzz_h2 starts from the exchanges of its unit test, which writes them when given a folder.
+mkdir -p "$out/corpus_h2"
+$cc $flags $san tests/host/test_h2.c cores3-lite/evo-07-kitchen/main/h2core.c -o "$out/seed_h2"
+"$out/seed_h2" "$out/corpus_h2" > /dev/null
+
+for t in srtp sctp stun sdp h2; do
   $cc $flags $san -fsanitize=fuzzer -Wall -Wextra -Werror "tests/fuzz/fuzz_$t.c" -o "$out/fuzz_$t"
   mkdir -p "$out/corpus_$t"
   echo "fuzz_$t: ${secs} s"

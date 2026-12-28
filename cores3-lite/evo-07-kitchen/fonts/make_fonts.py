@@ -31,11 +31,14 @@ ASCII = "".join(chr(c) for c in range(32, 127))
 # 07-kitchen: scale 6 gets a colon at its end, so the glyphs before it stay as
 # they were in 03-apps, and scale 12 is new: the digits of the clock and the
 # timers, read from across the kitchen.
+# The degree sign is not ASCII: the apps write it as character 127 (GFX_DEG
+# in gfx.h), which no text uses. Scale 6 also gets a minus, for "-2" degrees.
+DEGREE = "\x7f"
 CHARS = {
-    1: ASCII,
-    2: ASCII,
-    4: ASCII,
-    6: " ?0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ:",
+    1: ASCII + DEGREE,
+    2: ASCII + DEGREE,
+    4: ASCII + DEGREE,
+    6: " ?0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ:-" + DEGREE,
     12: " 0123456789:",
 }
 # In these scales the colon stands between digits, as in a clock, so it is
@@ -72,14 +75,15 @@ def make(ttf_dir, scale):
     baseline = round((7 * scale - cap) / 2 + cap)
     glyphs, data = [], bytearray()
     for ch in CHARS[scale]:
-        mask, (dx, dy) = font.getmask2(ch, mode="L", anchor="ls")
+        drawn = "\u00b0" if ch == DEGREE else ch
+        mask, (dx, dy) = font.getmask2(drawn, mode="L", anchor="ls")
         w, h = mask.size
         if ch == ":" and scale in CLOCK_COLON:
             dy = -round((cap + h) / 2)
         nibbles = [round(mask.getpixel((x, y)) / 17) for y in range(h) for x in range(w)]
         if len(nibbles) % 2:
             nibbles.append(0)
-        glyphs.append((ch, len(data), w, h, round(font.getlength(ch)), dx, dy))
+        glyphs.append((ch, len(data), w, h, round(font.getlength(drawn)), dx, dy))
         data += bytes(nibbles[i] << 4 | nibbles[i + 1] for i in range(0, len(nibbles), 2))
     return weight, px, baseline, glyphs, data
 
@@ -125,7 +129,7 @@ def main():
         for ch, off, w, h, adv, dx, dy in glyphs:
             out.append(f"    {{{off}, {w}, {h}, {adv}, {dx}, {dy}}}, // {ch!r}")
         out.append("};")
-        chars = CHARS[scale].replace("\\", "\\\\").replace('"', '\\"')
+        chars = CHARS[scale].replace("\\", "\\\\").replace('"', '\\"').replace(DEGREE, "\\177")
         out.append(f'static const font_t {name} = {{"{chars}", {name}_glyphs, {name}_data, {baseline}}};')
         out.append("")
         fonts.append((scale, name))

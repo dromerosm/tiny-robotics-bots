@@ -5,13 +5,17 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
+#include "fridge.h"
 #include "gfx.h"
 #include "img_converters.h"
+#include "net.h"
 #include "sensors.h"
 #include "settings.h"
 #include "sound.h"
@@ -21,6 +25,9 @@
 #include "tr_ota.h"
 
 static const char *TAG = "ui";
+// The cards, in the order of CARD_REST ... CARD_PHOTOS.
+static const app_t *const cards[CARD_COUNT] = {&app_rest, &app_weather, &app_transit, &app_home,
+                                               &app_photos};
 static const app_t *open_app = &app_rest;
 static const app_t *volatile next_app; // set by ui_open, taken by the ui task
 static volatile bool keep_awake;
@@ -52,6 +59,19 @@ static const char *volatile wake_why = "boot";
 static int near_reads;   // readings in a row above the limit
 static float lux_old[2]; // the light 1 s and 2 s ago, -1 when not known
 static int64_t lux_at;
+
+// ---- power: what runs on battery ----
+//
+// With USB power the board keeps Wi-Fi connected while it sleeps, so the
+// page and updates work, and the gyroscope watches the door. On battery,
+// asleep, Wi-Fi goes off (it comes back with the screen), and awake or
+// asleep the door is watched by the accelerometer alone. POST /kitchen?deep=N
+// makes it behave as on battery for N seconds, for tests with the cable in.
+static volatile bool on_battery; // no USB power, or the test above
+static volatile bool radio_off;
+static volatile int64_t deep_until; // the test's end (esp_timer), 0 for none
+static volatile int radio_off_s;    // seconds with Wi-Fi off since boot
+static int64_t radio_off_at;
 
 // ---- the body: light, motion and battery ----
 
@@ -121,6 +141,43 @@ static bool light_up(int64_t now)
     return old >= 0 && lux > 2.5f * old + 8.0f;
 }
 
+// Wi-Fi off or on again. tr_ota owns the station, so it is asked to let go
+// first; it says no while a new app is on trial, and then Wi-Fi stays on.
+static void radio(bool on)
+{
+    if (on != radio_off) {
+        return;
+    }
+    if (on) {
+        esp_wifi_start();
+        tr_ota_wifi_resume();
+        radio_off_s += (int)((esp_timer_get_time() - radio_off_at) / 1000000);
+        radio_off = false;
+        ESP_LOGI(TAG, "Wi-Fi on");
+    } else if (tr_ota_wifi_pause(3000) == ESP_OK) {
+        esp_wifi_stop();
+        radio_off_at = esp_timer_get_time();
+        radio_off = true;
+        ESP_LOGI(TAG, "Wi-Fi off");
+    }
+}
+
+// Every 5 s, awake or asleep: is the board on battery? The door detector
+// follows it, and so does Wi-Fi while the screen is off.
+static void power_check(int64_t now, const status_t *s)
+{
+    if (deep_until && now >= deep_until) {
+        deep_until = 0;
+    }
+    const bool battery = (s->battery && !s->usb) || deep_until;
+    if (battery != on_battery) {
+        on_battery = battery;
+        ESP_LOGI(TAG, "power: %s", battery ? "battery" : "USB");
+        fridge_use_gyro(!battery);
+    }
+    radio(screen_on || !battery);
+}
+
 // Every second with the screen on: the light; every 5 s: the battery.
 static void body_slow(int64_t now)
 {
@@ -141,6 +198,7 @@ static void body_slow(int64_t now)
         battery_at = now;
         status_t s;
         status_get(&s, false);
+        power_check(now, &s);
         const bool low = s.battery && !s.usb && s.percent < 10;
         if (low != low_battery) {
             low_battery = low;
@@ -178,6 +236,17 @@ int64_t ui_now_ms(void)
     return esp_timer_get_time() / 1000;
 }
 
+// Where a card is among the cards; 0 (the rest screen) for other apps.
+static int card_index(const app_t *app)
+{
+    for (int i = 0; i < CARD_COUNT; i++) {
+        if (cards[i] == app) {
+            return i;
+        }
+    }
+    return 0;
+}
+
 static void show(const app_t *app)
 {
     if (open_app->leave) {
@@ -199,6 +268,7 @@ static void go_to_sleep(const char *why)
     }
     tr_lcd_power(false);
     screen_on = false;
+    net_awake(false); // nothing is asked while nobody looks
     // What the proximity sensor reads with nothing in front, here and now: a
     // hand must come nearer than this to wake the board.
     int sum = 0, n = 0;
@@ -226,6 +296,8 @@ static void wake_up(const char *why)
     tr_lcd_power(true);
     apply_brightness();
     screen_on = true;
+    radio(true);
+    net_awake(true);
     touched_at = esp_timer_get_time();
     open_app->enter(); // the clock moved on while it slept
 }
@@ -237,6 +309,7 @@ static void ui_task(void *arg)
     bool down = false, waking = false;
     int x0 = 0, y0 = 0, x = 0, y = 0;
     touched_at = esp_timer_get_time();
+    net_awake(true);
     open_app->enter();
     for (;;) {
         int tx, ty;
@@ -270,6 +343,31 @@ static void ui_task(void *arg)
             }
             touched_at = t;
         }
+        // The fridge door, asleep or not. Opening it is somebody in the
+        // kitchen: the screen comes on. Left open for a minute: a beep, and
+        // the Home card says for how long.
+        const door_event_t door = fridge_tick();
+        if (door == DOOR_OPENED) {
+            touched_at = t;
+            if (!screen_on) {
+                wake_up("door");
+            }
+        } else if (door == DOOR_LEFT_OPEN && open_app != &app_alarm) {
+            if (open_app != &app_home) {
+                if (open_app->leave) {
+                    open_app->leave();
+                }
+                open_app = &app_home;
+                if (screen_on) {
+                    open_app->enter();
+                }
+            }
+            if (!screen_on) {
+                wake_up("door");
+            }
+            sound_beep(660, 400);
+            touched_at = t;
+        }
         if (wake_now) {
             wake_now = false;
             if (!screen_on) {
@@ -287,6 +385,13 @@ static void ui_task(void *arg)
                 waking = now; // a waking touch does nothing else
                 down = now;
             } else {
+                static int64_t power_at;
+                if (t - power_at > 5000000 || (deep_until && !on_battery)) {
+                    power_at = t;
+                    status_t s;
+                    status_get(&s, false);
+                    power_check(t, &s);
+                }
                 vTaskDelay(pdMS_TO_TICKS(100)); // nothing to show: look less often
             }
             continue;
@@ -307,7 +412,12 @@ static void ui_task(void *arg)
         } else if (down) { // finger up: a tap or a swipe
             const int dx = x - x0, dy = y - y0;
             const bool swipe = abs(dx) > 60 && abs(dx) > 2 * abs(dy);
-            if (!open_app->full && !swipe && x0 < 64 && y0 < UI_HEADER_H) {
+            if (open_app->card && (swipe || y0 >= UI_CARD_BOTTOM + 2)) {
+                // From card to card: a swipe, or a tap on the dots.
+                const int step = swipe ? (dx < 0 ? 1 : -1) : x0 < GFX_W / 2 ? -1 : 1;
+                sound_click();
+                show(cards[(card_index(open_app) + step + CARD_COUNT) % CARD_COUNT]);
+            } else if (!open_app->full && !swipe && x0 < 64 && y0 < UI_HEADER_H) {
                 sound_click();
                 show(&app_rest);
             } else if (open_app->touch) {
@@ -354,6 +464,7 @@ static void ui_task(void *arg)
 // ---- over the network ----
 
 // POST /ui?tap=160,120 or ?swipe=left|right (token): a touch, as a finger.
+// POST /ui?card=weather (rest, weather, transit, home, photos): open a card.
 static esp_err_t ui_post(httpd_req_t *req)
 {
     if (!tr_ota_token_ok(req)) {
@@ -371,8 +482,18 @@ static esp_err_t ui_post(httpd_req_t *req)
     } else if (httpd_query_key_value(q, "swipe", v, sizeof(v)) == ESP_OK) {
         const bool left = v[0] == 'l';
         f = (fake_t){left ? 250 : 70, 140, left ? 70 : 250, 140};
+    } else if (httpd_query_key_value(q, "card", v, sizeof(v)) == ESP_OK) {
+        for (int i = 0; i < CARD_COUNT; i++) {
+            if (!strcmp(v, cards[i]->name)) {
+                next_app = cards[i];
+                httpd_resp_set_type(req, "text/plain");
+                return httpd_resp_sendstr(req, "ok\n");
+            }
+        }
+        tr_ota_send_error(req, "400 Bad Request", "card=rest|weather|transit|home|photos\n");
+        return ESP_OK;
     } else {
-        tr_ota_send_error(req, "400 Bad Request", "tap=x,y or swipe=left|right\n");
+        tr_ota_send_error(req, "400 Bad Request", "tap=x,y, swipe=left|right or card=name\n");
         return ESP_OK;
     }
     xQueueSend(fakes, &f, 0);
@@ -400,29 +521,62 @@ static esp_err_t screen_get(httpd_req_t *req)
     return err;
 }
 
-// GET /kitchen: asleep or awake and why, the sensors that wake the board,
-// and the timers. Only what the ui task last read: this handler touches no
-// sensor.
+// GET /kitchen: asleep or awake and why, the open app, the sensors that wake
+// the board, the timers, the fridge door, and how fresh each kind of data
+// from the network is. Only what the tasks last read: this handler touches
+// no sensor and asks nothing.
 static esp_err_t kitchen_get(httpd_req_t *req)
 {
+    // The door, the light and the last touch say when somebody is home.
+    if (!tr_ota_token_ok(req)) {
+        return ESP_OK;
+    }
     static const char *const states[] = {"free", "running", "done"};
-    char text[640];
+    static char text[1600]; // the server answers one request at a time
     const int64_t t = esp_timer_get_time();
-    int at = snprintf(text, sizeof(text),
-                      "{\"screen\":\"%s\",\"wake\":\"%s\",\"idle_s\":%d,\"sleep_after_s\":%d,"
-                      "\"proximity\":%d,\"prox_base\":%d,\"prox_wake\":%d,\"lux\":%.1f,"
-                      "\"brightness\":%d,\"timers\":[",
-                      screen_on ? "on" : "off", wake_why, (int)((t - touched_at) / 1000000),
-                      sleep_after_s, prox_now, prox_base, prox_wake, (double)lux_now,
-                      settings.brightness ? settings.brightness : bright_now);
+    int at = snprintf(
+        text, sizeof(text),
+        "{\"screen\":\"%s\",\"app\":\"%s\",\"wake\":\"%s\",\"idle_s\":%d,\"sleep_after_s\":%d,"
+        "\"proximity\":%d,\"prox_base\":%d,\"prox_wake\":%d,\"lux\":%.1f,"
+        "\"brightness\":%d,\"timers\":[",
+        screen_on ? "on" : "off", open_app->name, wake_why, (int)((t - touched_at) / 1000000),
+        sleep_after_s, prox_now, prox_base, prox_wake, (double)lux_now,
+        settings.brightness ? settings.brightness : bright_now);
     for (int i = 0; i < TIMERS_MAX && at < (int)sizeof(text); i++) {
         const cook_timer_t *k = timers_get(i);
         at += snprintf(text + at, sizeof(text) - at,
                        "%s{\"minutes\":%d,\"state\":\"%s\",\"left_s\":%d}", i ? "," : "",
                        k->minutes, states[k->state], timers_left_s(i, t / 1000));
     }
+    fridge_t fr;
+    fridge_get(&fr);
     if (at < (int)sizeof(text)) {
-        at += snprintf(text + at, sizeof(text) - at, "]}\n");
+        at +=
+            snprintf(text + at, sizeof(text) - at,
+                     "],\"door\":{\"sensor\":%s,\"upright\":%s,\"open\":%s,\"angle\":%.1f,"
+                     "\"open_s\":%d,\"count\":%d,\"last_s\":%d,\"longest_s\":%d,"
+                     "\"by\":\"%s\",\"hz\":%.1f,\"lost\":%d,\"same\":%d,\"score\":%.2f},"
+                     "\"power\":{\"battery\":%s,\"wifi\":%s,\"wifi_off_s\":%d},"
+                     "\"net\":{\"demo\":%s",
+                     fr.sensor ? "true" : "false", fr.upright ? "true" : "false",
+                     fr.open ? "true" : "false", (double)fr.angle, fr.open_s, fr.count, fr.last_s,
+                     fr.longest_s, fr.gyro ? "gyro" : "model", (double)fr.hz, fr.lost, fr.same,
+                     (double)fr.score, on_battery ? "true" : "false", radio_off ? "false" : "true",
+                     radio_off_s + (radio_off ? (int)((t - radio_off_at) / 1000000) : 0),
+                     net_demo() ? "true" : "false");
+    }
+    static const char *const kinds[NET_KINDS] = {"weather", "transit", "photos", "plugs"};
+    for (int i = 0; i < NET_KINDS && at < (int)sizeof(text); i++) {
+        net_info_t n;
+        net_info((net_kind_t)i, &n);
+        at += snprintf(text + at, sizeof(text) - at,
+                       ",\"%s\":{\"set_up\":%s,\"version\":%u,\"age_s\":%d,\"failed\":%s,"
+                       "\"error\":\"%s\"}",
+                       kinds[i], n.set_up ? "true" : "false", n.version, n.age_s,
+                       n.failed ? "true" : "false", n.error);
+    }
+    if (at < (int)sizeof(text)) {
+        at += snprintf(text + at, sizeof(text) - at, ",\"photos_n\":%d}}\n", net_photo_count());
     }
     httpd_resp_set_type(req, "application/json");
     return httpd_resp_send(req, text, at < (int)sizeof(text) ? at : (int)sizeof(text) - 1);
@@ -432,6 +586,8 @@ static esp_err_t kitchen_get(httpd_req_t *req)
 //   ?sleep=1   sleep now          ?wake=1   wake now
 //   ?after=N   seconds with no touch before it sleeps (10 to 86400)
 //   ?prox=N    how far above its rest reading the proximity sensor wakes it
+//   ?deep=N    sleep now and behave as on battery for N seconds (10 to 900):
+//              Wi-Fi off, so the board cannot be reached until they are over
 static esp_err_t kitchen_post(httpd_req_t *req)
 {
     if (!tr_ota_token_ok(req)) {
@@ -462,9 +618,16 @@ static esp_err_t kitchen_post(httpd_req_t *req)
             done = true;
         }
     }
+    if (httpd_query_key_value(q, "deep", v, sizeof(v)) == ESP_OK) {
+        const int n = atoi(v);
+        if (n >= 10 && n <= 900) {
+            deep_until = esp_timer_get_time() + n * 1000000LL;
+            sleep_now = done = true;
+        }
+    }
     if (!done) {
         tr_ota_send_error(req, "400 Bad Request",
-                          "sleep=1, wake=1, after=10..86400 or prox=5..2000\n");
+                          "sleep=1, wake=1, after=10..86400, prox=5..2000 or deep=10..900\n");
         return ESP_OK;
     }
     httpd_resp_set_type(req, "text/plain");

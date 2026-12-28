@@ -2,6 +2,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include "esp_err.h"
 
@@ -10,6 +11,7 @@ typedef enum { UI_TAP, UI_SWIPE_LEFT, UI_SWIPE_RIGHT } ui_event_t;
 typedef struct {
     const char *name;
     bool full;                                 // no header band: it gets every touch
+    bool card;                                 // one of the cards a swipe goes through
     void (*enter)(void);                       // draw the first screen
     void (*tick)(void);                        // every 20 ms while open
     void (*touch)(ui_event_t e, int x, int y); // taps and swipes (not the back arrow)
@@ -19,6 +21,25 @@ typedef struct {
 // app_rest is the home screen: the clock, the running timers and the quick
 // timers. app_alarm opens by itself when a timer ends.
 extern const app_t app_rest, app_timers, app_alarm, app_status;
+// app_record teaches the door model: a guided recording (app_record.c).
+// app_record_now() opens it and starts at once, from any task.
+extern const app_t app_record;
+void app_record_now(void);
+
+// The cards: the rest screen and four more next to it. A swipe to the left
+// or the right goes from one to the next, around and around. So does a tap
+// on the dots at the bottom (left half back, right half on). The cards never
+// see those touches.
+extern const app_t app_weather, app_transit, app_home, app_photos;
+enum { CARD_REST, CARD_WEATHER, CARD_TRANSIT, CARD_HOME, CARD_PHOTOS, CARD_COUNT };
+#define UI_CARD_TOP    38  // under a card's title line
+#define UI_CARD_BOTTOM 224 // a card draws above this; the dots are below
+// The dots, with the one of card `index` lit.
+void ui_dots(int index);
+// A card's title line: its name on the left, a short note on the right.
+void ui_card_title(const char *title, const char *note, uint16_t note_color);
+// One or two lines in the middle of a card: "Asking...", "No photos yet".
+void ui_message(const char *line1, const char *line2);
 
 // Which page the Timers app opens on: 0 to start one, 1 the running ones.
 void app_timers_page(int page);
@@ -39,6 +60,12 @@ bool ui_hit(int x, int y, int bx, int by, int bw, int bh);
 // A box with round corners in color c, for a button that is not the main
 // one on its screen: the app draws what goes inside.
 void ui_pill(int x, int y, int w, int h, uint16_t c);
+
+// Text that ends at xr, and text cut with ".." to fit in max_w pixels.
+void ui_text_right(int xr, int y, int scale, uint16_t fg, const char *text);
+void ui_text_fit(int x, int y, int scale, uint16_t fg, const char *text, int max_w);
+// "2026-12-28" as "Mon 28", or with `today` set and that date, "Today".
+void ui_day_name(const char *date, const char *today, char *out, size_t size);
 
 // A time such as "18:42" or "125:07", centered on cx: in the clock's font
 // (digits 70 px high, in a box of 96 rows from y) with `big`, or in the next

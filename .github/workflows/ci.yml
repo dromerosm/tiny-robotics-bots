@@ -64,15 +64,19 @@ jobs:
           rustup toolchain install "$RUST_VERSION" --profile minimal --target wasm32-unknown-unknown
           scripts/build-parts.sh
 
-  # The talk-key Worker: its Node tests, and a Wrangler build that uploads
-  # nothing (--dry-run needs no Cloudflare credentials). Wrangler comes from
-  # the Worker's own package-lock.json.
+  # The talk-key and kitchen Workers: their Node tests, and a Wrangler build
+  # that uploads nothing (--dry-run needs no Cloudflare credentials). Wrangler
+  # comes from each Worker's own package-lock.json.
   talk-key:
-    name: talk-key Worker
+    name: ${{ matrix.worker }} Worker
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        worker: [talk-key, kitchen]
     defaults:
       run:
-        working-directory: workers/talk-key
+        working-directory: workers/${{ matrix.worker }}
     env:
       WRANGLER_SEND_METRICS: "false"
     steps:
@@ -105,7 +109,7 @@ jobs:
         env:
           BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event_name == 'push' && github.event.before || '' }}
         run: |
-          paths='^(cores3-lite/evo-06-video/main/(srtp|sctp|stun|sdp)\.[ch]|tests/fuzz/.+|tests/host/(test_(srtp|sctp|stun|sdp)\.c|shim/.+)|scripts/(fuzz|test-host)\.sh|\.github/workflows/ci\.yml)$'
+          paths='^(cores3-lite/evo-07-kitchen/main/h2core\.[ch]|cores3-lite/evo-06-video/main/(srtp|sctp|stun|sdp)\.[ch]|tests/fuzz/.+|tests/host/(test_(srtp|sctp|stun|sdp|h2)\.c|shim/.+)|scripts/(fuzz|test-host)\.sh|\.github/workflows/ci\.yml)$'
           # Run when in doubt: no base, an unknown one, or a diff that fails.
           if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null ||
              ! changed=$(git diff --no-renames --name-only "$BASE" HEAD) ||

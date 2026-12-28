@@ -1,58 +1,144 @@
 # 07-kitchen
 
-The CoreS3 Lite as a kitchen magnet. It sticks to the fridge, shows a big clock, and starts a timer with one tap. When nobody uses it for 5 minutes it sleeps, and it wakes when you come back.
-
-This is the base of the kitchen app. Weather, bus times, plugs and photos come in later evos.
+The CoreS3 Lite as a kitchen magnet. It sticks to the fridge door and shows a big clock. One tap starts a timer. A swipe shows the weather, the next trams and buses, the plugs of the house and your photos. It also knows when the fridge door opens. When nobody uses it for 5 minutes it sleeps, and it wakes when you come back.
 
 | | |
 | --- | --- |
 | **Robot** | CoreS3 Lite (ESP32-S3) |
-| **Level** | Intermediate |
-| **Emulator** | ✅ Browser emulator, with the screen, the touch and the sensors (no sound). Native `esp-emu` has no screen: it checks that Wi-Fi and updates start |
-| **Hardware used** | Screen, touch, speaker, light and proximity sensor (LTR-553), accelerometer (BMI270), clock (BM8563), power chip (AXP2101) |
+| **Level** | Advanced |
+| **Emulator** | ✅ Browser emulator, with the screen, the touch and the sensors (no sound), and made-up data on every card. The virtual motion sensor has no queue, so the door detector and the recording get no readings there. Native `esp-emu` has no screen: it checks that Wi-Fi and updates start |
+| **Hardware used** | Screen, touch, speaker, light and proximity sensor (LTR-553), motion sensor (BMI270), clock (BM8563), power chip (AXP2101) |
+| **Also needs** | For real data: the [kitchen Worker](../../workers/kitchen) and, for the plugs, a bridge on your home network. Without them the cards show made-up data |
 
 ## The screens
 
+The rest screen and four cards sit side by side. A swipe goes from one to the next, around and around. So does a tap on the dots at the bottom.
+
 | Screen | What it does |
 | --- | --- |
-| **Rest** | The home screen. With no timer: the time in white digits 70 px high, and the date. With timers: their countdowns in amber, and the time moves to the top line. At the bottom, three quick timers (3, 10 and 18 minutes) and a plus for the Timers app. The gear at the top right opens Status |
-| **Timers** | Two pages; swipe to change. **Timer:** eight usual times as buttons (3, 5, 8, 10, 12, 18, 25 and 45 minutes), where one tap starts the timer, and a selector for any other time from 1 to 180 minutes. Tap the line to jump to a multiple of 5, use minus and plus for single minutes, then Start. **Running:** the timers that count down, each with a red button that stops it |
+| **Rest** | The home screen. With no timer: the time in white digits 70 px high, the date, and the weather in short. With timers: their countdowns in amber, and the time moves to the top line. At the bottom, three quick timers (3, 10 and 18 minutes) and a plus for the Timers app. The gear at the top right opens Status |
+| **Weather** | AEMET's forecast, in four pages. **Now:** the sky, the temperature, the weather station's last reading and a line when a warning is in force. **Hours:** the next hours, six at a time. **Days:** the week, with each day's range of temperatures as a bar. **Alerts:** AEMET's warnings. When AEMET did not answer, the card says that the warnings are not known. It never says "no warnings" without knowing |
+| **Bus and tram** | When the next ones leave from the stops near home, asked again every 30 seconds while the card is open. Three stops fit on a page; a tap shows the next page |
+| **Home** | The fridge door on top: closed or open and for how long, how many times it was opened today, and the longest time. Under it, one button for each plug. Blue is on. A tap switches it, and the dot turns amber until the bridge says it is done. A tap on the fridge panel opens **Teach the door** |
+| **Photos** | The pictures of a private bucket, one at a time, the whole screen. A tap on the right half shows the next one, on the left half the one before. Left alone, it moves on every 20 seconds |
+| **Timers** | Two pages; swipe to change. **Timer:** eight usual times as buttons (3, 5, 8, 10, 12, 18, 25 and 45 minutes), where one tap starts the timer, and a selector for any other time from 1 to 180 minutes. **Running:** the timers that count down, each with a red button that stops it |
 | **Alarm** | Opens by itself when a timer ends, also from sleep. Three beeps every 1.5 s for two minutes, or until you tap the screen |
+| **Teach the door** | A guided recording for the door model. The screen asks for one thing at a time ("Open the door", "Close it", "Knock"), with a beep, 31 times in a little under 4 minutes. The board keeps what the accelerometer felt. See [The door model](#the-door-model) |
 | **Status** | From [03-apps](../evo-03-apps), drawn again for the dark screen: the board's state, the sensors, brightness, volume, low power and the off button |
 
 Up to three timers run at the same time. With one timer, the rest screen shows it in large digits with a bar that empties. With two or three, it shows one row for each, and the one that ends first is at the top.
 
 The alarm is never quieter than 70 %, whatever the volume setting. A timer that ends in silence is worse than no timer.
 
-## Sleep
+## Where the data comes from
 
-After 5 minutes with no touch the board sleeps: the screen and the backlight go off, and the chip rests between ticks (light sleep, with the CPU between 40 and 80 MHz). Wi-Fi stays connected, so the board still answers on the network and takes updates.
+```
+AEMET, tram and bus pages, R2 bucket  ->  Worker workers/kitchen  ->  the board (HTTPS, HTTP/2)
+home bridge on the home network       ->  the board (plain HTTP)
+```
 
-**A running timer keeps the board awake.** The 5 minutes start again when the last timer is over.
+The board never talks to AEMET or to the transport pages. The [kitchen Worker](../../workers/kitchen) does that, keeps the API key, and sends the board a few lines of plain text that are easy to read in C. The photos are made on a computer with [tools/kitchen-photos](../../tools/kitchen-photos): 320 x 240 pixels, already in the screen's 16-bit colors, so the board only copies them.
 
-Five things wake it:
+Four settings say where to ask. They come from the same file as the Wi-Fi settings (`WIFI_ENV`) and are never in git:
+
+| Setting | |
+| --- | --- |
+| `KITCHEN_URL` | The Worker's address: `https://...`, no slash at the end |
+| `KITCHEN_TOKEN` | The robot token that the Worker expects |
+| `KITCHEN_PLUGS_URL` | The home bridge: `http://...`, no slash at the end |
+| `KITCHEN_PLUGS_TOKEN` | The bridge's token |
+
+A build without them shows made-up data (`demo.c`), in the same formats, so the same parsers and screens run. The Home card then says "demo".
+
+### Why HTTP/2, written by hand
+
+The Worker's zone challenges every HTTP/1.1 request that is not from a known bot, and ESP-IDF's `esp_http_client` only speaks HTTP/1.1. The first fix was the nghttp2 library. It worked, but it added 71.6 KB to the firmware for one GET at a time.
+
+So this evo has its own client: `h2core.c` (572 lines of plain C) and `h2.c` (the TLS part). It does only what a small GET client needs: one request at a time, no push, no priorities, and a header table of size 0, so it keeps nothing from one answer to the next. It allocates nothing. In the linker map the two files take about 3.4 KB.
+
+The connection stays open between requests, because a new TLS handshake takes this chip seconds. If the Worker has closed it meanwhile, the request is made once more on a new connection.
+
+## The fridge door
+
+A door turns around its hinges, which stand upright. So a board on the door turns around the line of gravity. The board has two ways to see that, and it uses one at a time:
+
+| Detector | When | How |
+| --- | --- | --- |
+| `door.c`, the gyroscope | With USB power | It adds up the turn around the line of gravity. More than 10 degrees is open; back within 5 is closed |
+| `door_nn.c`, a small neural network | On battery | It reads the accelerometer alone, in its low power mode, and says "opening" or "closing" after each move. 1,859 parameters, 7.3 KB |
+
+An open door turns the screen on. A door left open for 60 seconds gives a beep and shows the Home card. After half an hour the board gives up and counts the door as closed: it missed the close.
+
+**Neither detector has seen a real door yet.** The gyroscope one passes its tests on a computer with made-up moves. The model learned from synthetic data only. Both run on the board at the right rate (50 readings a second), and that is all we know.
+
+### The door model
+
+The model is trained with [tools/door-nn](../../tools/door-nn), from recordings that the board makes:
+
+1. Put the board on the fridge door, open the Home card and tap the fridge panel. Or send `POST /record?start=1`.
+2. Do what the screen asks, once, after each beep. A higher beep means open, a lower one means close.
+3. Take the file: `curl -H "X-Token: <token>" http://cores3-lite.local/record -o session-1.kdr`. It stays in memory until the next recording or a restart.
+4. Train with the tool. Its README says how many recordings it wants.
+
+The beep itself shakes the board. On a desk, a 990 Hz beep showed as a move of 0.05 g. So the beeps are lower now (440 to 660 Hz), and each request is written down 0.4 s after its beep began.
+
+## Sleep and low power
+
+After 5 minutes with no touch the board sleeps: the screen and the backlight go off, and the chip rests between ticks (light sleep, with the CPU between 40 and 80 MHz). **A running timer keeps the board awake.** The 5 minutes start again when the last timer is over.
+
+What happens next depends on the power:
+
+| | With USB power | On battery |
+| --- | --- | --- |
+| Wi-Fi | Stays connected: the board answers on the network and takes updates | Off. The board cannot be reached until it wakes |
+| Door detector | Gyroscope | Accelerometer and model. The gyroscope is off |
+| Motion sensor | 50 readings a second, read every 40 ms | 50 readings a second in its low power mode, read once a second |
+
+These things wake it:
 
 | What | How |
 | --- | --- |
 | A touch | The touch chip is read every 100 ms. The waking touch does nothing else, so it cannot start a timer by mistake |
 | A hand near the screen | The proximity sensor reads more than 40 above what it read when the board went to sleep, twice in a row |
 | The room's light turned on | The light is more than 2.5 times what it was 2 s before, plus 8 lux. Dawn is too slow to count |
-| A move | The accelerometer changes by more than 0.15 g between two readings, as when the fridge door opens |
+| A move | The accelerometer changes by more than 0.15 g between two readings |
+| The fridge door | The door detector says it opened |
 | A timer that ends | The alarm opens |
 
-The proximity sensor only reaches about 20 mm ([03-apps](../evo-03-apps) has the setup), so it sees a hand that almost touches the board, not a person who walks in. The light and the move cover that case.
+The proximity sensor only reaches about 20 mm ([03-apps](../evo-03-apps) has the setup), so it sees a hand that almost touches the board, not a person who walks in. The light, the move and the door cover that case.
 
 Low power is on from the first boot. It can be turned off in Status.
 
+### The motion sensor cannot wake the chip, so it keeps a queue
+
+The plan was that the BMI270 wakes the chip with an interrupt when the door moves. On this board that is not possible: the schematic shows the sensor's two interrupt pins with no connection.
+
+The BMI270 has a queue of its own (a FIFO). So the sensor keeps taking readings while the chip does other things or rests, and the chip empties the queue in one read. No reading is lost and the door is still counted. On battery the chip reads the sensor once a second, not 50 times.
+
+One trap, found on the board: while the sensor saves power (advanced power save), its queue cannot be read well. The same entries came again, and the rate looked like 124 to 193 readings a second. The driver now turns power saving off for the read and on again after it. With that, the rate is 49.4 to 50.4 in both modes.
+
+The touch chip's interrupt line was also tried as a wake source. It goes through the port expander (AW9523), and its input never changed in any mode of the touch chip. So the touch is still read every 100 ms.
+
 **Not measured yet.** The AXP2101 has no battery current reading, so we do not know what the board draws asleep. StackChan, with the same chips, went from 111 mA to about 15 mA with these Wi-Fi sleep settings ([20-sleep](../../stackchan/evo-20-sleep)). The 200 mAh battery is small: plan for USB power.
+
+## Who can do what
+
+- **Every endpoint of the board needs the update token**, also the ones that only read (`CONFIG_TR_OTA_PRIVATE_READS=y`). The state of the door says when somebody is at home.
+- **The Worker is asked over TLS**, and the board checks its certificate against one root (`certs/`), with the dates. The robot token only travels inside that connection.
+- **The plugs go over plain HTTP on the home network**, with the bridge's token in the request. Anybody who can listen on that network can read it. If your bridge has a token that can only switch plugs, give the board that one.
+- **A tap on a plug that could not be sent within 10 seconds is dropped.** A plug must not switch long after the tap.
+- **The update images are not signed.** Whoever has the update token can flash the board, and the token crosses the home network in clear text when it is used.
+
+The parsers are tested for this. `h2core.c` and `kdata.c` have host tests that run with the address and undefined-behaviour sanitizers, and `h2core.c` is also fuzzed with libFuzzer (`scripts/fuzz.sh`, also in CI). A longer run on 2026-12-28 gave it 25 million inputs in 7 minutes with no crash and no sanitizer report, at 96.7 % line coverage.
 
 ## What you learn
 
 - How to keep a screen's logic in small apps, with one task that reads the touch and calls the open app
-- How to make a font for one job: 12 characters at 96 px for the clock, which take 23 KB of flash
-- How to draw round shapes with smooth edges on a canvas with no graphics library
-- How to count time with a clock that only goes forward, so a change of the wall clock does not move a timer
-- How to test that logic on your computer, with no board
+- How to keep the network away from the screen: one task asks, and the screens read whole answers
+- How to write the small part of HTTP/2 that a GET needs, and how to test and fuzz it on a computer
+- How to read a motion sensor through its own queue
+- How to find a door's angle from a gyroscope, and when a small neural network is the cheaper way
+- How to record data on the board to train that network
 - How to let a board sleep and still wake by itself, with the sensors it already has
 
 ## Build
@@ -61,13 +147,13 @@ Low power is on from the first boot. It can be turned off in Status.
 WIFI_ENV=path/to/wifi.env scripts/build.sh cores3-lite/evo-07-kitchen
 ```
 
-Output: `out/cores3-lite-evo-07-kitchen-esp32s3.bin` (merged image) and `cores3-lite/evo-07-kitchen/build/kitchen.bin` (app image for updates over Wi-Fi).
+Output: `out/cores3-lite-evo-07-kitchen-esp32s3.bin` (merged image) and `cores3-lite/evo-07-kitchen/build/kitchen.bin` (app image for updates over Wi-Fi). With the four kitchen settings in the file, the app image is 1,339,280 bytes.
 
 ## Run it
 
-**In the browser.** Choose CoreS3 Lite in the [emulator](https://robotics.diegoromero.es/emulator/) and drop the merged image on it. The screen, the touch, the light and the proximity sensor work there. Hold a click for a moment: a very short one is over before the firmware reads the touch.
+**In the browser.** Build with no `WIFI_ENV`, choose CoreS3 Lite in the [emulator](https://robotics.diegoromero.es/emulator/) and drop the merged image on it. The screen, the touch, the light and the proximity sensor work there, and every card shows made-up data. Hold a click for a moment: a very short one is over before the firmware reads the touch.
 
-The emulator needs a build with no home Wi-Fi, and that build never enters light sleep. In the native `esp-emu` 0.50.0 the firmware stopped at its first light sleep and never joined Wi-Fi. The screen still goes off after 5 minutes.
+That build never enters light sleep. In the native `esp-emu` 0.50.0 the firmware stopped at its first light sleep and never joined Wi-Fi. The screen still goes off after 5 minutes.
 
 **On the board.** Send it over Wi-Fi, as the other evos:
 
@@ -77,77 +163,125 @@ curl -m 300 -H "X-Token: <token>" --data-binary @cores3-lite/evo-07-kitchen/buil
 
 It uses the same partition table as the other CoreS3 Lite evos, so an update works in both directions.
 
-**The timers on your computer.** `scripts/test-host.sh` runs `tests/host/test_timers.c`.
+**On your computer.** `scripts/test-host.sh` runs the tests of the timers, the door, the door model, the Worker's text and the HTTP/2 client. `tests/host/h2_live.c` asks real servers through `openssl s_client`. Run that one by hand, and never with a real token.
+
+Every endpoint needs the header `X-Token`:
 
 | Endpoint | |
 | --- | --- |
-| `GET /kitchen` | Awake or asleep and what woke it, the seconds with no touch, the light, the proximity reading and its rest value, and the timers |
-| `POST /kitchen?sleep=1`, `?wake=1` | Token needed. Sleep now, or wake now |
-| `POST /kitchen?after=N` | Token needed. Seconds with no touch before it sleeps (10 to 86400), until a restart |
-| `POST /kitchen?prox=N` | Token needed. How far above its rest value the proximity reading must go to wake the board (5 to 2000), until a restart |
-| `POST /ui?tap=160,120` or `?swipe=left\|right` | Token needed. A touch, as a finger, for tests |
-| `GET /screen.jpg` | Token needed. What the apps last drew |
+| `GET /kitchen` | Awake or asleep and what woke it, the light and the proximity reading, the timers, each kind of data (its age, failed or not), the door (`by` gyro or model, `hz`, `lost`, `same`, `score`) and the power (`battery`, `wifi`, `wifi_off_s`) |
+| `POST /kitchen?sleep=1`, `?wake=1` | Sleep now, or wake now |
+| `POST /kitchen?after=N` | Seconds with no touch before it sleeps (10 to 86400), until a restart |
+| `POST /kitchen?prox=N` | How far above its rest value the proximity reading must go to wake the board (5 to 2000), until a restart |
+| `POST /kitchen?deep=N` | Sleep now as if on battery for N seconds (10 to 900), with the cable in: Wi-Fi off, the model on. For tests. The board cannot be reached until it is over |
+| `POST /ui?tap=160,120`, `?swipe=left\|right`, `?card=weather\|transit\|home\|photos\|rest` | A touch, as a finger, or a card, for tests |
+| `GET /screen.jpg` | What the apps last drew |
+| `GET /record` | The last recording as a `.kdr` file. 404 if there is none, 409 while one runs |
+| `POST /record?start=1`, `?stop=1` | Start a recording, or end it |
 | `GET /power`, `POST /power?off=1` | As in 03-apps |
 
 ## Expected output
 
-In the browser emulator, on 2026-12-28. A 1-minute timer started at 120 s, and a tap stopped its alarm at 189 s. The board slept 300 s later, and a higher proximity reading woke it:
+In the browser emulator, on 2026-12-28, with a build that has no Worker. A swipe and taps on the dots opened the cards, a tap on the fridge panel opened the recording, and a tap stopped it. The virtual sensor has no queue, so it recorded nothing. The board slept 300 s later:
 
 ```
-I (151) tr_ota: kitchen v0.9.0-47-g0898f72-dirty, built Dec 28 2026 12:46:01, running from ota_0 (valid)
-I (171) tr_ota: ready
-I (901) tr_lcd: touch firmware ID 0x10: screen ILI9342C
-I (4591) tr_ota: Wi-Fi: robot at 192.168.4.2, http://cores3-lite.local/
-I (111621) ui: open timers
-I (120081) ui: open rest
-I (189701) ui: open rest
-I (489701) ui: sleep: nobody here
-I (542041) ui: wake: near
+I (154) tr_ota: kitchen v0.9.0-49-g1a86f27-dirty, built Dec 28 2026 15:58:01, running from ota_0 (valid)
+I (174) tr_ota: ready
+I (604) net: no Worker in this build: made-up data
+I (1124) fridge: door detector: gyroscope
+I (4584) tr_ota: Wi-Fi: robot at 192.168.4.2, http://cores3-lite.local/
+I (22674) ui: open weather
+I (40564) ui: open transit
+I (51194) ui: open home
+I (55294) ui: open record
+I (67954) record: recording: 31 requests
+I (68024) fridge: door detector: accelerometer and model
+I (78054) record: recorded 0 readings, 3 requests
+I (78114) fridge: door detector: gyroscope
+I (378074) ui: sleep: nobody here
 ```
 
 The emulator also prints `i2s_channel_disable ... the channel has not been enabled yet` at each sound. It has the speaker chip's settings but no sound. The board prints the same line.
 
-On the board, on 2026-12-28, the app went in over Wi-Fi. Every step was then driven over the network, with `POST /ui` and `GET /screen.jpg`: a quick timer, the Timers app, the swipe to Running, the stop button, a 1-minute timer from the selector, its alarm and the tap that stops it. Then the board slept after 20 s (`POST /kitchen?after=20`), answered `GET /kitchen` in 0.3 s while asleep, and woke on request:
+On the board, on 2026-12-28, with the real Worker and the real bridge. The app went in over Wi-Fi and every step was driven over the network. Requests with no token got 403. Each card fetched its data with the new HTTP/2 client, and a photo of 153,600 bytes came in under a second. Then the board slept, woke on request, and slept for 60 s as if on battery:
 
 ```
-kitchen v0.9.0-48-gf9ac1d0, built Dec 28 2026 13:00:37, running from ota_0 (valid)
-I (209187) ui: sleep: nobody here
-I (258347) ui: wake: request
+I (1456) tr_ota: kitchen v0.9.0-49-g1a86f27-dirty, built Dec 28 2026 16:01:57, running from ota_1 (on trial)
+I (2146) net: the kitchen Worker is set
+I (2946) fridge: door detector: gyroscope
+I (12386) net: /weather: ok in 6526 ms
+W (44736) tr_ota: /record: 403, wrong or missing X-Token
+W (45346) tr_ota: /kitchen: 403, wrong or missing X-Token
+I (46286) ui: open weather
+I (52636) ui: open transit
+I (53336) net: /transit: ok in 704 ms
+I (58976) ui: open home
+I (65326) ui: open photos
+I (65626) net: /photos: ok in 292 ms
+I (66566) net: photo 1 of 3 in 944 ms
+I (71676) ui: open rest
+I (78016) ui: sleep: nobody here
+I (106106) ui: wake: request
+I (109446) ui: sleep: asked
+I (109696) ui: power: battery
+I (110906) tr_ota: Wi-Fi: lent to the app
+I (110906) ui: Wi-Fi off
+I (111006) fridge: door detector: accelerometer and model
+I (164376) ui: power: USB
+I (164376) tr_ota: Wi-Fi: back from the app
+I (164386) ui: Wi-Fi on
+I (164496) fridge: door detector: gyroscope
 ```
+
+After it, `GET /kitchen` showed the 59 seconds without Wi-Fi and a rate of 49.4 readings a second with none lost:
 
 ```json
-{"screen":"off","wake":"boot","idle_s":41,"sleep_after_s":20,"proximity":21,"prox_base":15,"prox_wake":40,"lux":1.7,"brightness":21,"timers":[...]}
+"door":{"sensor":true,"upright":false,"open":false,"count":0,"by":"gyro","hz":49.4,"lost":0,"same":21,"score":0.0},
+"power":{"battery":false,"wifi":true,"wifi_off_s":59}
 ```
 
-**Still to check on the board, by a person:** that the alarm is heard, a real finger on each button, and the wake by a hand, by the light and by a move. The current asleep is not measured.
+A recording on a desk, the same day: 219 s, 10,949 readings (50.0 a second), 31 requests and the end mark. `tools/door-nn` opened the file.
+
+The first request for the weather takes about 6 seconds: the TLS handshake, and the Worker asks AEMET. The next ones use the open connection (0.3 to 0.9 s).
+
+**Still to check on the board, by a person:**
+
+- Both door detectors on a real fridge door, and a real recording to train the model.
+- That the alarm and the door beep are heard.
+- A real finger on each button, and the wake by a hand, by the light and by a move.
+- A whole day on battery. The battery tests here were forced with the cable in.
+- The current asleep. It is not measured.
 
 ## How it works
 
 | File | |
 | --- | --- |
-| `timers.c` | The three timers. Plain C with no ESP-IDF in it: time comes in as milliseconds, so the host tests can move it as they like |
-| `ui.c` | One task that reads the touch every 20 ms, turns presses into taps and swipes, calls the open app, moves the timers on, and decides when the board sleeps and what wakes it. Also `GET /kitchen` and the test endpoints |
-| `app_rest.c` | The rest screen. It redraws only the part that changed (the top line or the middle) and sends only those rows to the screen |
-| `app_timers.c`, `app_alarm.c` | The Timers app and the alarm |
-| `gfx.c` | The canvas from 03-apps, with two changes. Circles, arcs, lines and the new boxes with round corners have smooth edges: a pixel on the edge takes the share of the color that the shape covers. And the colors are new: a dark screen, white text, blue for the main button and amber for a timer that runs |
-| `ui_draw.c` | What every screen draws with: the header, the buttons, the big times and the row of a timer. It only uses `gfx.c`, so the screens can also be drawn on a computer |
-| `fonts/make_fonts.py`, `font_inter.h` | Inter as bitmaps with 16 levels of gray. This evo adds a fifth size, 96 px, with only the digits and the colon. In the two largest sizes it also moves the colon up |
-| `sound.c` | Clicks and beeps from their own task. An alarm plays at 70 % or more |
-| `settings.c` | Brightness, volume and low power, in NVS (namespace `kitchen`) |
-| `app_status.c` | From 03-apps, with the Status page laid out again |
-| `sensors.c`, `status.c`, `power.c` | From 03-apps, unchanged |
+| `ui.c` | One task that reads the touch every 20 ms, turns presses into taps and swipes, calls the open app, moves the timers on, and decides when the board sleeps, what wakes it and when Wi-Fi goes off. Also `GET /kitchen` and the test endpoints |
+| `app_rest.c`, `app_timers.c`, `app_alarm.c`, `timers.c` | The rest screen, the Timers app, the alarm, and the three timers in plain C |
+| `app_weather.c`, `app_transit.c`, `app_home.c`, `app_photos.c` | The four cards |
+| `net.c` | One task that does every request, one at a time. The answers are parsed into a spare copy and swapped in under a lock, so the screens always read a whole answer. Everything big lives in PSRAM |
+| `h2.c`, `h2core.c` | The HTTP/2 client: the TLS part, and the protocol in plain C |
+| `kdata.c` | The Worker's text and the bridge's JSON as C structs. Plain C. A number further from 0 than 1,000,000 counts as missing |
+| `demo.c` | Made-up data for a build with no Worker. The place is not a real one |
+| `fridge.c` | Collects the motion sensor's readings, gives them to a detector and keeps what the Home card shows |
+| `door.c`, `door_nn.c`, `door_model.h` | The two detectors and the model's weights. Plain C |
+| `record.c`, `app_record.c` | The guided recording and its screen |
+| `sensors.c` | From 03-apps, plus the motion sensor's queue |
+| `icons.c` | The weather as small pictures, drawn with circles, lines and boxes, so they need no image files |
+| `gfx.c`, `ui_draw.c` | The canvas from 03-apps with smooth edges, and what every screen draws with |
+| `fonts/make_fonts.py`, `font_inter.h` | Inter as bitmaps with 16 levels of gray. The largest size, 96 px, has only the digits and the colon |
+| `sound.c`, `settings.c`, `app_status.c`, `status.c`, `power.c` | From 03-apps, with small changes |
 
-`gfx.c`, `ui.c` and the files in the last two rows started as copies from 03-apps, as in 04-talk. Three evos now carry them, so the next step for that code is a shared component.
+`gfx.c`, `ui.c` and the files in the last row started as copies from 03-apps, as in 04-talk. Three evos now carry them, so the next step for that code is a shared component.
 
 The screen is dark on purpose. It gives less light in a kitchen at night, and white digits on black are easy to read from the other side of the room.
-
-Inter's colon sits low, for text in lowercase. Between digits it looks wrong. So `make_fonts.py` moves it up to the middle of the digits, in the two sizes that show times.
 
 The timers count with the time since boot (`esp_timer`), not with the wall clock. The clock comes from the network a few seconds after boot, and it jumps then. A timer must not jump with it.
 
 ## Try next
 
-- Show the weather from AEMET on the rest screen, and its warnings.
+- Record real sessions on the fridge door and train the model with them.
 - Tune the proximity and light limits with the board on the fridge: `GET /kitchen` shows the readings.
-- Measure the current asleep with a USB power meter.
+- Measure the current asleep with a USB power meter, on battery.
+- Give the emulator's virtual BMI270 a queue, so the door detector runs there too.
 - Move `gfx.c` and `ui.c` into a shared component for 03-apps, 04-talk and this evo.
