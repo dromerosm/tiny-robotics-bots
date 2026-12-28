@@ -40,9 +40,11 @@ The talk's files are copies of 06-video's. A check in `scripts/test-host.sh` fai
 | --- | --- |
 | The mouth on the screen | Starts a talk. In a talk it ends it. While the talk connects it cancels it, after the first second |
 | The camera icon, under the mouth | In a talk: starts and stops the video |
-| The left eye | Opens the camera view, out of a talk |
-| A hand held in front | Opens and closes the status screen |
+| An eye, left or right | Opens the camera view, out of a talk |
+| Something right in front of the camera | Scared eyes, wide open with a small pupil. Held there for 3 s: opens the status screen, or closes it. X closes it too |
 | The head | Happy eyes (^ ^) for 1.5 s, and it wakes the robot. Nothing else |
+
+The proximity sensor is next to the camera, above the screen. In 20-sleep a hand held there for a second opened the status screen. Here a finger on its way to the mouth did the same, so the hand must now stay for 3 s.
 
 The head is only for stroking. We tried a double tap on the head to start a talk, and took it out. The sensor (Si12T) gives a level from 0 to 3 for three zones, not clean taps: a light tap is one zone at level 1 for 0.1 to 0.2 s, a zone can stay at level 1 after the hand has gone, and a slow press looks like a stroke. The first rule saw 4 double taps in about 20 tries.
 

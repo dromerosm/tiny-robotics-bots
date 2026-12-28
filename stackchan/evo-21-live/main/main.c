@@ -37,12 +37,14 @@
 //   GET  /track.csv             the record of finds and head moves (events.c)
 //   GET  /cam, POST /cam        camera test and registers (see cam_get)
 //
-// Tap the left eye: the camera on the screen, 320 x 240, with a box on each face the finder sees,
+// Tap an eye: the camera on the screen, 320 x 240, with a box on each face the finder sees,
 // green for the one the head follows, and the center of the frame. A tap closes it, and so does a
 // talk, because the finder's camera stops then.
 //
-// Hold a hand right in front of the camera (the proximity sensor) for 1 s: the status screen
-// (tr_screen). PREV and NEXT change the section. X closes it, and so does the hand again.
+// Something right in front of the camera (the proximity sensor): scared eyes, wide open with a
+// small pupil. Held there for 3 s: the status screen (tr_screen). PREV and NEXT change the
+// section. X closes it, and so does the hand again. A finger on its way to the mouth passes in
+// front of the sensor too, so a shorter time opened the status screen by mistake.
 //
 // Sleep: on battery, after 2 minutes with no face (and no touch or talk) the robot sleeps, as in
 // 20-sleep. A touch on the head wakes it, and so does a talk started from the page.
@@ -90,7 +92,7 @@ static const char *TAG = "main";
 #define CAM_PAUSED   TR_LCD_RGB(120, 50, 50) // dark red while it is asked for but paused (standby)
 #define BRIGHTNESS   20                      // screen backlight, in %
 #define HAPPY_US     (1500 * 1000)           // happy eyes after a touch on the head
-#define NEAR_HOLD_US (1000 * 1000)           // a hand this long in front: the status screen
+#define NEAR_HOLD_US (3000 * 1000)           // a hand this long in front: the status screen
 #define LED_STEP_US  (200 * 1000)            // one more LED each step while a talk connects
 #define ERROR_US     (8 * 1000000)           // an error stays on the screen this long
 #define CANCEL_US    (1000 * 1000)           // a tap on the mouth this soon: no Cancel
@@ -112,7 +114,8 @@ static volatile bool follow = true; // POST /face?follow=0 stops the finder
 typedef struct {
     int dx, dy; // the eyes and mouth look at the face the head follows
     bool closed;
-    bool happy; // after a touch on the head: eyes like ^ ^
+    bool happy;  // after a touch on the head: eyes like ^ ^
+    bool scared; // something right in front of the camera: wide open, with a small pupil
     uint16_t color;
     int mouth; // extra mouth height in pixels, while the robot speaks
 } face_t;
@@ -123,7 +126,13 @@ static uint16_t face_pixel(int x, int y, void *ctx)
     const face_t *f = ctx;
     for (int i = 0; i < 2; i++) {
         const int cx = (i ? 225 : 95) + f->dx, cy = 95 + f->dy;
-        if (f->closed) {
+        if (f->scared) {
+            // A ring, 5 pixels thick, bigger than the round eye, and a pupil in its middle.
+            const int d2 = (x - cx) * (x - cx) + (y - cy) * (y - cy);
+            if ((d2 <= 23 * 23 && d2 >= 18 * 18) || d2 <= 5 * 5) {
+                return f->color;
+            }
+        } else if (f->closed) {
             if (abs(x - cx) <= 18 && abs(y - cy) <= 3) {
                 return f->color;
             }
@@ -170,10 +179,10 @@ static uint16_t icon_pixel(int x, int y, void *ctx)
     return body && !lens ? c->color : BG;
 }
 
-// The left eye, with room for a finger.
-static bool on_left_eye(int x, int y)
+// An eye, the left or the right, with room for a finger.
+static bool on_eye(int x, int y)
 {
-    return x >= 40 && x < 160 && y >= 45 && y < 135;
+    return x >= 40 && x < 280 && y >= 45 && y < 135;
 }
 
 // The mouth, with some room around it for a finger.
@@ -350,7 +359,7 @@ static void face_task(void *arg)
                 next_update = now + 1000000;
             }
         }
-        if (open == VIEW_FACE && tap && on_left_eye(tap_x, tap_y) && !quiet) {
+        if (open == VIEW_FACE && tap && on_eye(tap_x, tap_y) && !quiet) {
             open = VIEW_TRACK;
         }
         if (open == VIEW_TRACK) { // from the tap, or from the page
@@ -378,7 +387,7 @@ static void face_task(void *arg)
             ESP_LOGI("face", "camera icon: video %s", live_camera_on() ? "off" : "on");
             live_camera(!live_camera_on());
         } else if (hand && open == VIEW_FACE) {
-            ESP_LOGI("face", "hand in front: status screen");
+            ESP_LOGI("face", "hand in front for 3 s: status screen");
             open = VIEW_STATUS;
             tr_status_open();
             next_update = now + 1000000;
@@ -420,9 +429,10 @@ static void face_task(void *arg)
         const face_t f = {
             .dx = (int)lroundf(eye_x),
             .dy = (int)lroundf(eye_y),
-            // Something right in front of the camera: the eyes close.
-            .closed = now < blink_end || near,
+            .closed = now < blink_end,
             .happy = now < happy_end,
+            .scared = near, // something right in front of the camera
+
             .color = live_standby()            ? STANDBY
                      : talk == LIVE_TALKING    ? LISTENING
                      : talk == LIVE_CONNECTING ? CONNECTING
@@ -453,18 +463,19 @@ static void face_task(void *arg)
             }
             const bool moved =
                 all || f.dx != drawn.dx || f.dy != drawn.dy || f.color != drawn.color;
-            const bool eyes = f.closed != drawn.closed || f.happy != drawn.happy;
+            const bool eyes =
+                f.closed != drawn.closed || f.happy != drawn.happy || f.scared != drawn.scared;
             const bool lips = f.mouth != drawn.mouth;
             if (moved || eyes || lips) {
                 // Only the rows that change: the mouth alone (while the robot speaks) is 37
-                // rows of the 170, the eyes alone (a blink) 40.
+                // rows of the 170, the eyes alone (a blink) 48.
                 int y0 = FACE_Y0, y1 = FACE_Y1;
                 if (!moved && !eyes) {
                     y0 = 160 + f.dy - 16;
                     y1 = 165 + f.dy + 16;
                 } else if (!moved && !lips) {
-                    y0 = 95 + f.dy - 20;
-                    y1 = 95 + f.dy + 20;
+                    y0 = 95 + f.dy - 24;
+                    y1 = 95 + f.dy + 24;
                 }
                 tr_lcd_render_rows(y0 < FACE_Y0 ? FACE_Y0 : y0, y1 > FACE_Y1 ? FACE_Y1 : y1,
                                    face_pixel, (void *)&f);
