@@ -66,10 +66,10 @@ The backlight was fixed at 20 %. Now it follows the light sensor next to the cam
 | --- | --- |
 | Under 0.5 lux: a dark room | 1 % |
 | A lit room | 20 % |
-| Over 8 lux | 50 % |
-| Over 30 lux | 100 % |
+| Over 15 lux | 50 % |
+| Over 60 lux | 100 % |
 
-The sensor sits behind the front cover and gets little light: 0.4 lux in a dark room, and 1.8 to 3.6 lux in the same room with the lamp on. So the levels are few and far apart. The reading is averaged over about 2 s, and the limit to go back is lower than the limit to go up (0.5 and 0.7 lux, 6 and 8, 22 and 30), so a reading at the edge does not make the screen flicker. A hand in front of the sensor shades it, so those readings do not count.
+The sensor sits behind the front cover and gets little light: 0.4 lux in a dark room, and 1.8 to 5.1 lux in the same room with the lamp on, with one reading of 8.7. So the levels are few and far apart. The reading is averaged over about 2 s, and the limit to go back is lower than the limit to go up (0.5 and 0.7 lux, 11 and 15, 45 and 60), so a reading at the edge does not make the screen flicker. A hand in front of the sensor shades it, so those readings do not count.
 
 The power chip gives the backlight nine steps, from 2.5 to 3.3 V. 1 % is the lowest step and 20 % is the next one.
 
@@ -195,6 +195,7 @@ Not checked yet:
 - **Following a face**, compared with 20-sleep. The room was dark and empty during the tests.
 - **Sleep on battery**, and the current asleep. Without the two Wi-Fi sleep options it should be near 28 mA, where 20-sleep has 15 mA.
 - **The screen coming back with a touch or a face.** Only requests from the page were tried.
+- **The backlight at 1 %, 50 % and 100 %.** On the robot we only saw 20 % in a lit room. The two upper limits are a guess: we have no reading in daylight.
 - **Numbers from the release build.** It runs on the robot, but every number here is from the debug build.
 - **A long talk with a person**, not a story asked by text.
 

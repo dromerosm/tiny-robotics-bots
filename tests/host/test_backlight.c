@@ -43,11 +43,12 @@ int main(void)
     assert(hold(0.0f, true, 30) == 20);
 
     // More light: one level at a time, up and down again.
-    assert(hold(12.0f, false, 30) == 50);
+    assert(hold(9.0f, false, 30) == 20); // a lit room at its brightest
+    assert(hold(20.0f, false, 30) == 50);
     assert(hold(100.0f, false, 30) == 100);
-    assert(hold(25.0f, false, 30) == 100); // above 22: it stays
-    assert(hold(12.0f, false, 30) == 50);
-    assert(hold(7.0f, false, 30) == 50); // above 6: it stays
+    assert(hold(50.0f, false, 30) == 100); // above 45: it stays
+    assert(hold(20.0f, false, 30) == 50);
+    assert(hold(12.0f, false, 30) == 50); // above 11: it stays
     assert(hold(2.0f, false, 30) == 20);
 
     // A fixed level wins, and 0 follows the light again.

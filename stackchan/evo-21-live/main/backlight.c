@@ -9,8 +9,8 @@
 // steps (DLDO1 from 2.5 to 3.3 V): 1 % is the lowest and 20 % the next one.
 static const int percent[LEVELS] = {1, 20, 50, 100};
 // The average, in lux, above which the level goes up, and below which it comes back down.
-static const float up[LEVELS - 1] = {0.7f, 8.0f, 30.0f};
-static const float down[LEVELS - 1] = {0.5f, 6.0f, 22.0f};
+static const float up[LEVELS - 1] = {0.7f, 15.0f, 60.0f};
+static const float down[LEVELS - 1] = {0.5f, 11.0f, 45.0f};
 
 static int level = 1; // a lit room
 static volatile float average = -1;

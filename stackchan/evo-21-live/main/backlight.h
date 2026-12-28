@@ -1,7 +1,7 @@
 // backlight: the screen's light follows the room's light.
 //
 // The light sensor (light.c) sits behind the front cover and gets little light: about 0.4 lux in
-// a dark room and 1 to 4 lux in a lit one. So there are only four levels, far apart, and the
+// a dark room and 2 to 9 lux in a lit one. So there are only four levels, far apart, and the
 // reading is averaged over a few seconds before it counts. A level changes when the average
 // crosses a limit, and the limit to go back is lower: a reading at the edge does not flicker.
 #pragma once
