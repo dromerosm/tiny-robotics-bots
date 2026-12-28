@@ -326,7 +326,9 @@ static void wake_up(const char *why)
 
 static void ui_task(void *arg)
 {
-    bool down = false, waking = false;
+    // skip: a touch that must do nothing, until the finger goes up. The touch
+    // that woke the screen, and one that was down when a screen took over.
+    bool down = false, skip = false;
     int x0 = 0, y0 = 0, x = 0, y = 0;
     touched_at = esp_timer_get_time();
     net_awake(true);
@@ -372,6 +374,7 @@ static void ui_task(void *arg)
                 wake_up("timer");
             }
             touched_at = t;
+            skip = now; // a finger that was down for another screen must not stop the alarm
         }
         // The fridge door, asleep or not. Opening it is somebody in the
         // kitchen: the screen comes on. Left open for a minute: a beep, and
@@ -391,6 +394,7 @@ static void ui_task(void *arg)
                 if (screen_on) {
                     open_app->enter();
                 }
+                skip = now; // nor switch a plug
             }
             if (!screen_on) {
                 wake_up("door");
@@ -412,7 +416,7 @@ static void ui_task(void *arg)
                                             : NULL;
             if (why) {
                 wake_up(why);
-                waking = now; // a waking touch does nothing else
+                skip = now; // a waking touch does nothing else
                 down = now;
             } else {
                 static int64_t power_at;
@@ -426,8 +430,8 @@ static void ui_task(void *arg)
             }
             continue;
         }
-        if (waking) { // the waking touch: wait for the finger to go up
-            waking = now;
+        if (skip) { // wait for the finger to go up
+            skip = now;
             down = now;
             vTaskDelay(pdMS_TO_TICKS(20));
             continue;
