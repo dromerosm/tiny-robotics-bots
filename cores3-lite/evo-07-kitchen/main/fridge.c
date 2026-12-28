@@ -27,6 +27,7 @@ static int day = -1, lost, same;
 static int16_t last_accel[3];
 // What the card shows, kept here so it survives a change of detector.
 static bool open_now, warned;
+static bool nn_upright; // what the model said last: on a door, at rest
 static int count, last_s, longest_s;
 static int64_t opened_ms;
 static int rate_n;
@@ -52,6 +53,7 @@ static void start(int64_t now)
     started = sensors_motion_start(gyro);
     door_init(&door);
     door_nn_init(&nn);
+    nn_upright = false;
     open_now = warned = false;
     drained_ms = sample_ms = rate_ms = now;
     rate_n = 0;
@@ -102,6 +104,15 @@ static door_event_t feed(const sensors_motion_t *m, int64_t ms)
         return note(e, ms);
     }
     const door_nn_event_t n = door_nn_feed(&nn, m->accel);
+    // Taken off the door or laid flat: no door to watch, as with the
+    // gyroscope. Only when it was upright before: the model also says "not
+    // upright" for its first 1.5 s and after lost readings, and an open door
+    // must outlive those.
+    const bool upright = door_nn_upright(&nn);
+    if (nn_upright && !upright) {
+        open_now = warned = false;
+    }
+    nn_upright = upright;
     door_event_t e = n == DOOR_NN_OPENING   ? DOOR_OPENED
                      : n == DOOR_NN_CLOSING ? DOOR_CLOSED
                                             : DOOR_NONE;
@@ -148,6 +159,7 @@ door_event_t fridge_tick(void)
         // Some readings are gone. The model needs them evenly spaced.
         lost++;
         door_nn_init(&nn);
+        nn_upright = false;
         sample_ms = now;
     }
     drained_ms = now;
