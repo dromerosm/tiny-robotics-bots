@@ -5,7 +5,7 @@
 // The row at the bottom starts a timer with one tap: three quick ones, and a
 // plus for the Timers app with the rest. The gear opens Status. Next to the
 // gear: the temperature outside and its sky, with a dot in the color of a
-// weather warning when one is in force.
+// weather warning when one is in force. A tap on them opens the Weather card.
 //
 // It is the first of the cards: a swipe goes to the weather, the bus and the
 // tram, the home and the photos (ui.c).
@@ -38,6 +38,7 @@ static const int quick[] = {3, 10, 18}; // minutes
 static status_t st;
 static int64_t st_at, tick_at;
 static char top_key[64], main_key[64]; // what is on the screen now
+static int wx_x;                       // where the weather starts on the top line, 0 with none
 
 static int btn_x(int i)
 {
@@ -109,6 +110,7 @@ static void draw_top(const struct tm *lt, int running)
     // With nothing wrong to say: the weather outside.
     int temp, warn;
     wx_icon_t icon;
+    wx_x = 0;
     if (!note[0] && net_weather_now(&temp, &icon, &warn)) {
         char text[12];
         snprintf(text, sizeof(text), "%d" GFX_DEG, temp);
@@ -118,6 +120,7 @@ static void draw_top(const struct tm *lt, int running)
         if (warn) {
             gfx_circle(tx - 36, 19, 4, warn >= 3 ? C_RED : warn == 2 ? C_ORANGE : C_AMBER);
         }
+        wx_x = tx - 44; // the dot, the sky and the number, with room for a finger
     }
     draw_gear();
 }
@@ -232,6 +235,11 @@ static void touch(ui_event_t e, int x, int y)
     if (x >= GEAR_X - 32 && y < TOP_H + 8) {
         sound_click();
         ui_open(&app_status);
+        return;
+    }
+    if (wx_x && x >= wx_x && y < TOP_H + 8) {
+        sound_click();
+        ui_open(&app_weather);
         return;
     }
     int slots[TIMERS_MAX];

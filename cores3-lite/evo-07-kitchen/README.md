@@ -16,7 +16,7 @@ The rest screen and four cards sit side by side. A swipe goes from one to the ne
 
 | Screen | What it does |
 | --- | --- |
-| **Rest** | The home screen. With no timer: the time in white digits 70 px high, the date, and the weather in short. With timers: their countdowns in amber, and the time moves to the top line. At the bottom, three quick timers (3, 10 and 18 minutes) and a plus for the Timers app. The gear at the top right opens Status |
+| **Rest** | The home screen. With no timer: the time in white digits 70 px high, the date, and the weather in short (a tap on it opens the Weather card). With timers: their countdowns in amber, and the time moves to the top line. At the bottom, three quick timers (3, 10 and 18 minutes) and a plus for the Timers app. The gear at the top right opens Status |
 | **Weather** | AEMET's forecast, in four pages. **Now:** the sky, the temperature, the weather station's last reading and a line when a warning is in force. **Hours:** the next hours, six at a time. **Days:** the week, with each day's range of temperatures as a bar. **Alerts:** AEMET's warnings. When AEMET did not answer, the card says that the warnings are not known. It never says "no warnings" without knowing |
 | **Bus and tram** | When the next ones leave from the stops near home, asked again every 30 seconds while the card is open. Three stops fit on a page; a tap shows the next page |
 | **Home** | The fridge door on top: closed or open and for how long, how many times it was opened today, and the longest time. Under it, one button for each plug. Blue is on. A tap switches it, and the dot turns amber until the bridge says it is done. A tap on the fridge panel opens **Teach the door** |

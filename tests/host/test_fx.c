@@ -127,11 +127,12 @@ static void test_slide(void)
 static void test_fade(void)
 {
     enum { N = 6 };
-    uint16_t *from = malloc(N * 2), *to = malloc(N * 2), *out = malloc(N * 2), *last = malloc(N * 2);
-    const uint16_t a[N] = {rgb(0, 0, 0),    rgb(31, 63, 31), rgb(31, 0, 0),
-                           rgb(0, 63, 0),   rgb(7, 40, 19),  rgb(12, 34, 5)};
-    const uint16_t b[N] = {rgb(31, 63, 31), rgb(0, 0, 0),    rgb(0, 0, 31),
-                           rgb(31, 0, 31),  rgb(7, 40, 19),  rgb(30, 2, 17)};
+    uint16_t *from = malloc(N * 2), *to = malloc(N * 2), *out = malloc(N * 2),
+             *last = malloc(N * 2);
+    const uint16_t a[N] = {rgb(0, 0, 0),  rgb(31, 63, 31), rgb(31, 0, 0),
+                           rgb(0, 63, 0), rgb(7, 40, 19),  rgb(12, 34, 5)};
+    const uint16_t b[N] = {rgb(31, 63, 31), rgb(0, 0, 0),   rgb(0, 0, 31),
+                           rgb(31, 0, 31),  rgb(7, 40, 19), rgb(30, 2, 17)};
     memcpy(from, a, sizeof(a));
     memcpy(to, b, sizeof(b));
     memcpy(last, a, sizeof(a));
