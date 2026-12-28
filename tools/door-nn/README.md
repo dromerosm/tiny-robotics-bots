@@ -18,7 +18,17 @@ Run these from the root of the repo. Keep your recordings in `tools/door-nn/data
 
 ### 1. Record
 
-The firmware does this part: see the evo's README. The screen tells you what to do ("open the door now"), and the board saves what it feels.
+The firmware does this part: see the evo's README. The screen tells you what to do ("open the door now"), and the board saves what it feels. When the session ends, the board sends the recording to the [kitchen Worker](../../workers/kitchen), which keeps it in a private bucket. So you can record several sessions in a row without the computer.
+
+Then bring them here:
+
+```bash
+uv run tools/door-nn/door_nn.py fetch --env path/to/kitchen.env --out tools/door-nn/data
+```
+
+The file in `--env` has two lines, `KITCHEN_URL=https://...` and `KITCHEN_TOKEN=...`: the same values as in the board's build. Without `--env`, the tool reads them from the environment. It only brings the recordings that are not in the folder yet, as `rec-<date>-<time>-<id>.kdr`, and it needs `curl` with HTTP/2. The token goes to curl on its standard input, not on the command line.
+
+A board with no Worker keeps the last recording in memory. Take it with `curl -H "X-Token: <token>" http://cores3-lite.local/record -o session-1.kdr`.
 
 Record six sessions or more if you can, on different days and with different people. Open the door slowly, fast, a little and all the way. Do the things that must not count too: knock, shut another door, take the board off.
 
@@ -33,7 +43,7 @@ It lists each prompt and the bursts of motion after it. It marks the moves that 
 ### 3. Train
 
 ```bash
-uv run tools/door-nn/door_nn.py train tools/door-nn/data/session-*.kdr --out tools/door-nn/data/model --install
+uv run tools/door-nn/door_nn.py train tools/door-nn/data/*.kdr --out tools/door-nn/data/model --install
 ```
 
 It trains six designs, chooses one, tests it and writes the two headers and a `report.json` in the `--out` folder. With `--install` it also copies the headers to their places:

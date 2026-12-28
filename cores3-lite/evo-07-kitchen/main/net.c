@@ -26,6 +26,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "h2.h"
+#include "record.h"
 #include "sdkconfig.h"
 #include "tr_ota.h"
 
@@ -313,7 +314,11 @@ static bool due(net_kind_t kind)
 // One GET to the Worker, over HTTP/2 on the kept connection. The body goes to
 // out (at most cap bytes). Returns the HTTP status, -1 with no answer, -2
 // when the body is longer than cap.
-static int worker_get(const char *path, char *out, int cap, int timeout_ms, int *len)
+// With a body, it is a POST of that body. A POST may be sent twice, when the
+// kept connection turns out to be closed: the only one there is, a recording,
+// goes to the same name both times.
+static int worker_ask(const char *path, const uint8_t *body, int body_len, char *out, int cap,
+                      int timeout_ms, int *len)
 {
     *len = 0;
     char host[64];
@@ -328,7 +333,10 @@ static int worker_get(const char *path, char *out, int cap, int timeout_ms, int 
             }
         }
         const int status =
-            h2_get(worker, path, "x-robot-token", CONFIG_KITCHEN_TOKEN, out, cap, timeout_ms, len);
+            body ? h2_post(worker, path, "x-robot-token", CONFIG_KITCHEN_TOKEN,
+                           "application/octet-stream", body, body_len, out, cap, timeout_ms, len)
+                 : h2_get(worker, path, "x-robot-token", CONFIG_KITCHEN_TOKEN, out, cap, timeout_ms,
+                          len);
         if (status != -1) {
             return status;
         }
@@ -340,6 +348,27 @@ static int worker_get(const char *path, char *out, int cap, int timeout_ms, int 
         ESP_LOGI(TAG, "the kept connection was closed: once more on a new one");
     }
     return -1;
+}
+
+static int worker_get(const char *path, char *out, int cap, int timeout_ms, int *len)
+{
+    return worker_ask(path, NULL, 0, out, cap, timeout_ms, len);
+}
+
+// A finished recording goes to the Worker's bucket (record.c says when).
+static void send_recording(void)
+{
+    const uint8_t *file;
+    int size, len = 0;
+    char id[17], path[40], answer[96];
+    if (!record_upload_take(&file, &size, id)) {
+        return;
+    }
+    snprintf(path, sizeof(path), "/recordings/%s", id);
+    const int64_t t0 = now_ms();
+    const int status = worker_ask(path, file, size, answer, sizeof(answer), 30000, &len);
+    ESP_LOGI(TAG, "recording, %d bytes: %d in %d ms", size, status, (int)(now_ms() - t0));
+    record_upload_done(status);
 }
 
 // One request to the bridge, over HTTP/1.1 on a new connection. The body
@@ -368,8 +397,7 @@ static int bridge_request(bool post, const char *url, char *out, int cap, int ti
     if (esp_http_client_open(h, 0) == ESP_OK && esp_http_client_fetch_headers(h) >= 0) {
         status = esp_http_client_get_status_code(h);
         int r;
-        while (n < cap && now_ms() < until &&
-               (r = esp_http_client_read(h, out + n, cap - n)) > 0) {
+        while (n < cap && now_ms() < until && (r = esp_http_client_read(h, out + n, cap - n)) > 0) {
             n += r;
         }
         bool whole = now_ms() < until && esp_http_client_is_complete_data_received(h);
@@ -615,6 +643,7 @@ static void net_task(void *arg)
             demo_photo_step();
         } else if (wifi && worker_set_up()) {
             fetch_photo();
+            send_recording();
         }
     }
 }

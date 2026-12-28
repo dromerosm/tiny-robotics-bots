@@ -75,7 +75,7 @@ Code that more than one evo needs lives in one place, outside the device folders
 | --- | --- | --- |
 | [workers/talk-key](workers/talk-key) | The bridge to GPT-Live. The OpenAI key stays in the Worker | StackChan 12–15, CoreS3 Lite 03 (Talk) |
 | [workers/rec](workers/rec) | Recordings in R2, in the EU, deleted after 30 days | StackChan 14–15 |
-| [workers/kitchen](workers/kitchen) | AEMET's weather and warnings, tram and bus times and photos from a private R2 bucket, as plain text for a small board | CoreS3 Lite 07 |
+| [workers/kitchen](workers/kitchen) | AEMET's weather and warnings, tram and bus times and photos from a private R2 bucket, as plain text for a small board. It also keeps the board's recordings in a second bucket | CoreS3 Lite 07 |
 | [tools/kitchen-photos](tools/kitchen-photos) | Gets photos ready for the board's screen (320 x 240, 16-bit colors) and uploads them, in Python | CoreS3 Lite 07 |
 | [tools/door-nn](tools/door-nn) | Trains the small neural network that knows when the fridge door moves, in Python | CoreS3 Lite 07 |
 | [tools/transcribe](tools/transcribe) | Speech to text and who spoke when on a Mac, in Python | Recordings from StackChan 14–15 |

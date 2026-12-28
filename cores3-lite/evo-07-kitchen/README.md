@@ -23,7 +23,7 @@ The rest screen and four cards sit side by side. A swipe goes from one to the ne
 | **Photos** | The pictures of a private bucket, one at a time, the whole screen. A tap on the right half shows the next one, on the left half the one before. Left alone, it moves on every 20 seconds |
 | **Timers** | Two pages; swipe to change. **Timer:** eight usual times as buttons (3, 5, 8, 10, 12, 18, 25 and 45 minutes), where one tap starts the timer, and a selector for any other time from 1 to 180 minutes. **Running:** the timers that count down, each with a red button that stops it |
 | **Alarm** | Opens by itself when a timer ends, also from sleep. Three beeps every 1.5 s for two minutes, or until you tap the screen |
-| **Teach the door** | A guided recording for the door model. The screen asks for one thing at a time ("Open the door", "Close it", "Knock"), with a beep, 31 times in a little under 4 minutes. The board keeps what the accelerometer felt. See [The door model](#the-door-model) |
+| **Teach the door** | A guided recording for the door model. The screen asks for one thing at a time ("Open the door", "Close it", "Knock"), with a beep, 31 times in a little under 4 minutes. The board keeps what the accelerometer felt and sends it to the Worker's private bucket. See [The door model](#the-door-model) |
 | **Status** | From [03-apps](../evo-03-apps), drawn again for the dark screen: the board's state, the sensors, brightness, volume, low power and the off button |
 
 Up to three timers run at the same time. With one timer, the rest screen shows it in large digits with a bar that empties. With two or three, it shows one row for each, and the one that ends first is at the top.
@@ -34,6 +34,7 @@ The alarm is never quieter than 70 %, whatever the volume setting. A timer that 
 
 ```
 AEMET, tram and bus pages, R2 bucket  ->  Worker workers/kitchen  ->  the board (HTTPS, HTTP/2)
+the board's recordings                ->  Worker workers/kitchen  ->  a second R2 bucket
 home bridge on the home network       ->  the board (plain HTTP)
 ```
 
@@ -54,7 +55,7 @@ A build without them shows made-up data (`demo.c`), in the same formats, so the 
 
 The Worker's zone challenges every HTTP/1.1 request that is not from a known bot, and ESP-IDF's `esp_http_client` only speaks HTTP/1.1. The first fix was the nghttp2 library. It worked, but it added 71.6 KB to the firmware for one GET at a time.
 
-So this evo has its own client: `h2core.c` (572 lines of plain C) and `h2.c` (the TLS part). It does only what a small GET client needs: one request at a time, no push, no priorities, and a header table of size 0, so it keeps nothing from one answer to the next. It allocates nothing. In the linker map the two files take about 3.4 KB.
+So this evo has its own client: `h2core.c` (plain C) and `h2.c` (the TLS part). It does only what a small client needs: a GET, or a POST with a body, one request at a time, no push, no priorities, and a header table of size 0, so it keeps nothing from one answer to the next. It allocates nothing.
 
 The connection stays open between requests, because a new TLS handshake takes this chip seconds. If the Worker has closed it meanwhile, the request is made once more on a new connection.
 
@@ -77,8 +78,10 @@ The model is trained with [tools/door-nn](../../tools/door-nn), from recordings 
 
 1. Put the board on the fridge door, open the Home card and tap the fridge panel. Or send `POST /record?start=1`.
 2. Do what the screen asks, once, after each beep. A higher beep means open, a lower one means close.
-3. Take the file: `curl -H "X-Token: <token>" http://cores3-lite.local/record -o session-1.kdr`. It stays in memory until the next recording or a restart.
-4. Train with the tool. Its README says how many recordings it wants.
+3. When the session ends, the board sends the recording to the Worker (`POST /recordings/<id>`), and the last page says "Saved in the cloud". If there is no answer it tries again every minute, up to 10 times. So you can record one session after another.
+4. On the computer, bring the recordings with `door_nn.py fetch` and train. The tool's README has the commands and says how many recordings it wants.
+
+The last recording also stays in the board's memory until the next one or a restart: `GET /record` gives it. A build with no Worker has only that way.
 
 The beep itself shakes the board. On a desk, a 990 Hz beep showed as a move of 0.05 g. So the beeps are lower now (440 to 660 Hz), and each request is written down 0.4 s after its beep began.
 
@@ -125,11 +128,12 @@ The touch chip's interrupt line was also tried as a wake source. It goes through
 
 - **Every endpoint of the board needs the update token**, also the ones that only read (`CONFIG_TR_OTA_PRIVATE_READS=y`). The state of the door says when somebody is at home.
 - **The Worker is asked over TLS**, and the board checks its certificate against one root (`certs/`), with the dates. The robot token only travels inside that connection.
+- **The recordings go to a private bucket**, one folder for each robot. The Worker only keeps a whole `.kdr` file of at most 5 minutes, and at most 200 for each robot. A recording has no names and no place, but it says when a fridge door moved in a session that somebody started.
 - **The plugs go over plain HTTP on the home network**, with the bridge's token in the request. Anybody who can listen on that network can read it. If your bridge has a token that can only switch plugs, give the board that one.
 - **A tap on a plug that could not be sent within 10 seconds is dropped.** A plug must not switch long after the tap.
 - **The update images are not signed.** Whoever has the update token can flash the board, and the token crosses the home network in clear text when it is used.
 
-The parsers are tested for this. `h2core.c` and `kdata.c` have host tests that run with the address and undefined-behaviour sanitizers, and `h2core.c` is also fuzzed with libFuzzer (`scripts/fuzz.sh`, also in CI). A longer run on 2026-12-28 gave it 25 million inputs in 7 minutes with no crash and no sanitizer report, at 96.7 % line coverage.
+The parsers are tested for this. `h2core.c` and `kdata.c` have host tests that run with the address and undefined-behaviour sanitizers, and `h2core.c` is also fuzzed with libFuzzer (`scripts/fuzz.sh`, also in CI). The fuzzer drives both a GET and a POST, counts the two send windows on its own and checks every body byte. A longer run on 2026-12-28 gave it 23.5 million inputs in 7 minutes with no crash and no sanitizer report, at 97.0 % line coverage.
 
 ## What you learn
 
@@ -147,7 +151,7 @@ The parsers are tested for this. `h2core.c` and `kdata.c` have host tests that r
 WIFI_ENV=path/to/wifi.env scripts/build.sh cores3-lite/evo-07-kitchen
 ```
 
-Output: `out/cores3-lite-evo-07-kitchen-esp32s3.bin` (merged image) and `cores3-lite/evo-07-kitchen/build/kitchen.bin` (app image for updates over Wi-Fi). With the four kitchen settings in the file, the app image is 1,339,280 bytes.
+Output: `out/cores3-lite-evo-07-kitchen-esp32s3.bin` (merged image) and `cores3-lite/evo-07-kitchen/build/kitchen.bin` (app image for updates over Wi-Fi). With the four kitchen settings in the file, the app image is 1,341,840 bytes.
 
 ## Run it
 
@@ -169,7 +173,7 @@ Every endpoint needs the header `X-Token`:
 
 | Endpoint | |
 | --- | --- |
-| `GET /kitchen` | Awake or asleep and what woke it, the light and the proximity reading, the timers, each kind of data (its age, failed or not), the door (`by` gyro or model, `hz`, `lost`, `same`, `score`) and the power (`battery`, `wifi`, `wifi_off_s`) |
+| `GET /kitchen` | Awake or asleep and what woke it, the light and the proximity reading, the timers, each kind of data (its age, failed or not), the door (`by` gyro or model, `hz`, `lost`, `same`, `score`), the power (`battery`, `wifi`, `wifi_off_s`) and the last recording (`samples`, and `upload`: none, waiting, sending, saved or failed) |
 | `POST /kitchen?sleep=1`, `?wake=1` | Sleep now, or wake now |
 | `POST /kitchen?after=N` | Seconds with no touch before it sleeps (10 to 86400), until a restart |
 | `POST /kitchen?prox=N` | How far above its rest value the proximity reading must go to wake the board (5 to 2000), until a restart |
@@ -240,7 +244,15 @@ After it, `GET /kitchen` showed the 59 seconds without Wi-Fi and a rate of 49.4 
 "power":{"battery":false,"wifi":true,"wifi_off_s":59}
 ```
 
-A recording on a desk, the same day: 219 s, 10,949 readings (50.0 a second), 31 requests and the end mark. `tools/door-nn` opened the file.
+A whole recording on a desk, the same day: 219 s, 10,966 readings (50.1 a second), 31 requests and the end mark. The file is 66,068 bytes, a little more than HTTP/2's first send window, and it was at the Worker 0.8 s after the session ended:
+
+```
+I (328839) record: recorded 10966 readings, 32 requests
+I (329759) net: recording, 66068 bytes: 200 in 779 ms
+I (329759) record: recording d018752cdb1a90b3 is at the Worker
+```
+
+Then `door_nn.py fetch` brought it to the computer, and it was the same, byte for byte, as what `GET /record` gave.
 
 The first request for the weather takes about 6 seconds: the TLS handshake, and the Worker asks AEMET. The next ones use the open connection (0.3 to 0.9 s).
 
@@ -250,6 +262,7 @@ The first request for the weather takes about 6 seconds: the TLS handshake, and 
 - That the alarm and the door beep are heard.
 - A real finger on each button, and the wake by a hand, by the light and by a move.
 - A whole day on battery. The battery tests here were forced with the cable in.
+- A recording that cannot be sent: the tries every minute and the "Not saved" line were not seen on the board.
 - The current asleep. It is not measured.
 
 ## How it works
@@ -265,7 +278,7 @@ The first request for the weather takes about 6 seconds: the TLS handshake, and 
 | `demo.c` | Made-up data for a build with no Worker. The place is not a real one |
 | `fridge.c` | Collects the motion sensor's readings, gives them to a detector and keeps what the Home card shows |
 | `door.c`, `door_nn.c`, `door_model.h` | The two detectors and the model's weights. Plain C |
-| `record.c`, `app_record.c` | The guided recording and its screen |
+| `record.c`, `app_record.c` | The guided recording, its way to the Worker, and its screen |
 | `sensors.c` | From 03-apps, plus the motion sensor's queue |
 | `icons.c` | The weather as small pictures, drawn with circles, lines and boxes, so they need no image files |
 | `gfx.c`, `ui_draw.c` | The canvas from 03-apps with smooth edges, and what every screen draws with |

@@ -11,6 +11,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+import cloud
 import detector as det
 import door_nn as dn
 import kdr
@@ -244,3 +245,38 @@ def test_commands_end_to_end(tmp_path, capsys):
     assert dn.main(["inspect", files[0]]) == 0
     assert "moves are clear" in capsys.readouterr().out
     assert dn.main(["inspect", str(out / "door_model.h")]) == 1
+
+
+def test_cloud_list_is_read_strictly():
+    text = ("kitchen 1 recordings\n"
+            "r 0123456789abcdef 632 2026-12-28T10:01:00Z\n"
+            "r 00000000000000aa 324 2026-12-28T10:02:07Z\n"
+            "end\n")
+    got = cloud.parse_list(text)
+    assert [(r.id, r.size, r.name) for r in got] == [
+        ("0123456789abcdef", 632, "rec-20261228-100100-01234567.kdr"),
+        ("00000000000000aa", 324, "rec-20261228-100207-00000000.kdr")]
+    assert cloud.parse_list("kitchen 1 recordings\nend\n") == []
+    for bad in ["", "kitchen 1 photos\nend\n", "kitchen 1 recordings\n",
+                text.replace("0123456789abcdef", "../../etc/passwd"),
+                text.replace("0123456789abcdef", "0123456789ABCDEF"),
+                text.replace(" 632 ", " 632 x "),
+                text.replace("2026-12-28T10:01:00Z", "2026-12-28T10:01:00Z/../x"),
+                text.replace("end\n", "end\nmore\n")]:
+        with pytest.raises(ValueError):
+            cloud.parse_list(bad)
+
+
+def test_cloud_settings(tmp_path, monkeypatch):
+    monkeypatch.delenv("KITCHEN_URL", raising=False)
+    monkeypatch.delenv("KITCHEN_TOKEN", raising=False)
+    env = tmp_path / "kitchen.env"
+    env.write_text("# the board\nKITCHEN_URL=https://kitchen.example.com/\nKITCHEN_TOKEN='abcdef0123456789'\n")
+    assert cloud.settings(env) == ("https://kitchen.example.com", "abcdef0123456789")
+    for bad in ["KITCHEN_URL=http://kitchen.example.com\nKITCHEN_TOKEN=abcdef0123456789\n",
+                "KITCHEN_URL=https://kitchen.example.com/x\nKITCHEN_TOKEN=abcdef0123456789\n",
+                "KITCHEN_URL=https://kitchen.example.com\n",
+                'KITCHEN_URL=https://kitchen.example.com\nKITCHEN_TOKEN=abc"\nurl = "http://x\n']:
+        env.write_text(bad)
+        with pytest.raises(ValueError):
+            cloud.settings(env)

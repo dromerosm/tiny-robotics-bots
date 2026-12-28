@@ -16,6 +16,7 @@ static int page;
 static bool start_now; // asked over the network: no first page
 static record_state_t st;
 static int drawn_left = -1;
+static record_upload_t drawn_upload;
 static int64_t tick_at;
 
 void app_record_now(void)
@@ -36,6 +37,10 @@ static void draw_first(void)
     gfx_text_center(GFX_W / 2, 66, 2, C_INK2, -1, "Put me on the fridge door.");
     gfx_text_center(GFX_W / 2, 92, 2, C_INK2, -1, "Then do what I ask, once,");
     gfx_text_center(GFX_W / 2, 118, 2, C_INK2, -1, "after each beep. 4 minutes.");
+    if (st.upload == REC_UP_WAITING || st.upload == REC_UP_SENDING || st.upload == REC_UP_FAILED) {
+        // A new recording takes the place of the last one.
+        gfx_text_center(GFX_W / 2, 144, 1, C_AMBER, -1, "The last recording is not saved yet");
+    }
     ui_button(20, 168, 132, 52, "Start", false);
     ui_pill(168, 168, 132, 52, C_BAND);
     gfx_text_center(234, 186, 2, C_INK, -1, "Cancel");
@@ -70,6 +75,33 @@ static void draw_running(void)
     draw_left();
 }
 
+// The line that says where the recording is. It changes while the page shows.
+static void draw_upload(void)
+{
+    char text[40];
+    gfx_rect(0, 100, GFX_W, 56, C_BG);
+    switch (st.upload) {
+        case REC_UP_WAITING:
+        case REC_UP_SENDING:
+            gfx_text_center(GFX_W / 2, 104, 2, C_INK2, -1,
+                            st.why[0] ? "Not sent yet. Trying again." : "Sending it...");
+            break;
+        case REC_UP_SAVED:
+            gfx_text_center(GFX_W / 2, 104, 2, C_GREEN, -1, "Saved in the cloud");
+            break;
+        case REC_UP_FAILED:
+            snprintf(text, sizeof(text), "Not saved: %s", st.why);
+            gfx_text_center(GFX_W / 2, 104, 2, C_AMBER, -1, text);
+            gfx_text_center(GFX_W / 2, 130, 2, C_INK2, -1, "It stays here until a restart.");
+            break;
+        default: // a build with no Worker
+            gfx_text_center(GFX_W / 2, 104, 2, C_INK2, -1, "It stays here until a restart.");
+            gfx_text_center(GFX_W / 2, 130, 2, C_INK2, -1, "Take it with GET /record.");
+    }
+    gfx_flush(100, 56);
+    drawn_upload = st.upload;
+}
+
 static void draw_done(void)
 {
     char text[40];
@@ -78,15 +110,17 @@ static void draw_done(void)
         gfx_text_center(GFX_W / 2, 20, 4, C_AMBER, -1, "Nothing");
         gfx_text_center(GFX_W / 2, 74, 2, C_INK, -1, "The motion sensor");
         gfx_text_center(GFX_W / 2, 104, 2, C_INK, -1, "gave no readings.");
+        drawn_upload = st.upload;
     } else {
         gfx_text_center(GFX_W / 2, 20, 4, C_GREEN, -1, "Done");
         snprintf(text, sizeof(text), "%d s recorded", st.samples / 50);
         gfx_text_center(GFX_W / 2, 74, 2, C_INK, -1, text);
-        gfx_text_center(GFX_W / 2, 104, 2, C_INK2, -1, "It stays here until a restart.");
-        gfx_text_center(GFX_W / 2, 130, 2, C_INK2, -1, "Take it with GET /record.");
     }
     ui_button(94, 168, 132, 52, "OK", false);
     gfx_flush_all();
+    if (st.samples >= 50) {
+        draw_upload();
+    }
 }
 
 static void beep(int kind)
@@ -128,10 +162,17 @@ static void enter(void)
 static void tick(void)
 {
     const int64_t now = esp_timer_get_time();
-    if (page != RUNNING || now - tick_at < 100000) {
+    if (page == FIRST || now - tick_at < 100000) {
         return;
     }
     tick_at = now;
+    if (page == DONE) { // the recording is on its way to the Worker
+        record_get(&st);
+        if (st.samples >= 50 && st.upload != drawn_upload) {
+            draw_upload();
+        }
+        return;
+    }
     const bool changed = record_tick(&st);
     if (!st.on) {
         page = DONE;
@@ -172,9 +213,5 @@ static void leave(void)
     ui_keep_awake(false);
 }
 
-const app_t app_record = {.name = "record",
-                          .full = true,
-                          .enter = enter,
-                          .tick = tick,
-                          .touch = touch,
-                          .leave = leave};
+const app_t app_record = {
+    .name = "record", .full = true, .enter = enter, .tick = tick, .touch = touch, .leave = leave};

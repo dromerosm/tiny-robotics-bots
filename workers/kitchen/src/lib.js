@@ -541,6 +541,67 @@ export function isPhoto(object) {
 }
 
 // ---------------------------------------------------------------------------
+// Recordings: what the board's accelerometer felt in a guided session, as a
+// .kdr file (tools/door-nn has the format). The board sends one after each
+// session; the training tool takes them from here.
+export const MAX_RECORDINGS = 200; // for each robot
+export const REC_RATE = 50; // readings a second
+export const REC_MAX_SAMPLES = REC_RATE * 300; // 5 minutes
+export const REC_MAX_EVENTS = 64;
+export const REC_MAX_BYTES = 16 + REC_MAX_SAMPLES * 6 + REC_MAX_EVENTS * 8;
+
+// The board makes up the id: 16 hex digits. Sending one again gives the same
+// object, so a retry never makes a second copy.
+export function isRecordingId(id) {
+  return /^[0-9a-f]{16}$/.test(id);
+}
+
+export const recordingKey = (robot, id) => `${robot}/${id}.kdr`;
+
+// What is wrong with these bytes as a .kdr file, or null. Only whole files
+// of the size their header says are kept.
+export function recordingProblem(bytes) {
+  if (bytes.byteLength < 16) {
+    return "too short";
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (view.getUint32(0) !== 0x4b445231) {
+    return "not a KDR1 file"; // "KDR1"
+  }
+  const rate = view.getUint16(4, true);
+  const events = view.getUint16(6, true);
+  const samples = view.getUint32(8, true);
+  if (rate !== REC_RATE) {
+    return "wrong rate";
+  }
+  if (samples < REC_RATE || samples > REC_MAX_SAMPLES) {
+    return "wrong number of readings";
+  }
+  if (events < 1 || events > REC_MAX_EVENTS) {
+    return "wrong number of requests";
+  }
+  if (bytes.byteLength !== 16 + samples * 6 + events * 8) {
+    return "wrong size";
+  }
+  return null;
+}
+
+// The oldest first. R2 gives the time each object came in.
+export function recordingsText(objects) {
+  const rows = objects
+    .filter((o) => o.key.endsWith(".kdr"))
+    .map((o) => ({ id: o.key.slice(o.key.indexOf("/") + 1, -4), size: o.size, at: new Date(o.uploaded) }))
+    .filter((r) => isRecordingId(r.id) && !Number.isNaN(r.at.getTime()))
+    .sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1));
+  return body(
+    "recordings",
+    rows.map((r) => `r ${r.id} ${r.size} ${r.at.toISOString().slice(0, 19)}Z`),
+  );
+}
+
+export const recordingSavedText = (id, size) => body("recording", [`saved ${id} ${size}`]);
+
+// ---------------------------------------------------------------------------
 // CONFIG (a secret): the place and the stops, as JSON. The ids go into URLs,
 // so their shape is checked. Each part is null when it is missing or wrong.
 export function readConfig(env) {

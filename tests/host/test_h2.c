@@ -33,9 +33,25 @@ static struct {
     int64_t clock;
     int step; // ms that each read takes
     long reads;
-    bool deaf;           // writes fail
-    uint8_t sent[70000]; // what the client wrote
+    bool deaf;            // writes fail
+    uint8_t sent[200000]; // what the client wrote
     int n_sent, biggest;
+    // For the bodies it receives.
+    struct {
+        int after, at;
+    } gate[80]; // see gate()
+    int gates;
+    bool slow, held;     // slow: every second look without a wait finds nothing
+    int write_ms;        // ms that each write takes
+    int deaf_after;      // not 0: from this many bytes on, writes fail
+    const uint8_t *body; // what must come
+    unsigned stream;     // of the last request
+    int parsed;          // how much of sent was looked at
+    int got, parts, longest;
+    bool ended, reset;
+    // The windows, counted here a second time, from what the client has read.
+    int counted;
+    int64_t first, conn, win;
 } f;
 
 static const char *seed_dir;
@@ -49,6 +65,12 @@ static int fake_read(void *io, uint8_t *buf, int max, int timeout_ms)
         exit(1);
     }
     f.clock += f.step;
+    if (timeout_ms == 0 && f.slow) {
+        f.held = !f.held;
+        if (f.held) {
+            return 0;
+        }
+    }
     if (max <= 0 || timeout_ms < 0) {
         printf("FAIL: a read of %d bytes in %d ms\n", max, timeout_ms);
         exit(1);
@@ -68,10 +90,97 @@ static int fake_read(void *io, uint8_t *buf, int max, int timeout_ms)
     return n;
 }
 
+static unsigned be32(const uint8_t *p)
+{
+    return (unsigned)p[0] << 24 | (unsigned)p[1] << 16 | (unsigned)p[2] << 8 | p[3];
+}
+
+// Counts the windows, up to the last whole frame that the client has read.
+static void count_windows(void)
+{
+    while (f.counted + 9 <= f.at) {
+        const uint8_t *p = f.in + f.counted;
+        const int n = p[0] << 16 | p[1] << 8 | p[2];
+        if (n > f.at - f.counted - 9) {
+            break;
+        }
+        if (p[3] == SETTINGS && !(p[4] & 1)) {
+            for (int i = 0; i + 6 <= n; i += 6) {
+                if (p[9 + i] == 0 && p[10 + i] == 4) {
+                    f.win += (int64_t)be32(p + 11 + i) - f.first;
+                    f.first = be32(p + 11 + i);
+                }
+            }
+        } else if (p[3] == WINDOW && n == 4) {
+            const unsigned stream = be32(p + 5) & 0x7fffffff;
+            if (stream == 0) {
+                f.conn += be32(p + 9) & 0x7fffffff;
+            } else if (stream == f.stream) {
+                f.win += be32(p + 9) & 0x7fffffff;
+            }
+        }
+        f.counted += 9 + n;
+    }
+}
+
+// Looks at each whole frame that the client wrote.
+static void look(void)
+{
+    if (f.parsed == 0) {
+        f.parsed = 24;
+        f.first = f.conn = 65535;
+    }
+    count_windows();
+    bool more = false;
+    while (f.parsed + 9 <= f.n_sent) {
+        const uint8_t *p = f.sent + f.parsed;
+        const int n = p[0] << 16 | p[1] << 8 | p[2];
+        if (n > f.n_sent - f.parsed - 9) {
+            break;
+        }
+        f.parsed += 9 + n;
+        more = more || p[3] == HEADERS || p[3] == DATA;
+        const unsigned stream = be32(p + 5);
+        if (stream && stream == f.stream) {
+            CHECK(p[3] != HEADERS && !f.reset); // nothing follows a RST_STREAM
+            CHECK(!f.ended || p[3] == WINDOW || p[3] == RST);
+        }
+        if (p[3] == HEADERS) {
+            CHECK(stream % 2 && (f.stream == 0 || stream == f.stream + 2));
+            f.stream = stream;
+            f.win = f.first;
+            f.got = f.parts = f.longest = 0;
+            f.ended = p[4] & 1;
+            f.reset = false;
+        } else if (p[3] == RST) {
+            f.reset = true;
+        } else if (p[3] == DATA) {
+            CHECK(stream == f.stream && n > 0 && n <= 16384 && !(p[4] & ~1));
+            CHECK(f.body && !memcmp(p + 9, f.body + f.got, (size_t)n));
+            f.conn -= n;
+            f.win -= n;
+            CHECK(f.conn >= 0 && f.win >= 0);
+            f.got += n;
+            f.parts++;
+            f.longest = n > f.longest ? n : f.longest;
+            f.ended = p[4] & 1;
+        }
+    }
+    if (more) { // of the request: the server may have more to say
+        int i = 0;
+        while (i < f.gates && f.gate[i].after <= f.got) {
+            i++;
+        }
+        const int open = i < f.gates ? f.gate[i].at : f.n;
+        f.open = open > f.open ? open : f.open;
+    }
+}
+
 static int fake_write(void *io, const uint8_t *buf, int n)
 {
     (void)io;
-    if (f.deaf) {
+    f.clock += f.write_ms;
+    if (f.deaf || (f.deaf_after && f.n_sent + n > f.deaf_after)) {
         return -1;
     }
     if (f.n_sent + n > (int)sizeof(f.sent)) {
@@ -81,9 +190,7 @@ static int fake_write(void *io, const uint8_t *buf, int n)
     memcpy(f.sent + f.n_sent, buf, (size_t)n);
     f.n_sent += n;
     f.biggest = n > f.biggest ? n : f.biggest;
-    if (n > 9 && buf[0] != 'P' && buf[3] == HEADERS) {
-        f.open = f.n;
-    }
+    look();
     return 0;
 }
 
@@ -133,8 +240,21 @@ static void frame(int type, int flags, unsigned stream, const void *p, int n)
 }
 #define FRAME(type, flags, stream, s) frame(type, flags, stream, s, (int)sizeof(s) - 1)
 
-// The script as a fuzzer input: see fuzz_h2.c for the first two bytes.
-static void seed(int cap)
+// What the script says from here on, the server says only when it has got
+// `after` bytes of the body.
+static void gate(int after)
+{
+    if (f.gates == (int)(sizeof(f.gate) / sizeof(f.gate[0]))) {
+        printf("FAIL: too many gates\n");
+        exit(1);
+    }
+    f.gate[f.gates].after = after;
+    f.gate[f.gates++].at = f.n;
+}
+
+// The script as a fuzzer input: see fuzz_h2.c for the first two bytes. n is
+// the length of the body, -1 for a GET.
+static void seed(int cap, int n)
 {
     if (!seed_dir || f.n > 2046) {
         return;
@@ -151,8 +271,13 @@ static void seed(int cap)
         printf("FAIL: cannot write %s\n", name);
         exit(1);
     }
-    fputc((f.open ? 2 : 3) | 7 << 2, o);
-    fputc(k, o);
+    if (n < 0) {
+        fputc((f.open ? 2 : 3) | 7 << 2, o);
+        fputc(k, o);
+    } else {
+        fputc((f.open ? 2 : 3) | 7 << 2 | 0x40, o);
+        fputc(k | 0x10 | (n == 0 ? 0 : n <= 300 ? 1 : n <= 9000 ? 2 : 3) << 6, o);
+    }
     fwrite(f.in, 1, (size_t)f.n, o);
     fclose(o);
 }
@@ -162,11 +287,31 @@ static int len;
 
 static int get(int cap)
 {
-    seed(cap);
+    seed(cap, -1);
     free(out);
     out = malloc(cap ? (size_t)cap : 1);
     len = -99;
     return h2core_get(core, "/p", "x-t", "s", out, cap, 5000, &len);
+}
+
+static uint8_t big[H2CORE_BODY_MAX]; // a body to send
+
+// The body is on the heap too, and exactly as long as it says.
+static int post(int n, int cap)
+{
+    seed(cap, n);
+    uint8_t *body = malloc(n ? (size_t)n : 1);
+    memcpy(body, big, (size_t)n);
+    free(out);
+    out = malloc(cap ? (size_t)cap : 1);
+    len = -99;
+    f.body = body;
+    const int r =
+        h2core_post(core, "/p", "x-t", "s", "t/x", n ? body : NULL, n, out, cap, 5000, &len);
+    f.body = NULL;
+    f.gates = 0;
+    free(body);
+    return r;
 }
 
 static bool body_is(const char *s)
@@ -191,11 +336,6 @@ static int count(int type)
     }
     CHECK(at == f.n_sent); // whole frames, nothing between them
     return n;
-}
-
-static unsigned be32(const uint8_t *p)
-{
-    return (unsigned)p[0] << 24 | (unsigned)p[1] << 16 | (unsigned)p[2] << 8 | p[3];
 }
 
 // ---- the tests ----
@@ -803,6 +943,496 @@ static void test_reuse(void)
     CHECK(get(9) == 200 && get(9) == -1);
 }
 
+static void window(unsigned stream, unsigned step)
+{
+    const uint8_t p[4] = {(uint8_t)(step >> 24), (uint8_t)(step >> 16), (uint8_t)(step >> 8),
+                          (uint8_t)step};
+    frame(WINDOW, 0, stream, p, 4);
+}
+
+static void setting(int id, unsigned v)
+{
+    const uint8_t p[6] = {
+        0, (uint8_t)id, (uint8_t)(v >> 24), (uint8_t)(v >> 16), (uint8_t)(v >> 8), (uint8_t)v};
+    frame(SETTINGS, 0, 0, p, 6);
+}
+#define FIRST_WINDOW(v) setting(4, v)
+
+static void test_post_bytes(void)
+{
+    begin();
+    gate(3);
+    FRAME(HEADERS, 5, 1, "\x88");
+    memcpy(big, "abc", 3);
+    CHECK(post(3, 9) == 200 && len == 0 && !core->dead);
+    static const uint8_t request[] = "\x00\x00\x36\x01\x04\x00\x00\x00\x01"
+                                     "\x20\x83\x87"
+                                     "\x01\x09h.example"
+                                     "\x04\x02/p"
+                                     "\x0f\x2b\x10kitchen-magnet/1"
+                                     "\x0f\x10\x03t/x"
+                                     "\x0f\x0d\x01"
+                                     "3"
+                                     "\x10\x03x-t\x01s"
+                                     "\x00\x00\x03\x00\x01\x00\x00\x00\x01"
+                                     "abc";
+    CHECK(f.n_sent == HELLO + (int)sizeof(request) - 1);
+    CHECK(!memcmp(f.sent + HELLO, request, sizeof(request) - 1));
+
+    // No body: the HEADERS frame is the end.
+    begin();
+    FRAME(HEADERS, 5, 1, "\x88");
+    CHECK(post(0, 9) == 200 && !core->dead && f.ended && !f.reset);
+    CHECK(count(HEADERS) == 1 && last[4] == 5 && count(DATA) == 0 && count(RST) == 0);
+    CHECK(!memcmp(last ? last : f.sent + HELLO + 9 + 37 + 6, "\x0f\x0d\x01\x30", 4));
+
+    for (int i = 0; i < (int)sizeof(big); i++) {
+        big[i] = (uint8_t)(i * 31 + i / 253);
+    }
+}
+
+static void test_post_sizes(void)
+{
+    static const int sizes[] = {1,     300,   4095,  4096,  4097,  16383,
+                                16384, 16385, 65535, 65536, 65537, 91000};
+    for (int i = 0; i < 12; i++) {
+        const int n = sizes[i];
+        for (int slow = 0; slow < 2; slow++) {
+            begin();
+            f.slow = slow;
+            for (int at = 32768; at < n; at += 32768) {
+                gate(at);
+                window(0, 32768);
+                window(1, 32768);
+            }
+            gate(n);
+            FRAME(HEADERS, 4, 1, "\x88");
+            FRAME(DATA, 1, 1, "saved");
+            CHECK(post(n, 9) == 200 && body_is("saved") && !core->dead);
+            CHECK(f.got == n && f.ended && !f.reset);
+            CHECK(f.longest == (n < 4096 ? n : 4096) && f.parts == (n + 4095) / 4096);
+            // Its length, in digits, after the type.
+            char digits[12];
+            const int k = snprintf(digits, sizeof(digits), "%d", n);
+            CHECK(count(HEADERS) == 1 && last[4] == 4);
+            const uint8_t *p = f.sent + HELLO + 9 + 37 + 6;
+            CHECK(p[0] == 0x0f && p[1] == 0x0d && p[2] == k && !memcmp(p + 3, digits, (size_t)k));
+        }
+    }
+}
+
+static void test_post_windows(void)
+{
+    // Shut for ever: exactly what the window lets, then silence to the end.
+    begin();
+    f.stall = true;
+    window(1, 1000000); // only the connection's is too small
+    CHECK(post(91000, 9) == -1 && f.got == 65535 && !f.ended && f.clock == 6000 && core->dead);
+    begin();
+    f.stall = true;
+    window(0, 1000000); // only the stream's
+    CHECK(post(91000, 9) == -1 && f.got == 65535 && !f.ended && f.clock == 6000 && core->dead);
+
+    // It opens little by little, and the whole body goes.
+    for (int k = 0; k < 2; k++) {
+        begin();
+        window(k ? 0 : 1, 1000000);
+        gate(65535);
+        window(k ? 1 : 0, 1);
+        gate(65536);
+        window(k ? 1 : 0, 0x80000000u | 5000); // the first bit does not count
+        gate(65536 + 5000);
+        window(k ? 1 : 0, 91000);
+        gate(91000);
+        FRAME(HEADERS, 5, 1, "\x88");
+        CHECK(post(91000, 9) == 200 && f.got == 91000 && f.ended && !core->dead);
+    }
+
+    // A small first window, said before the request or just after it.
+    for (int k = 0; k < 2; k++) {
+        begin();
+        FIRST_WINDOW(100);
+        f.open = k ? f.n : 0;
+        for (int at = 100; at < 1000; at += 100) {
+            gate(at);
+            window(1, 100);
+        }
+        gate(1000);
+        FRAME(HEADERS, 5, 1, "\x88");
+        CHECK(post(1000, 9) == 200 && f.got == 1000 && f.parts == 10 && f.longest == 100);
+        // The next stream starts with 100 again, and not with what was left.
+        gate(100);
+        window(3, 50);
+        gate(150);
+        FRAME(HEADERS, 5, 3, "\x88");
+        CHECK(post(150, 9) == 200 && f.got == 150 && f.parts == 2);
+    }
+    begin();
+    f.stall = true;
+    FIRST_WINDOW(0);
+    CHECK(post(10, 9) == -1 && f.got == 0 && count(DATA) == 0 && f.clock == 6000);
+    // Only the last of two in one frame stays.
+    begin();
+    f.stall = true;
+    FRAME(SETTINGS, 0, 0, "\0\4\0\0\0\x09\0\5\0\0\x40\0\0\4\0\0\0\x07");
+    CHECK(post(10, 9) == -1 && f.got == 7);
+    // Said during a GET, it holds for the POST after it.
+    begin();
+    f.stall = true;
+    FIRST_WINDOW(7);
+    FRAME(HEADERS, 5, 1, "\x88");
+    CHECK(get(9) == 200 && post(10, 9) == -1 && f.got == 7);
+
+    // It shrinks in the middle: 57,343 left becomes -8,092, then -92.
+    for (int k = 0; k < 2; k++) {
+        begin();
+        f.stall = true;
+        gate(8192);
+        FIRST_WINDOW(100);
+        window(1, 8000);
+        if (k) {
+            window(1, 192); // 100
+            gate(8292);
+            FIRST_WINDOW(50); // -50
+            FIRST_WINDOW(150);
+            gate(8342);
+            FIRST_WINDOW(65535);
+            gate(20000);
+            FRAME(HEADERS, 5, 1, "\x88");
+        }
+        CHECK(post(20000, 9) == (k ? 200 : -1));
+        CHECK(f.got == (k ? 20000 : 8192) && f.ended == k && (k || f.clock == 6000));
+        CHECK(count(SETTINGS) == (k ? 5 : 2) && last[4] == 1);
+    }
+
+    // The connection's window goes from one body to the next.
+    begin();
+    f.stall = true;
+    gate(65530);
+    FRAME(HEADERS, 5, 1, "\x88");
+    CHECK(post(65530, 9) == 200);
+    window(1, 0); // late, and for a closed stream: nothing to us
+    window(1, 0x7fffffff);
+    FIRST_WINDOW(0x7fffffff);
+    FIRST_WINDOW(65535);
+    CHECK(post(10, 9) == -1 && f.got == 5 && be32(count(HEADERS) ? last + 5 : last) == 3);
+
+    // A closed stream has no window any more: this one cannot overflow it.
+    begin();
+    f.stall = true;
+    window(1, 1000000);
+    gate(10);
+    FRAME(HEADERS, 5, 1, "\x88");
+    CHECK(post(10, 9) == 200);
+    FIRST_WINDOW(0x7fffffff);
+    f.open = f.n;
+    gate(10);
+    FRAME(HEADERS, 5, 3, "\x88");
+    CHECK(post(10, 9) == 200 && !core->dead);
+}
+
+// What is wrong comes after 4,096 bytes of the body: not one more is sent.
+#define STOPS(...)                                                                                 \
+    do {                                                                                           \
+        for (int slow_ = 0; slow_ < 2; slow_++) {                                                  \
+            begin();                                                                               \
+            f.stall = true;                                                                        \
+            f.slow = slow_;                                                                        \
+            FIRST_WINDOW(4096);                                                                    \
+            f.open = f.n;                                                                          \
+            gate(4096);                                                                            \
+            __VA_ARGS__;                                                                           \
+            window(1, 10);                                                                         \
+            FRAME(HEADERS, 5, 1, "\x88");                                                          \
+            CHECK(post(91000, 9) == -1 && core->dead && len == 0);                                 \
+            CHECK(f.got == 4096 && !f.ended && f.clock < 6000);                                    \
+            const int sent_ = f.n_sent;                                                            \
+            CHECK(post(5, 9) == -1 && get(9) == -1 && f.n_sent == sent_);                          \
+        }                                                                                          \
+    } while (0)
+// The same place, but nothing is wrong: the 10 bytes go, and more if `more`.
+#define GOES_ON(...)                                                                               \
+    do {                                                                                           \
+        begin();                                                                                   \
+        FIRST_WINDOW(4096);                                                                        \
+        f.open = f.n;                                                                              \
+        gate(4096);                                                                                \
+        __VA_ARGS__;                                                                               \
+        gate(4106);                                                                                \
+        FRAME(HEADERS, 5, 1, "\x88");                                                              \
+        CHECK(post(4106, 9) == 200 && !core->dead && f.got == 4106 && f.ended);                    \
+    } while (0)
+
+static void test_post_errors(void)
+{
+    STOPS(window(0, 0));
+    STOPS(window(1, 0));
+    STOPS(window(0, 0x80000000u)); // 0 too
+    // The connection has 61,439 left, the stream nothing.
+    STOPS(window(0, 0x7fffffff - 61439 + 1));
+    GOES_ON(window(0, 0x7fffffff - 61439); window(1, 10));
+    STOPS(window(0, 0x7fffffff));
+    STOPS(window(1, 0x7fffffff); window(1, 1));
+    GOES_ON(window(1, 0x7ffffffe); window(1, 1));
+    STOPS(window(1, 0x7fffffff); FIRST_WINDOW(4097));
+    GOES_ON(window(1, 0x7ffffffe); FIRST_WINDOW(4097));
+    STOPS(FIRST_WINDOW(0x80000000u));
+    STOPS(FIRST_WINDOW(0xffffffffu));
+    GOES_ON(FIRST_WINDOW(0x7fffffff));
+    STOPS(setting(5, 16383));
+    STOPS(setting(5, 0));
+    STOPS(setting(5, 16777216));
+    STOPS(setting(5, 0xffffffffu));
+    GOES_ON(setting(5, 16384); setting(5, 16777215); window(1, 10));
+    STOPS(FRAME(WINDOW, 0, 0, "\0\0\1"));
+    STOPS(FRAME(WINDOW, 0, 1, "\0\0\0\1\0"));
+    STOPS(FRAME(WINDOW, 0, 7, ""));
+    STOPS(FRAME(SETTINGS, 0, 0, "\0\4\0\0\1"));
+    STOPS(FRAME(SETTINGS, 1, 0, "\0\4\0\0\1\0"));
+    // An ack, another stream, a setting we do not know: they change nothing.
+    GOES_ON(FRAME(SETTINGS, 1, 0, ""); window(7, 0); setting(0x99, 0xffffffffu); window(1, 10));
+
+    // The request is refused, or was not looked at; the connection ends.
+    STOPS(FRAME(RST, 0, 1, "\0\0\0\7"));
+    STOPS(FRAME(RST, 0, 1, "\0\0\0\0"));
+    STOPS(FRAME(GOAWAY, 0, 0, "\0\0\0\0\0\0\0\0"));
+}
+
+static void test_post_control(void)
+{
+    // The connection ends in the middle.
+    begin();
+    CHECK(post(91000, 9) == -1 && core->dead && f.got == 0);
+    begin();
+    f.slow = true;
+    gate(8192);
+    FRAME(PING, 0, 0, "12345678");
+    CHECK(post(91000, 9) == -1 && core->dead && f.got < 65535 && count(PING) == 1);
+    // GOAWAY, but for the requests after this one.
+    begin();
+    gate(8192);
+    FRAME(GOAWAY, 0, 0, "\0\0\0\1\0\0\0\0");
+    gate(20000);
+    FRAME(HEADERS, 4, 1, "\x88");
+    FRAME(DATA, 1, 1, "ok");
+    CHECK(post(20000, 9) == 200 && body_is("ok") && f.got == 20000 && f.ended && core->dead);
+    CHECK(post(1, 9) == -1 && count(HEADERS) == 1);
+    // Questions in the middle are answered there, between two DATA frames.
+    begin();
+    f.chunk = 5;
+    gate(8192);
+    FRAME(PING, 0, 0, "12345678");
+    FRAME(SETTINGS, 0, 0, "");
+    FRAME(HEADERS, 4, 1,
+          "\x48\x03"
+          "103");
+    gate(20000);
+    FRAME(HEADERS, 5, 1, "\x88");
+    CHECK(post(20000, 9) == 200 && f.got == 20000 && f.ended && !f.reset);
+    CHECK(count(PING) == 1 && last[4] == 1 && !memcmp(last + 9, "12345678", 8));
+    CHECK(last < f.sent + f.n_sent - 11808 && count(SETTINGS) == 2);
+    // The connection takes no more bytes, at each place in turn.
+    for (int k = HELLO + 1; k < HELLO + 9000; k += 97) {
+        begin();
+        f.deaf_after = k;
+        gate(8000);
+        FRAME(HEADERS, 5, 1, "\x88");
+        CHECK(post(8000, 9) == (k < HELLO + 9 + 54 + 3 + 8000 + 18 ? -1 : 200));
+        CHECK(core->dead == (f.got < 8000));
+    }
+}
+
+static void test_early_answer(void)
+{
+    static const char no[] = "\x48\x03"
+                             "413";
+    for (int slow = 0; slow < 2; slow++) {
+        for (int when = 0; when < 2; when++) {
+            const int at = when ? 65535 : 8192; // with an open window, and a shut one
+            begin();
+            f.stall = true;
+            f.slow = slow;
+            gate(at);
+            FRAME(HEADERS, 4, 1, no);
+            FRAME(PING, 0, 0, "12345678");
+            FRAME(DATA, 1, 1, "too big");
+            CHECK(post(91000, 9) == 413 && body_is("too big") && !core->dead);
+            CHECK(f.got == at && !f.ended && f.reset); // not one byte after the 413
+            CHECK(count(RST) == 1 && last[2] == 4 && be32(last + 5) == 1 && be32(last + 9) == 8);
+            // What was still on its way for the old request, then a GET.
+            window(1, 0);
+            window(1, 0x7fffffff);
+            window(0, 65535);
+            FRAME(RST, 0, 1, "\0\0\0\0");
+            f.open = f.n;
+            FRAME(HEADERS, 4, 3, "\x88");
+            FRAME(DATA, 1, 3, "two");
+            CHECK(get(9) == 200 && body_is("two") && !core->dead);
+            CHECK(count(HEADERS) == 2 && be32(last + 5) == 3 && count(RST) == 1);
+            gate(5000);
+            FRAME(HEADERS, 5, 5, "\x88");
+            CHECK(post(5000, 9) == 200 && f.got == 5000 && f.ended);
+        }
+    }
+    // An answer with no body, and the RST_STREAM that a server may add to it.
+    begin();
+    f.stall = true;
+    gate(4096);
+    FRAME(HEADERS, 5, 1, "\x48\x82\x64\x02");
+    FRAME(RST, 0, 1, "\0\0\0\0");
+    CHECK(post(91000, 9) == 302 && f.got == 4096 && f.reset && !core->dead);
+    FRAME(HEADERS, 5, 3, "\x88");
+    CHECK(get(9) == 200);
+    // The server ends the connection behind its answer.
+    begin();
+    gate(4096);
+    FRAME(GOAWAY, 0, 0, "\0\0\0\1\0\0\0\0");
+    FRAME(HEADERS, 4, 1, no);
+    FRAME(DATA, 1, 1, "no");
+    CHECK(post(91000, 9) == 413 && body_is("no") && core->dead);
+    // Too long for us: one RST_STREAM, not two.
+    begin();
+    f.stall = true;
+    gate(4096);
+    FRAME(HEADERS, 4, 1, no);
+    FRAME(DATA, 0, 1, "0123456789");
+    CHECK(post(91000, 9) == -2 && len == 0 && count(RST) == 1 && f.got == 4096 && !core->dead);
+    FRAME(HEADERS, 5, 3, "\x88");
+    CHECK(get(9) == 200);
+    // The RST_STREAM cannot be sent: the answer is whole all the same.
+    begin();
+    f.deaf_after = HELLO + 9 + 54 + 4 + 9 + 4096 + 5;
+    gate(4096);
+    FRAME(HEADERS, 5, 1, no);
+    CHECK(post(91000, 9) == 413 && core->dead);
+
+    // A 200 that begins early: the server still reads, and the body goes on.
+    begin();
+    f.slow = true;
+    gate(4096);
+    FRAME(HEADERS, 4, 1, "\x88");
+    FRAME(DATA, 0, 1, "o");
+    gate(20000);
+    FRAME(DATA, 1, 1, "k");
+    CHECK(post(20000, 9) == 200 && body_is("ok") && f.got == 20000 && f.ended && !f.reset);
+    // One that is whole before the body: enough.
+    begin();
+    f.stall = true;
+    gate(4096);
+    FRAME(HEADERS, 5, 1, "\x88");
+    CHECK(post(20000, 9) == 200 && f.got == 4096 && f.reset && !core->dead);
+}
+
+static void test_post_time(void)
+{
+    // Frames for ever, each whole in one read: with the window open, and shut.
+    for (int shut = 0; shut < 2; shut++) {
+        begin();
+        f.step = 1;
+        if (shut) {
+            FIRST_WINDOW(0);
+        }
+        while (f.n < 390000) {
+            frame(0x77, 0, 0, "", 0);
+        }
+        CHECK(post(91000, 9) == -1 && f.clock <= 6001 && f.at < f.n && core->dead);
+    }
+    // Writes that take long: no new frame after the deadline.
+    begin();
+    f.stall = true;
+    f.write_ms = 400;
+    CHECK(post(65535, 9) == -1 && !f.ended && f.clock <= 6000 + 2 * 400);
+}
+
+static void test_post_arguments(void)
+{
+    static const uint8_t b[4];
+    static char path[3000];
+    memset(path, 'a', sizeof(path) - 1);
+    begin();
+    f.stall = true;
+    char none[1];
+#define REFUSED(path, type, body, n)                                                               \
+    do {                                                                                           \
+        len = -99;                                                                                 \
+        CHECK(h2core_post(core, path, "x-t", "s", type, body, n, none, 0, 5000, &len) == -1);      \
+        CHECK(len == 0 && !core->dead && f.n_sent == HELLO);                                       \
+    } while (0)
+    REFUSED("/p", "t/x", b, -1);
+    REFUSED("/p", "t/x", b, -2147483647 - 1);
+    REFUSED("/p", "t/x", b, H2CORE_BODY_MAX + 1);
+    REFUSED("/p", "t/x", b, 2147483647);
+    REFUSED("/p", "t/x", NULL, 4);
+    REFUSED("/p", NULL, b, 4);
+    REFUSED("/p", NULL, NULL, 0);
+    REFUSED(path, "t/x", b, 4);
+    REFUSED("/p", path, b, 4);
+    FRAME(HEADERS, 5, 1, "\x88"); // and the connection still works
+    CHECK(get(9) == 200);
+    // The longest body is not refused.
+    begin();
+    f.stall = true;
+    f.body = big;
+    CHECK(h2core_post(core, "/p", NULL, NULL, "t/x", big, H2CORE_BODY_MAX, none, 0, 5000, &len) ==
+          -1);
+    CHECK(f.got == 65535);
+    f.body = NULL;
+}
+
+static void test_post_reuse(void)
+{
+    begin();
+    f.stall = true;
+    for (unsigned id = 1; id < 40; id += 2) {
+        if (id % 4 == 1) {
+            FRAME(HEADERS, 4, id, "\x8d");
+            FRAME(DATA, 1, id, "got");
+            CHECK(get(9) == 404 && body_is("got") && f.got == 0);
+        } else {
+            gate(9000);
+            window(0, 9000);
+            FRAME(HEADERS, 4, id, "\x88");
+            FRAME(DATA, 1, id, "posted");
+            CHECK(post(9000, 9) == 200 && body_is("posted") && f.got == 9000 && f.ended);
+        }
+        CHECK(count(HEADERS) == (int)(id + 1) / 2 && be32(last + 5) == id && !core->dead);
+    }
+    // A GET does not mind a step of 0 for its stream: it sends no body.
+    begin();
+    window(1, 0);
+    FRAME(HEADERS, 5, 1, "\x88");
+    CHECK(get(9) == 200 && !core->dead);
+}
+
+// An exchange cut at each byte, in the middle of the body.
+static void test_post_cuts(void)
+{
+    static uint8_t whole[200];
+    begin();
+    FIRST_WINDOW(5000);
+    FRAME(PING, 0, 0, "12345678");
+    window(1, 4000);
+    window(0, 4000);
+    FRAME(HEADERS, 4, 1, "\x88");
+    FRAME(DATA, 1, 1, "de");
+    const int n = f.n;
+    memcpy(whole, f.in, (size_t)n);
+    static const int chunks[] = {1, 2, 5, 9, 1000};
+    for (int cut = 0; cut <= n; cut++) {
+        for (int i = 0; i < 20; i++) {
+            begin();
+            gate(i % 4 < 2 ? 0 : 4096);
+            raw(whole, cut);
+            f.chunk = chunks[i / 4];
+            f.stall = i % 2;
+            f.slow = i % 4 > 1;
+            const int r = post(9000, 5);
+            CHECK(cut == n ? r == 200 && body_is("de") : r == -1 && len == 0 && core->dead);
+            CHECK(f.clock <= 1000 + 5000);
+        }
+    }
+}
+
 static uint32_t rng = 20261228;
 static uint32_t rnd(uint32_t n)
 {
@@ -828,6 +1458,14 @@ static void test_random(void)
                     bytes[k] = (uint8_t)(rnd(3) ? rnd(256) : 0x88);
                 }
                 const int type = rnd(3) ? (int)rnd(2) : (int)rnd(11);
+                if (type == WINDOW && rnd(2)) {
+                    window(rnd(4), rnd(9) ? rnd(70000) : rnd(0xffffffffu));
+                    continue;
+                }
+                if (type == SETTINGS && rnd(2)) {
+                    FIRST_WINDOW(rnd(9) ? rnd(70000) : rnd(0xffffffffu));
+                    continue;
+                }
                 frame(type, (int)rnd(256), rnd(4), bytes, n);
             }
         } else { // a good answer with some bytes changed
@@ -847,11 +1485,14 @@ static void test_random(void)
         if (!rnd(4)) {
             f.open = (int)rnd((uint32_t)f.n + 1);
         }
+        f.slow = rnd(2);
         const char *dir = seed_dir;
         seed_dir = NULL; // the fuzzer makes its own noise
         for (int i = 0; i < 2; i++) {
             const int cap = (int)rnd(40);
-            const int r = get(cap);
+            const bool sends = !rnd(3);
+            const int r = sends ? post((int)rnd(rnd(2) ? 300 : 91000), cap) : get(cap);
+            CHECK(r < 0 || core->dead || f.ended || f.reset);
             CHECK(r == -1 || r == -2 || (r >= 200 && r <= 999));
             CHECK(len >= 0 && len <= cap && (r != -1 || len == 0));
             answers += r > 0;
@@ -877,10 +1518,20 @@ int main(int argc, char **argv)
     test_control();
     test_reuse();
     test_time();
+    test_post_bytes(); // the first of them: it fills the body
+    test_post_sizes();
+    test_post_windows();
+    test_post_errors();
+    test_post_control();
+    test_early_answer();
+    test_post_time();
+    test_post_arguments();
+    test_post_reuse();
     test_status();
     const char *dir = seed_dir;
     seed_dir = NULL; // thousands of almost the same input
     test_cuts();
+    test_post_cuts();
     test_random();
     seed_dir = dir;
     free(core);

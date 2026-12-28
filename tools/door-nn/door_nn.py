@@ -8,6 +8,7 @@
 # ///
 """Teach the kitchen board to know when the fridge door opens and closes, from its accelerometer.
 
+    uv run door_nn.py fetch --env path/to/kitchen.env --out data
     uv run door_nn.py synth --out data/synth --sessions 40
     uv run door_nn.py inspect data/session-1.kdr --plot data/session-1.png
     uv run door_nn.py train data/*.kdr --out data/model --install
@@ -28,6 +29,7 @@ from pathlib import Path
 
 import numpy as np
 
+import cloud
 import detector as det
 import kdr
 import synth
@@ -569,6 +571,16 @@ def cmd_synth(args) -> int:
     return 0
 
 
+def cmd_fetch(args) -> int:
+    url, token = cloud.settings(args.env)
+    new, old = cloud.fetch(url, token, args.out)
+    for path in new:
+        rec = kdr.read(path)
+        print(f"{path}: {len(rec.samples) / rec.rate:.0f} s, {len(rec.events)} prompts")
+    print(f"{len(new)} new, {old} already here")
+    return 0
+
+
 def cmd_inspect(args) -> int:
     rec = kdr.read(args.file)
     intervals = kdr.label(rec)
@@ -670,6 +682,12 @@ def cmd_eval(args) -> int:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
+
+    p = commands.add_parser("fetch", help="bring the board's recordings from the kitchen Worker")
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--env", type=Path, metavar="FILE",
+                   help="a KEY=value file with KITCHEN_URL and KITCHEN_TOKEN (default: the environment)")
+    p.set_defaults(run=cmd_fetch)
 
     p = commands.add_parser("synth", help="write made-up recordings, to test the pipeline")
     p.add_argument("--out", type=Path, required=True)

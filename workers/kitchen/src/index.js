@@ -1,6 +1,7 @@
 import {
   isPhoto,
   isPhotoName,
+  isRecordingId,
   parseBus,
   parseDaily,
   parseHourly,
@@ -9,10 +10,16 @@ import {
   parseWarnings,
   photosText,
   readConfig,
+  recordingKey,
+  recordingProblem,
+  recordingSavedText,
+  recordingsText,
   resolveRobot,
   transitText,
   weatherText,
   MAX_PHOTOS,
+  MAX_RECORDINGS,
+  REC_MAX_BYTES,
 } from "./lib.js";
 
 // The kitchen board's data source. The board asks for the weather, the tram
@@ -231,15 +238,79 @@ async function photo(env, name) {
   });
 }
 
+// A robot's recordings, in their own private bucket. A robot only sees and
+// writes under its own name.
+async function listRecordings(env, robot) {
+  const found = [];
+  let cursor;
+  do {
+    const page = await env.RECORDINGS.list({ prefix: `${robot}/`, cursor });
+    found.push(...page.objects);
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor && found.length < MAX_RECORDINGS);
+  return found.slice(0, MAX_RECORDINGS);
+}
+
+async function recording(env, robot, id) {
+  const object = isRecordingId(id) ? await env.RECORDINGS.get(recordingKey(robot, id)) : null;
+  if (!object) {
+    return reply("not found\n", 404);
+  }
+  return new Response(object.body, {
+    headers: {
+      "content-type": "application/octet-stream",
+      "content-length": String(object.size),
+      "cache-control": "no-store",
+    },
+  });
+}
+
+async function saveRecording(request, env, robot, id) {
+  // The length the client says, then the bytes that really come.
+  if (Number(request.headers.get("content-length")) > REC_MAX_BYTES) {
+    await request.body?.cancel();
+    return reply("too big\n", 413);
+  }
+  let data;
+  try {
+    data = await bytes(request, REC_MAX_BYTES);
+  } catch {
+    return reply("too big\n", 413);
+  }
+  const problem = recordingProblem(data);
+  if (problem) {
+    return reply(`bad recording: ${problem}\n`, 400);
+  }
+  const key = recordingKey(robot, id);
+  // A new one needs room. The same id again only replaces itself.
+  if (!(await env.RECORDINGS.head(key)) && (await listRecordings(env, robot)).length >= MAX_RECORDINGS) {
+    return reply("full\n", 507);
+  }
+  await env.RECORDINGS.put(key, data, { httpMetadata: { contentType: "application/octet-stream" } });
+  console.log(JSON.stringify({ message: "recording saved", robot, id, bytes: data.byteLength }));
+  return reply(recordingSavedText(id, data.byteLength));
+}
+
 export default {
   async fetch(request, env, ctx) {
-    if (!(await resolveRobot(request.headers.get("X-Robot-Token") || "", env))) {
+    const robot = await resolveRobot(request.headers.get("X-Robot-Token") || "", env);
+    if (!robot) {
       return reply("forbidden\n", 403);
+    }
+    const { origin, pathname } = new URL(request.url);
+    const id = pathname.startsWith("/recordings/") ? pathname.slice("/recordings/".length) : null;
+    // The only thing a robot can send: a recording.
+    if (request.method === "POST" && id !== null && isRecordingId(id)) {
+      try {
+        return await saveRecording(request, env, robot, id);
+      } catch (e) {
+        console.error(JSON.stringify({ message: "request failed", path: "/recordings/", error: String(e) }));
+        return reply("error\n", 500);
+      }
     }
     if (request.method !== "GET") {
       return reply("only GET\n", 405);
     }
-    const { origin, pathname } = new URL(request.url);
     try {
       if (pathname === "/weather") {
         return await weather(env, ctx, origin);
@@ -252,6 +323,12 @@ export default {
       }
       if (pathname.startsWith("/photos/")) {
         return await photo(env, pathname.slice("/photos/".length));
+      }
+      if (pathname === "/recordings") {
+        return reply(recordingsText(await listRecordings(env, robot)));
+      }
+      if (id !== null) {
+        return await recording(env, robot, id);
       }
     } catch (e) {
       console.error(JSON.stringify({ message: "request failed", path: pathname, error: String(e) }));

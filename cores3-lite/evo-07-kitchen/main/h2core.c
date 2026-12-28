@@ -6,6 +6,12 @@
 #define FRAME_MAX    16384 // the longest frame payload: we never allow more
 #define WINDOW_CHUNK 16384 // give the window back each time this much was read
 #define DRAIN_MS     2000  // for what came between two requests
+#define WINDOW_START 65535 // of the connection, and of a stream until SETTINGS says more
+#define WINDOW_MAX   0x7fffffff
+// Our longest DATA frame. The server must take 16,384 and may never say less,
+// so its SETTINGS_MAX_FRAME_SIZE needs no memory. Ours are shorter: one TLS
+// record of the board each, and a look at what came after every one.
+#define DATA_MAX 4096
 
 enum {
     DATA,
@@ -29,6 +35,10 @@ enum {
 
 #define ERROR_CANCEL 8
 
+// The two SETTINGS of the server that matter to us.
+#define INITIAL_WINDOW_SIZE 4
+#define MAX_FRAME_SIZE      5
+
 typedef struct {
     int len; // 0..FRAME_MAX once read_header took it
     uint8_t type, flags;
@@ -45,10 +55,15 @@ static void put32(uint8_t *p, uint32_t v)
     p[3] = (uint8_t)v;
 }
 
+static uint32_t get32(const uint8_t *p)
+{
+    return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+}
+
 // A stream id or a window step: 31 bits, the first bit is not used.
 static uint32_t get31(const uint8_t *p)
 {
-    return ((uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]) & 0x7fffffff;
+    return get32(p) & 0x7fffffff;
 }
 
 // Writes a frame's 9-byte header at p. Returns the place after it.
@@ -329,6 +344,14 @@ static bool on_headers(h2core_t *c, const frame_t *f)
     return true;
 }
 
+static bool send_cancel(h2core_t *c)
+{
+    uint8_t rst[13];
+    put32(put_header(rst, 4, RST_STREAM, 0, c->stream), ERROR_CANCEL);
+    c->unsent = 0; // nothing may follow it on this stream
+    return send_all(c, rst, sizeof(rst));
+}
+
 static uint8_t *put_window_update(uint8_t *p, uint32_t stream, int *owed)
 {
     p = put_header(p, 4, WINDOW_UPDATE, 0, stream);
@@ -349,10 +372,8 @@ static bool on_data(h2core_t *c, const frame_t *f)
     }
     if (ours && n > c->cap - c->len) {
         // It does not fit: the rest is not wanted.
-        uint8_t rst[13];
-        put32(put_header(rst, 4, RST_STREAM, 0, c->stream), ERROR_CANCEL);
         c->too_long = c->done = true;
-        if (!send_all(c, rst, sizeof(rst)) || !skip(c, n)) {
+        if (!send_cancel(c) || !skip(c, n)) {
             return false;
         }
     } else if (ours) {
@@ -382,6 +403,59 @@ static bool on_data(h2core_t *c, const frame_t *f)
     return p == up || send_all(c, up, (int)(p - up));
 }
 
+static bool on_settings(h2core_t *c, const frame_t *f)
+{
+    if (f->stream != 0 || f->len % 6 || ((f->flags & ACK) && f->len)) {
+        return false;
+    }
+    if (f->flags & ACK) {
+        return true;
+    }
+    for (int n = f->len; n > 0; n -= 6) {
+        uint8_t p[6];
+        if (!take(c, p, 6)) {
+            return false;
+        }
+        const int id = p[0] << 8 | p[1];
+        const uint32_t v = get32(p + 2);
+        if (id == INITIAL_WINDOW_SIZE) {
+            if (v > WINDOW_MAX) {
+                return false;
+            }
+            // The window of a body under way moves by the difference, even
+            // below 0. That of a closed stream is of no use any more.
+            if (c->unsent) {
+                c->stream_window += (int64_t)v - c->first_window;
+                if (c->stream_window > WINDOW_MAX) {
+                    return false;
+                }
+            }
+            c->first_window = v;
+        } else if (id == MAX_FRAME_SIZE && (v < 16384 || v > 16777215)) {
+            return false;
+        }
+        // The others change nothing for us: see request() for the table.
+    }
+    uint8_t answer[9];
+    put_header(answer, 0, SETTINGS, ACK, 0);
+    return send_all(c, answer, sizeof(answer));
+}
+
+static bool on_window_update(h2core_t *c, const frame_t *f)
+{
+    uint8_t p[4];
+    if (f->len != 4 || !take(c, p, 4)) {
+        return false;
+    }
+    if (f->stream != 0 && (f->stream != c->stream || c->unsent == 0)) {
+        return true; // for a stream on which we have nothing more to send
+    }
+    int64_t *const window = f->stream ? &c->stream_window : &c->conn_window;
+    const uint32_t step = get31(p);
+    *window += step;
+    return step > 0 && *window <= WINDOW_MAX;
+}
+
 // Reads the payload of a frame and does what it asks. False when the
 // connection is of no more use, or our request failed.
 static bool on_frame(h2core_t *c, const frame_t *f)
@@ -395,16 +469,9 @@ static bool on_frame(h2core_t *c, const frame_t *f)
         case RST_STREAM:
             return f->stream != 0 && f->len == 4 && skip(c, 4) && f->stream != c->stream;
         case SETTINGS:
-            if (f->stream != 0 || f->len % 6 || !skip(c, f->len)) {
-                return false;
-            }
-            if (f->flags & ACK) {
-                return f->len == 0;
-            }
-            // None of its values changes what we do: our frames are smaller
-            // than any limit it can set, and see h2core_get for the table.
-            put_header(answer, 0, SETTINGS, ACK, 0);
-            return send_all(c, answer, 9);
+            return on_settings(c, f);
+        case WINDOW_UPDATE:
+            return on_window_update(c, f);
         case PING:
             if (f->stream != 0 || f->len != 8 || !take(c, p, 8)) {
                 return false;
@@ -420,26 +487,64 @@ static bool on_frame(h2core_t *c, const frame_t *f)
         case PUSH_PROMISE:                // we said no push
         case CONTINUATION:                // with no HEADERS before it
             return false;
-        default: // PRIORITY, WINDOW_UPDATE (we send no body), and unknown ones
+        default: // PRIORITY and unknown ones
             return skip(c, f->len);
     }
+}
+
+static bool in_time(h2core_t *c)
+{
+    return c->io.now_ms(c->io.io) < c->until;
+}
+
+// Handles one frame if there is one, without waiting for it to begin. Returns
+// 1 if there was, 0 if not, -1 as the false of on_frame. The caller looks at
+// the deadline first.
+static int poll_frame(h2core_t *c)
+{
+    uint8_t h[9];
+    frame_t f;
+    const int r = c->io.read(c->io.io, h, sizeof(h), 0);
+    if (r == 0) {
+        return 0;
+    }
+    const bool ok = r > 0 && r <= (int)sizeof(h) && read_header(c, h, r, &f) && on_frame(c, &f);
+    return ok ? 1 : -1;
 }
 
 // Handles what came while nobody asked, without waiting for more.
 static bool drain(h2core_t *c)
 {
-    while (c->io.now_ms(c->io.io) < c->until) {
-        uint8_t h[9];
-        frame_t f;
-        const int r = c->io.read(c->io.io, h, sizeof(h), 0);
-        if (r == 0) {
-            break;
-        }
-        if (r < 0 || r > (int)sizeof(h) || !read_header(c, h, r, &f) || !on_frame(c, &f)) {
-            return false;
-        }
+    int came = 1;
+    while (came > 0 && in_time(c)) {
+        came = poll_frame(c);
     }
-    return true;
+    return came >= 0;
+}
+
+// ---- the body we send ----
+
+// How many bytes of it can go now. 0: none are left, or a window is shut, or
+// the server said no (a 413 and the like) before it had them all. After a 2xx
+// it may still be reading, and may need the rest to end its answer.
+static int may_send(const h2core_t *c)
+{
+    int64_t n = c->unsent < DATA_MAX ? c->unsent : DATA_MAX;
+    n = n < c->conn_window ? n : c->conn_window;
+    n = n < c->stream_window ? n : c->stream_window;
+    return n > 0 && c->status < 300 ? (int)n : 0;
+}
+
+// Sends the next n bytes of it as one DATA frame. `end` is where the body ends.
+static bool send_data(h2core_t *c, const uint8_t *end, int n)
+{
+    const uint8_t *const from = end - c->unsent;
+    c->unsent -= n;
+    c->conn_window -= n;
+    c->stream_window -= n;
+    uint8_t h[9];
+    put_header(h, n, DATA, c->unsent ? 0 : END_STREAM, c->stream);
+    return send_all(c, h, sizeof(h)) && send_all(c, from, n);
 }
 
 // ---- the request ----
@@ -492,11 +597,24 @@ static void put_field(out_t *o, int name, const char *value)
     put_string(o, value);
 }
 
+static void put_length(out_t *o, int name, int v)
+{
+    char s[12];
+    char *p = s + sizeof(s) - 1;
+    *p = 0;
+    do {
+        *--p = (char)('0' + v % 10);
+        v /= 10;
+    } while (v > 0);
+    put_field(o, name, p);
+}
+
 bool h2core_start(h2core_t *c, const h2_io_t *io, const char *host)
 {
     memset(c, 0, sizeof(*c));
     c->io = *io;
     c->next_stream = 1;
+    c->conn_window = c->first_window = WINDOW_START;
     const size_t n = strlen(host);
     if (n >= sizeof(c->host)) {
         c->dead = true;
@@ -512,10 +630,11 @@ bool h2core_start(h2core_t *c, const h2_io_t *io, const char *host)
     return !c->dead;
 }
 
-int h2core_get(h2core_t *c, const char *path, const char *header, const char *value, char *out,
-               int cap, int timeout_ms, int *len)
+// A GET if `type` is NULL, else a POST.
+static int request(h2core_t *c, const char *path, const char *header, const char *value,
+                   const char *type, const uint8_t *body, int body_len, char *out, int cap,
+                   int timeout_ms, int *len)
 {
-    *len = 0;
     if (c->dead) {
         return -1;
     }
@@ -532,11 +651,15 @@ int h2core_get(h2core_t *c, const char *path, const char *header, const char *va
     // lowers the size may insist on hearing it (RFC 9113, 4.3.1), and this
     // way its SETTINGS need no look.
     put_byte(&o, 0x20);
-    put_byte(&o, 0x82); // :method GET
-    put_byte(&o, 0x87); // :scheme https
+    put_byte(&o, type ? 0x83 : 0x82); // :method POST or GET
+    put_byte(&o, 0x87);               // :scheme https
     put_field(&o, 1, c->host);
     put_field(&o, 4, path);
     put_field(&o, 58, USER_AGENT);
+    if (type) {
+        put_field(&o, 31, type);
+        put_length(&o, 28, body_len);
+    }
     if (header) {
         put_byte(&o, 0x10); // never indexed, by anybody: it carries a secret
         put_string(&o, header);
@@ -546,19 +669,31 @@ int h2core_get(h2core_t *c, const char *path, const char *header, const char *va
         return -1; // too long, and nothing was sent
     }
     const int size = (int)(o.p - c->buf);
-    put_header(c->buf, size - 9, HEADERS, END_STREAM | END_HEADERS, c->next_stream);
+    put_header(c->buf, size - 9, HEADERS, END_HEADERS | (body_len ? 0 : END_STREAM),
+               c->next_stream);
     c->stream = c->next_stream;
     c->next_stream += 2;
     c->status = c->len = c->stream_owed = 0;
+    c->stream_window = c->first_window;
+    c->unsent = body_len;
     c->out = out;
     c->cap = cap;
     c->done = c->too_long = false;
     c->until = start + timeout_ms;
     bool ok = send_all(c, c->buf, size);
     while (ok && !c->done) {
+        const int n = may_send(c);
+        if (n > 0) { // but first what came: it can change the windows, or be the answer
+            const int came = in_time(c) ? poll_frame(c) : -1;
+            ok = came > 0 || (came == 0 && send_data(c, body + body_len, n));
+            continue;
+        }
         uint8_t h[9];
         frame_t f;
         ok = read_header(c, h, 0, &f) && on_frame(c, &f);
+    }
+    if (ok && c->unsent) {
+        ok = send_cancel(c); // the whole answer came before the whole body went
     }
     c->stream = 0;
     c->dead = !ok || c->goaway;
@@ -569,4 +704,22 @@ int h2core_get(h2core_t *c, const char *path, const char *header, const char *va
     }
     *len = c->len;
     return c->too_long ? -2 : c->status;
+}
+
+int h2core_get(h2core_t *c, const char *path, const char *header, const char *value, char *out,
+               int cap, int timeout_ms, int *len)
+{
+    *len = 0;
+    return request(c, path, header, value, NULL, NULL, 0, out, cap, timeout_ms, len);
+}
+
+int h2core_post(h2core_t *c, const char *path, const char *header, const char *value,
+                const char *type, const uint8_t *body, int body_len, char *out, int cap,
+                int timeout_ms, int *len)
+{
+    *len = 0;
+    if (!type || body_len < 0 || body_len > H2CORE_BODY_MAX || (body_len > 0 && !body)) {
+        return -1;
+    }
+    return request(c, path, header, value, type, body, body_len, out, cap, timeout_ms, len);
 }

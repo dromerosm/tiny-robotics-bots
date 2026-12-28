@@ -113,7 +113,9 @@ static door_event_t feed(const sensors_motion_t *m, int64_t ms)
     // here: a minute open is a warning, half an hour is a closing it missed.
     if (e == DOOR_NONE && open_now) {
         const int open_s = (int)((ms - opened_ms) / 1000);
-        e = open_s >= DOOR_GIVE_UP_S ? DOOR_CLOSED : open_s >= DOOR_LEFT_OPEN_S ? DOOR_LEFT_OPEN : e;
+        e = open_s >= DOOR_GIVE_UP_S     ? DOOR_CLOSED
+            : open_s >= DOOR_LEFT_OPEN_S ? DOOR_LEFT_OPEN
+                                         : e;
     }
     return note(e, ms);
 }

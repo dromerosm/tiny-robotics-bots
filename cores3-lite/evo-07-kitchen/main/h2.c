@@ -17,7 +17,7 @@
 
 static const char *TAG = "h2";
 
-#define WRITE_MS 5000 // the longest wait to send one frame: ours are small
+#define WRITE_MS 5000 // the longest wait to send one frame: ours are at most 4 KB
 
 struct h2 {
     esp_tls_t *tls;
@@ -58,7 +58,11 @@ static int tls_read(void *io, uint8_t *buf, int max, int timeout_ms)
 static int tls_write(void *io, const uint8_t *buf, int n)
 {
     h2_t *c = io;
-    const int64_t until = now_ms(NULL) + WRITE_MS;
+    int64_t until = now_ms(NULL) + WRITE_MS;
+    // Nor past the deadline of the request. It is 0 while h2core_start says hello.
+    if (c->core.until > 0 && c->core.until < until) {
+        until = c->core.until;
+    }
     for (int at = 0; at < n;) {
         const ssize_t w = esp_tls_conn_write(c->tls, buf + at, (size_t)(n - at));
         if (w > 0) {
@@ -117,6 +121,13 @@ int h2_get(h2_t *c, const char *path, const char *header, const char *value, cha
            int timeout_ms, int *len)
 {
     return h2core_get(&c->core, path, header, value, out, cap, timeout_ms, len);
+}
+
+int h2_post(h2_t *c, const char *path, const char *header, const char *value, const char *type,
+            const uint8_t *body, int body_len, char *out, int cap, int timeout_ms, int *len)
+{
+    return h2core_post(&c->core, path, header, value, type, body, body_len, out, cap, timeout_ms,
+                       len);
 }
 
 void h2_close(h2_t *c)

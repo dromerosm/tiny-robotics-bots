@@ -60,9 +60,13 @@ afterEach(() => {
   delete globalThis.caches;
 });
 
-async function ask(path, { token = TOKEN, method = "GET" } = {}) {
+async function ask(path, { token = TOKEN, method = "GET", body, headers = {} } = {}) {
   const waiting = [];
-  const request = new Request(HOST + path, { method, headers: token ? { "X-Robot-Token": token } : {} });
+  const request = new Request(HOST + path, {
+    method,
+    body,
+    headers: { ...(token ? { "X-Robot-Token": token } : {}), ...headers },
+  });
   const response = await worker.fetch(request, env, { waitUntil: (p) => waiting.push(p) });
   await Promise.all(waiting);
   return response;
@@ -235,4 +239,118 @@ test("/photos/<name>: the bytes, or 404", async () => {
   for (const bad of ["none.565", "short.565", "x.jpg", "", "a%2e565", "x/a.565"]) {
     assert.equal((await ask(`/photos/${bad}`)).status, 404);
   }
+});
+
+// A bucket that can also be written to, as the recordings one.
+function store2(start = {}) {
+  const objects = new Map(Object.entries(start));
+  let clock = Date.parse("2026-12-28T10:00:00Z");
+  return {
+    objects,
+    list: async ({ prefix = "", cursor }) => {
+      const keys = [...objects.keys()].filter((k) => k.startsWith(prefix)).sort();
+      const from = Number(cursor ?? 0);
+      const truncated = from + 3 < keys.length;
+      const page = keys.slice(from, from + 3).map((key) => ({ key, ...objects.get(key) }));
+      return { objects: page, truncated, ...(truncated && { cursor: String(from + 3) }) };
+    },
+    head: async (key) => (objects.has(key) ? { key, ...objects.get(key) } : null),
+    get: async (key) =>
+      objects.has(key) ? { key, ...objects.get(key), body: new Response(objects.get(key).data).body } : null,
+    put: async (key, data) => {
+      clock += 60_000;
+      objects.set(key, { size: data.byteLength, uploaded: new Date(clock), data });
+    },
+  };
+}
+
+// A .kdr file: `samples` readings and `events` requests.
+function kdr(samples = 100, events = 2, change = () => {}) {
+  const data = new Uint8Array(16 + samples * 6 + events * 8);
+  const view = new DataView(data.buffer);
+  data.set([0x4b, 0x44, 0x52, 0x31]);
+  view.setUint16(4, 50, true);
+  view.setUint16(6, events, true);
+  view.setUint32(8, samples, true);
+  change(view, data);
+  return data;
+}
+
+const ID = "0123456789abcdef";
+
+test("/recordings: a robot saves, lists and takes back its own files", async () => {
+  env.RECORDINGS = store2();
+  env.ROBOT_TOKENS = JSON.stringify({ kitchen: TOKEN, other: "b".repeat(48) });
+  const file = kdr(100, 2, (view) => view.setInt16(16, -4096, true));
+  const saved = await ask(`/recordings/${ID}`, { method: "POST", body: file });
+  assert.equal(saved.status, 200);
+  assert.equal(await saved.text(), `kitchen 1 recording\nsaved ${ID} 632\nend\n`);
+  assert.deepEqual([...env.RECORDINGS.objects.keys()], [`kitchen/${ID}.kdr`]);
+  await ask("/recordings/00000000000000aa", { method: "POST", body: kdr(50, 1) });
+  assert.equal(
+    await (await ask("/recordings")).text(),
+    `kitchen 1 recordings\nr ${ID} 632 2026-12-28T10:01:00Z\nr 00000000000000aa 324 2026-12-28T10:02:00Z\nend\n`,
+  );
+  const back = await ask(`/recordings/${ID}`);
+  assert.equal(back.status, 200);
+  assert.equal(back.headers.get("content-length"), "632");
+  assert.deepEqual(new Uint8Array(await back.arrayBuffer()), file);
+  // The same id again replaces the file: no second copy.
+  assert.equal((await ask(`/recordings/${ID}`, { method: "POST", body: file })).status, 200);
+  assert.equal(env.RECORDINGS.objects.size, 2);
+  // Another robot sees nothing of it, and writes under its own name.
+  const other = { token: "b".repeat(48) };
+  assert.equal(await (await ask("/recordings", other)).text(), "kitchen 1 recordings\nend\n");
+  assert.equal((await ask(`/recordings/${ID}`, other)).status, 404);
+  await ask(`/recordings/${ID}`, { ...other, method: "POST", body: kdr() });
+  assert.ok(env.RECORDINGS.objects.has(`other/${ID}.kdr`));
+  assert.equal(env.RECORDINGS.objects.get(`kitchen/${ID}.kdr`).size, 632);
+});
+
+test("/recordings: what is not a whole, small .kdr file is refused", async () => {
+  env.RECORDINGS = store2();
+  const post = (body, path = `/recordings/${ID}`, more = {}) => ask(path, { method: "POST", body, ...more });
+  assert.equal((await post(kdr(), `/recordings/${ID}`, { token: "" })).status, 403);
+  for (const bad of ["", "abc", "0123456789ABCDEF", "0123456789abcdef0", "../x", `${ID}.kdr`, `x/${ID}`]) {
+    assert.equal((await post(kdr(), `/recordings/${bad}`)).status, 405, bad);
+  }
+  assert.equal((await post(kdr(), "/photos/a.565")).status, 405);
+  assert.equal((await post(kdr(), "/recordings")).status, 405);
+  const wrong = [
+    new Uint8Array(0),
+    new Uint8Array(15),
+    kdr(100, 2, (view, data) => data.set([0x4b, 0x44, 0x52, 0x32])), // KDR2
+    kdr(100, 2, (view) => view.setUint16(4, 100, true)), // rate
+    kdr(100, 2, (view) => view.setUint32(8, 101, true)), // says more readings than it has
+    kdr(100, 2, (view) => view.setUint16(6, 3, true)), // says more requests than it has
+    kdr(49, 1), // under a second
+    kdr(100, 0),
+    kdr(100, 65),
+    new Uint8Array([...kdr(), 0]), // one byte too many
+  ];
+  for (const [i, body] of wrong.entries()) {
+    const r = await post(body);
+    assert.equal(r.status, 400, `case ${i}`);
+    assert.match(await r.text(), /^bad recording: /);
+  }
+  // The largest one fits; one reading more does not, whatever the header says.
+  assert.equal((await post(kdr(15000, 64))).status, 200);
+  assert.equal((await post(kdr(15001, 64))).status, 413);
+  assert.equal((await post(kdr(), `/recordings/${ID}`, { headers: { "content-length": "999999" } })).status, 413);
+  assert.equal(env.RECORDINGS.objects.size, 1);
+  assert.equal((await ask("/recordings/ffffffffffffffff")).status, 404);
+});
+
+test("/recordings: 200 for each robot, and then it is full", async () => {
+  const hex = (i) => i.toString(16).padStart(16, "0");
+  env.RECORDINGS = store2(
+    Object.fromEntries(
+      Array.from({ length: 200 }, (_, i) => [`kitchen/${hex(i)}.kdr`, { size: 324, uploaded: new Date(NOW), data: kdr(50, 1) }]),
+    ),
+  );
+  assert.equal((await ask(`/recordings/${hex(999)}`, { method: "POST", body: kdr() })).status, 507);
+  assert.equal(env.RECORDINGS.objects.size, 200);
+  // One that is already there can still be sent again.
+  assert.equal((await ask(`/recordings/${hex(7)}`, { method: "POST", body: kdr() })).status, 200);
+  assert.equal((await linesOf("/recordings")).filter((l) => l.startsWith("r ")).length, 200);
 });

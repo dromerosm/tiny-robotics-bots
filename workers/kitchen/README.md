@@ -1,4 +1,4 @@
-# kitchen: weather, transit and photos for the kitchen board
+# kitchen: weather, transit, photos and recordings for the kitchen board
 
 A small Cloudflare Worker for CoreS3 Lite [07-kitchen](../../cores3-lite/evo-07-kitchen), a board on a fridge. The board asks for the weather, the next trams and buses, and photos. The Worker reads the sources, keeps the AEMET key and answers in short lines of plain text. The board reads them with `sscanf`, so it needs no JSON library.
 
@@ -6,6 +6,7 @@ A small Cloudflare Worker for CoreS3 Lite [07-kitchen](../../cores3-lite/evo-07-
 board  -- GET, X-Robot-Token -->  Worker  -- API key -->  AEMET OpenData (weather, warnings)
                                           ------------->  the city's open data tram API, the bus operator's page
                                           ------------->  R2 bucket kitchen-photos (private)
+board  -- POST a recording --->   Worker  ------------->  R2 bucket kitchen-recordings (private)
 ```
 
 | Request | Answer |
@@ -14,14 +15,20 @@ board  -- GET, X-Robot-Token -->  Worker  -- API key -->  AEMET OpenData (weathe
 | `GET /transit` | The next trams and buses at each stop |
 | `GET /photos` | The list of photos |
 | `GET /photos/<name>` | One photo: 153600 bytes, 320x240 RGB565 |
+| `POST /recordings/<id>` | Keeps a recording of the board's accelerometer |
+| `GET /recordings` | The list of this robot's recordings |
+| `GET /recordings/<id>` | One recording, as it came |
 
 Every request needs the header `X-Robot-Token`.
 
 | Status | When |
 | --- | --- |
 | 403 | The token is missing or wrong |
-| 404 | The path or the photo does not exist |
-| 405 | The method is not GET |
+| 400 | `POST /recordings/<id>`: the body is not a whole `.kdr` file |
+| 404 | The path, the photo or the recording does not exist |
+| 405 | The method is not GET, or it is a POST to anything but `/recordings/<id>` |
+| 413 | `POST /recordings/<id>`: the body is larger than 90,528 bytes |
+| 507 | `POST /recordings/<id>`: the robot already has 200 recordings |
 | 500 | `CONFIG` or the AEMET key is missing or wrong, or the Worker failed |
 | 502 | `/weather` only: every source failed and there is no old copy |
 
@@ -115,6 +122,34 @@ end
 
 `p` has the name and the size in bytes. The list has up to 100 photos, sorted by name. It leaves out any file with another size, or with a name that does not match `[a-z0-9-]{1,40}.565`.
 
+### /recordings
+
+A recording is what the board's accelerometer felt in a guided session ("Teach the door" in 07-kitchen). The board sends it when the session ends, and [tools/door-nn](../../tools/door-nn) takes the recordings from here to train the door model. The file format (`.kdr`) is in that tool's README.
+
+```
+POST /recordings/0123456789abcdef      (the body is the .kdr file)
+
+kitchen 1 recording
+saved 0123456789abcdef 65966
+end
+```
+
+The board makes up the id: 16 hex digits. Sending the same id again replaces the file, so a second try never makes a second copy.
+
+```
+GET /recordings
+
+kitchen 1 recordings
+r 0123456789abcdef 65966 2026-12-28T16:28:22Z
+end
+```
+
+`r` has the id, the size in bytes and when the file came in (UTC). The oldest is first.
+
+- Each robot has its own folder in the bucket, named after its entry in `ROBOT_TOKENS`. A robot only lists, reads and writes its own files.
+- The Worker only keeps a whole file: the right magic, 50 readings a second, 1 s to 5 minutes of readings, 1 to 64 requests, and exactly the size its header says.
+- There is no delete. Use Wrangler: `npx wrangler r2 object delete kitchen-recordings/<robot>/<id>.kdr --remote`.
+
 ## Secrets
 
 Set them with `wrangler secret put`, never in git:
@@ -163,10 +198,11 @@ The bucket is private. Create it once, then upload each photo with Wrangler:
 
 ```bash
 npx wrangler r2 bucket create kitchen-photos
+npx wrangler r2 bucket create kitchen-recordings
 npx wrangler r2 object put kitchen-photos/beach-01.565 --file beach-01.565 --remote
 ```
 
-The Worker does not change the pictures and has no upload. It sends the bytes as they are in the bucket.
+The Worker does not change the pictures and has no upload for them. It sends the bytes as they are in the bucket. The second bucket is for the recordings, which the board uploads itself.
 
 ## Deploy
 
@@ -192,7 +228,8 @@ npx wrangler deploy
 - The cache belongs to one Cloudflare location, and Cloudflare can delete a copy early.
 - The Worker reads at most 64 KB of a stop's answer and 4 MB of AEMET's. A longer one counts as a failed source.
 - Each request to a source has a 10 s limit. AEMET needs two requests for each piece, so a slow `/weather` can take 20 s. Give the board a longer timeout than that.
-- There is no limit on requests per robot. To stop a robot, take its token out of `ROBOT_TOKENS`.
+- There is no limit on requests per robot. To stop a robot, take its token out of `ROBOT_TOKENS`. A robot can fill at most 200 recordings of 90,528 bytes, about 18 MB.
+- A recording says when somebody opened and closed a fridge during a session that the person started. It has no names and no place, but it is still data from a home: keep the bucket private.
 - The bus times come from a web page, not from an API. If the operator changes the page, the stops show `e bad answer`. Its firewall refuses some clients (`e blocked`), so the Worker sends its own name as `User-Agent`.
 
 ## Data source

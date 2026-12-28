@@ -3,8 +3,11 @@
 #include <string.h>
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_random.h"
 #include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
 #include "fridge.h"
+#include "net.h"
 #include "sensors.h"
 #include "tr_ota.h"
 #include "ui.h"
@@ -60,13 +63,29 @@ static const step_t script[] = {
 #define STEPS ((int)(sizeof(script) / sizeof(script[0])))
 
 static const char *TAG = "record";
-static int16_t (*samples)[3]; // in the external RAM, taken once and kept
+// The recording is built in memory as the file itself: the header, the
+// readings and, once it ends, the requests right after the last reading. So
+// it can go out as it is, to the Worker and to GET /record.
+#define HEADER    16
+#define FILE_MAX  (HEADER + MAX_SAMPLES * 6 + MAX_EVENTS * 8)
+#define RETRY_MS  60000
+#define MAX_TRIES 10
+static uint8_t *file;         // in the external RAM, taken once and kept
+static int16_t (*samples)[3]; // inside file, after the header
 static struct {
     uint32_t sample;
     uint8_t kind;
 } events[MAX_EVENTS];
 static volatile bool on;
 static volatile int n_samples, n_events;
+static volatile int file_len; // 0: no whole file
+static volatile record_upload_t upload;
+static char id[17], why[16];
+static int tries;
+static int64_t retry_ms;
+// The ui task starts recordings and the net task sends them: `upload` says
+// who may touch the file, and it changes under this lock.
+static portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
 static int step;
 static int64_t step_ms, last_ms; // when this request began; the last reading's time
 
@@ -90,17 +109,28 @@ static void mark(int kind, int64_t ms)
 
 bool record_start(void)
 {
-    if (!samples) {
-        samples = heap_caps_malloc(sizeof(*samples) * MAX_SAMPLES, MALLOC_CAP_SPIRAM);
+    if (!file) {
+        file = heap_caps_malloc(FILE_MAX, MALLOC_CAP_SPIRAM);
     }
-    if (!samples) {
-        samples = heap_caps_malloc(sizeof(*samples) * MAX_SAMPLES, MALLOC_CAP_DEFAULT);
+    if (!file) {
+        file = heap_caps_malloc(FILE_MAX, MALLOC_CAP_DEFAULT);
     }
-    if (!samples) {
+    if (!file) {
         ESP_LOGW(TAG, "no memory for a recording");
         return false;
     }
+    taskENTER_CRITICAL(&mux);
+    const bool busy = upload == REC_UP_SENDING; // net.c reads the file right now
+    if (!busy) {
+        upload = REC_UP_NONE;
+    }
+    taskEXIT_CRITICAL(&mux);
+    if (busy) {
+        return false;
+    }
+    samples = (int16_t(*)[3])(file + HEADER); // malloc gives 4-byte alignment or better
     on = false;
+    file_len = 0;
     n_samples = n_events = 0;
     step = 0;
     last_ms = 0;
@@ -119,14 +149,79 @@ void record_stop(void)
     }
     on = false;
     mark(REC_END, now_ms());
-    // No request may point past the last reading.
-    for (int i = 0; i < n_events; i++) {
-        if (events[i].sample > (uint32_t)n_samples) {
-            events[i].sample = (uint32_t)n_samples;
-        }
-    }
     fridge_record(false);
-    ESP_LOGI(TAG, "recorded %d readings, %d requests", n_samples, n_events);
+    const int ns = n_samples, ne = n_events;
+    ESP_LOGI(TAG, "recorded %d readings, %d requests", ns, ne);
+    if (ns < SENSORS_MOTION_HZ || ns > MAX_SAMPLES || ne < 1 || ne > MAX_EVENTS) {
+        return; // under a second: nothing worth keeping
+    }
+    // The file: the header, the readings that are already in place, and the
+    // requests. The ESP32-S3 is little-endian, as the file.
+    memcpy(file, "KDR1", 4);
+    memcpy(file + 4, &(uint16_t){SENSORS_MOTION_HZ}, 2);
+    memcpy(file + 6, &(uint16_t){(uint16_t)ne}, 2);
+    memcpy(file + 8, &(uint32_t){(uint32_t)ns}, 4);
+    memset(file + 12, 0, 4);
+    uint8_t *e = file + HEADER + ns * 6;
+    for (int i = 0; i < ne; i++, e += 8) {
+        // No request may point past the last reading.
+        const uint32_t at = events[i].sample > (uint32_t)ns ? (uint32_t)ns : events[i].sample;
+        memcpy(e, &at, 4);
+        e[4] = events[i].kind;
+        memset(e + 5, 0, 3);
+    }
+    file_len = HEADER + ns * 6 + ne * 8;
+    // Its name at the Worker: 64 random bits. The same recording keeps it
+    // across tries, so a second try never makes a second copy.
+    snprintf(id, sizeof(id), "%08lx%08lx", (unsigned long)esp_random(),
+             (unsigned long)esp_random());
+    tries = 0;
+    retry_ms = 0;
+    why[0] = 0;
+    upload = net_demo() ? REC_UP_NONE : REC_UP_WAITING;
+}
+
+bool record_upload_take(const uint8_t **out, int *len, char out_id[17])
+{
+    if (now_ms() < retry_ms) {
+        return false;
+    }
+    taskENTER_CRITICAL(&mux);
+    const bool mine = upload == REC_UP_WAITING && !on && file_len > 0;
+    if (mine) {
+        upload = REC_UP_SENDING;
+    }
+    taskEXIT_CRITICAL(&mux);
+    if (!mine) {
+        return false;
+    }
+    *out = file;
+    *len = file_len;
+    memcpy(out_id, id, sizeof(id));
+    return true;
+}
+
+void record_upload_done(int status)
+{
+    if (upload != REC_UP_SENDING) {
+        return;
+    }
+    if (status == 200) {
+        ESP_LOGI(TAG, "recording %s is at the Worker", id);
+        upload = REC_UP_SAVED;
+        return;
+    }
+    if (status < 0) {
+        strlcpy(why, "no answer", sizeof(why));
+    } else {
+        snprintf(why, sizeof(why), "HTTP %d", status);
+    }
+    // No answer, or the Worker is in trouble: again in a minute, a few times.
+    // Anything else is a no (too big, full, wrong token): it stays here.
+    const bool again = (status < 0 || (status >= 500 && status != 507)) && ++tries < MAX_TRIES;
+    ESP_LOGW(TAG, "recording %s not sent (%s)%s", id, why, again ? ": again in a minute" : "");
+    retry_ms = now_ms() + RETRY_MS;
+    upload = again ? REC_UP_WAITING : REC_UP_FAILED;
 }
 
 void record_sample(const int16_t xyz[3], int64_t ms)
@@ -152,7 +247,9 @@ void record_get(record_state_t *out)
         .hint = script[at].hint,
         .left_s = on && left > 0 ? left : 0,
         .samples = n_samples,
+        .upload = upload,
     };
+    strlcpy(out->why, why, sizeof(out->why));
 }
 
 bool record_tick(record_state_t *out)
@@ -184,30 +281,22 @@ static esp_err_t record_get_file(httpd_req_t *req)
         tr_ota_send_error(req, "409 Conflict", "a recording runs\n");
         return ESP_OK;
     }
-    // Both counts are taken once: a session that starts meanwhile gives a
-    // wrong file, never a read outside the two arrays.
-    const int ns = n_samples, ne = n_events;
-    if (!samples || ns <= 0 || ns > MAX_SAMPLES || ne < 0 || ne > MAX_EVENTS) {
+    const int len = file_len;
+    if (!file || len <= 0 || len > FILE_MAX) {
         tr_ota_send_error(req, "404 Not Found", "no recording yet\n");
         return ESP_OK;
     }
-    uint8_t head[16] = {'K', 'D', 'R', '1', SENSORS_MOTION_HZ, 0, (uint8_t)ne, 0};
-    memcpy(head + 8, &(uint32_t){(uint32_t)ns}, 4); // the ESP32-S3 is little-endian, as the file
+    // A session that starts meanwhile gives a wrong file, never a read
+    // outside the buffer: len is taken once and is never above its size.
     httpd_resp_set_type(req, "application/octet-stream");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-    esp_err_t err = httpd_resp_send_chunk(req, (const char *)head, sizeof(head));
-    const char *p = (const char *)samples;
-    for (size_t left = (size_t)ns * sizeof(samples[0]); err == ESP_OK && left > 0;) {
-        const size_t part = left < 4096 ? left : 4096;
-        err = httpd_resp_send_chunk(req, p, (ssize_t)part);
+    esp_err_t err = ESP_OK;
+    const char *p = (const char *)file;
+    for (int left = len; err == ESP_OK && left > 0;) {
+        const int part = left < 4096 ? left : 4096;
+        err = httpd_resp_send_chunk(req, p, part);
         p += part;
         left -= part;
-    }
-    for (int i = 0; err == ESP_OK && i < ne; i++) {
-        uint8_t e[8] = {0};
-        memcpy(e, &events[i].sample, 4);
-        e[4] = events[i].kind;
-        err = httpd_resp_send_chunk(req, (const char *)e, sizeof(e));
     }
     return err == ESP_OK ? httpd_resp_send_chunk(req, NULL, 0) : err;
 }

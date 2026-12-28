@@ -11,7 +11,12 @@
   "preview_urls": false,
   "routes": [{ "pattern": "kitchen.diegoromero.es", "custom_domain": true }],
   // The photos: 320x240 RGB565 files, in a private bucket.
-  "r2_buckets": [{ "binding": "PHOTOS", "bucket_name": "kitchen-photos" }],
+  "r2_buckets": [
+    { "binding": "PHOTOS", "bucket_name": "kitchen-photos" },
+    // What the accelerometer felt in the guided sessions that teach the door
+    // model (.kdr files), one folder for each robot. Private too.
+    { "binding": "RECORDINGS", "bucket_name": "kitchen-recordings" },
+  ],
   // Workers Logs and traces: the upstream failures show up here.
   "observability": { "enabled": true, "traces": { "enabled": true } },
   // Secrets (wrangler secret put): AEMET_API_KEY, ROBOT_TOKENS (one token per

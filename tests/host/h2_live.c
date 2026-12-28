@@ -5,7 +5,8 @@
 //   cc -std=gnu17 -Wall -Wextra -Werror tests/host/h2_live.c
 //      cores3-lite/evo-07-kitchen/main/h2core.c -o .tools/h2_live
 //   .tools/h2_live [-n times] [-w seconds between] [-c cap] [-H name value]
-//      host[:port] path file
+//      [-d file] host[:port] path file
+// The answer's body goes to `file`. With -d, a POST of that file's bytes.
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -57,15 +58,15 @@ static int64_t p_now(void *io)
 
 static int usage(void)
 {
-    fprintf(stderr, "h2_live [-n times] [-w seconds] [-c cap] [-H name value] host[:port] path "
-                    "file\n");
+    fprintf(stderr, "h2_live [-n times] [-w seconds] [-c cap] [-H name value] "
+                    "[-d file] host[:port] path file\n");
     return 2;
 }
 
 int main(int argc, char **argv)
 {
     int times = 1, wait_s = 0, cap = 4 << 20, i = 1;
-    const char *header = NULL, *value = NULL;
+    const char *header = NULL, *value = NULL, *data = NULL;
     for (; i + 1 < argc && argv[i][0] == '-'; i += 2) {
         if (!strcmp(argv[i], "-n")) {
             times = atoi(argv[i + 1]);
@@ -73,6 +74,8 @@ int main(int argc, char **argv)
             wait_s = atoi(argv[i + 1]);
         } else if (!strcmp(argv[i], "-c")) {
             cap = atoi(argv[i + 1]);
+        } else if (!strcmp(argv[i], "-d")) {
+            data = argv[i + 1];
         } else if (!strcmp(argv[i], "-H") && i + 2 < argc) {
             header = argv[i + 1];
             value = argv[i + 2];
@@ -83,6 +86,17 @@ int main(int argc, char **argv)
     }
     if (argc - i != 3 || cap < 0) {
         return usage();
+    }
+    static uint8_t body[H2CORE_BODY_MAX + 1];
+    int body_len = 0;
+    if (data) {
+        FILE *d = fopen(data, "rb");
+        if (!d) {
+            perror(data);
+            return 1;
+        }
+        body_len = (int)fread(body, 1, sizeof(body), d);
+        fclose(d);
     }
     char host[64], where[80];
     snprintf(where, sizeof(where), "%s%s", argv[i], strchr(argv[i], ':') ? "" : ":443");
@@ -125,7 +139,9 @@ int main(int argc, char **argv)
                 sleep((unsigned)wait_s);
             }
             const int64_t t0 = p_now(NULL);
-            status = h2core_get(&c, argv[i + 1], header, value, out, cap, 15000, &len);
+            status = data ? h2core_post(&c, argv[i + 1], header, value, "application/octet-stream",
+                                        body, body_len, out, cap, 15000, &len)
+                          : h2core_get(&c, argv[i + 1], header, value, out, cap, 15000, &len);
             printf("%s%s: status %d, %d bytes, %d ms%s%s\n", argv[i], argv[i + 1], status, len,
                    (int)(p_now(NULL) - t0), c.goaway ? ", GOAWAY" : "", c.dead ? ", dead" : "");
         }

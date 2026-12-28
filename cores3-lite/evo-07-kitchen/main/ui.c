@@ -16,6 +16,7 @@
 #include "gfx.h"
 #include "img_converters.h"
 #include "net.h"
+#include "record.h"
 #include "sensors.h"
 #include "settings.h"
 #include "sound.h"
@@ -175,7 +176,12 @@ static void power_check(int64_t now, const status_t *s)
         ESP_LOGI(TAG, "power: %s", battery ? "battery" : "USB");
         fridge_use_gyro(!battery);
     }
-    radio(screen_on || !battery);
+    // A recording that still has to go to the Worker keeps Wi-Fi on. It gives
+    // up after a few minutes (record.c), so this cannot last.
+    record_state_t rec;
+    record_get(&rec);
+    const bool sending = rec.upload == REC_UP_WAITING || rec.upload == REC_UP_SENDING;
+    radio(screen_on || !battery || sending);
 }
 
 // Every second with the screen on: the light; every 5 s: the battery.
@@ -550,6 +556,9 @@ static esp_err_t kitchen_get(httpd_req_t *req)
     }
     fridge_t fr;
     fridge_get(&fr);
+    record_state_t rec;
+    record_get(&rec);
+    static const char *const sent[] = {"none", "waiting", "sending", "saved", "failed"};
     if (at < (int)sizeof(text)) {
         at +=
             snprintf(text + at, sizeof(text) - at,
@@ -557,12 +566,14 @@ static esp_err_t kitchen_get(httpd_req_t *req)
                      "\"open_s\":%d,\"count\":%d,\"last_s\":%d,\"longest_s\":%d,"
                      "\"by\":\"%s\",\"hz\":%.1f,\"lost\":%d,\"same\":%d,\"score\":%.2f},"
                      "\"power\":{\"battery\":%s,\"wifi\":%s,\"wifi_off_s\":%d},"
+                     "\"record\":{\"on\":%s,\"samples\":%d,\"upload\":\"%s\",\"why\":\"%s\"},"
                      "\"net\":{\"demo\":%s",
                      fr.sensor ? "true" : "false", fr.upright ? "true" : "false",
                      fr.open ? "true" : "false", (double)fr.angle, fr.open_s, fr.count, fr.last_s,
                      fr.longest_s, fr.gyro ? "gyro" : "model", (double)fr.hz, fr.lost, fr.same,
                      (double)fr.score, on_battery ? "true" : "false", radio_off ? "false" : "true",
                      radio_off_s + (radio_off ? (int)((t - radio_off_at) / 1000000) : 0),
+                     rec.on ? "true" : "false", rec.samples, sent[rec.upload], rec.why,
                      net_demo() ? "true" : "false");
     }
     static const char *const kinds[NET_KINDS] = {"weather", "transit", "photos", "plugs"};
