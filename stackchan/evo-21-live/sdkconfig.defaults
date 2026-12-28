@@ -8,18 +8,52 @@ CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="../../components/tr_ota/partitions.csv"
 CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
 # Its own name on the network: http://stackchan.local/
 CONFIG_TR_OTA_HOSTNAME="stackchan"
-# An IPv6 link-local address (tr_ota), so cores3-lite.local resolves at once
+# An IPv6 link-local address (tr_ota), so stackchan.local resolves at once
 # on macOS. Skip the duplicate check: with it the address never became valid.
 CONFIG_LWIP_IPV6_DUP_DETECT_ATTEMPTS=0
 
-# 8 MB quad PSRAM: the two camera frames, most of the encoder's work, the
-# talk's packets and logs. The CPU at 240 MHz and PSRAM at 80 MHz.
+# No /camera.jpg: track.c and video.c start and stop the camera by themselves.
+CONFIG_TR_WEB_CAMERA=n
+# The finder's camera driver (esp32-camera): only the GC0308 (smaller, and no
+# probes of other chips on our bus).
+CONFIG_OV7670_SUPPORT=n
+CONFIG_OV7725_SUPPORT=n
+CONFIG_NT99141_SUPPORT=n
+CONFIG_OV2640_SUPPORT=n
+CONFIG_OV3660_SUPPORT=n
+CONFIG_OV3640_SUPPORT=n
+CONFIG_OV5640_SUPPORT=n
+CONFIG_CAMERA_AF_SUPPORT=n
+CONFIG_GC2145_SUPPORT=n
+CONFIG_GC032A_SUPPORT=n
+CONFIG_BF3005_SUPPORT=n
+CONFIG_BF20A6_SUPPORT=n
+CONFIG_SC101IOT_SUPPORT=n
+CONFIG_SC030IOT_SUPPORT=n
+CONFIG_SC031GS_SUPPORT=n
+CONFIG_HM1055_SUPPORT=n
+CONFIG_HM0360_SUPPORT=n
+CONFIG_MEGA_CCM_SUPPORT=n
+CONFIG_GC0308_SUPPORT=y
+# Its buffer in internal RAM: 8 KB, as in 20-sleep. (Frames straight into
+# PSRAM, CONFIG_CAMERA_PSRAM_DMA, saved it all, but the camera timed out on
+# most frames.)
+CONFIG_CAMERA_DMA_BUFFER_SIZE_MAX=8192
+# Face detection (esp-dl): the small two-stage model (MSR + MNP, 190 KB),
+# kept in the app's flash.
+CONFIG_FLASH_HUMAN_FACE_DETECT_MSRMNP_S8_V1=y
+CONFIG_HUMAN_FACE_DETECT_MSRMNP_S8_V1=y
+CONFIG_HUMAN_FACE_DETECT_MODEL_IN_FLASH_RODATA=y
+
+# 8 MB quad PSRAM: the camera frames, the face model, most of the encoder's
+# work, the talk's packets and logs. The CPU at 240 MHz and PSRAM at 80 MHz.
 CONFIG_SPIRAM=y
 CONFIG_SPIRAM_MODE_QUAD=y
 CONFIG_SPIRAM_SPEED_80M=y
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
-# Code for size, as 04-talk; main/ is -O2 (its CMakeLists.txt).
-CONFIG_COMPILER_OPTIMIZATION_SIZE=y
+# Code built for speed, as in 20-sleep: the face model, the encoder and the
+# talk all gain from it.
+CONFIG_COMPILER_OPTIMIZATION_PERF=y
 # 1 ms ticks: the ICE checks and the playback's 20 ms blocks keep time better.
 CONFIG_FREERTOS_HZ=1000
 # Static buffers marked EXT_RAM_BSS_ATTR (webrtc.c's packets and streams, used
@@ -38,8 +72,8 @@ CONFIG_LWIP_UDP_RECVMBOX_SIZE=32
 # instead of 46-51. Costs 16 KB of internal RAM.
 CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB=y
 
-# Internal RAM: the encoder takes what it can at boot (video.c), TLS and DTLS
-# need some more. TLS, Wi-Fi and lwIP buffers in PSRAM; Wi-Fi and lwIP code
+# Internal RAM: the encoder takes what it can when the video starts
+# (video.c), TLS and DTLS need some more. TLS, Wi-Fi and lwIP buffers in PSRAM; Wi-Fi and lwIP code
 # out of IRAM (IRAM and data share the same 512 KB); 6 fixed receive buffers.
 CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
 CONFIG_LWIP_IRAM_OPTIMIZATION=n
@@ -84,18 +118,23 @@ CONFIG_MBEDTLS_ECP_FIXED_POINT_OPTIM=y
 CONFIG_TR_OTA_PRIVATE_READS=y
 # The CPU per task and the bench tools are in the debug build only
 # (sdkconfig.debug).
-# Low power (tr_sleep, after 1 minute with no touch and no talk): the CPU at
-# 80 MHz with light sleep between ticks, Wi-Fi still connected (modem sleep).
-# Awake, tr_sleep holds the CPU at full speed and keeps light sleep off, so
-# talks run as before. The audio stops first (I2S keeps the CPU awake).
+# Low power (tr_sleep, on battery after 2 minutes with no face, no touch and
+# no talk): the CPU at 80 MHz with light sleep between ticks, Wi-Fi still
+# connected (modem sleep). Awake, tr_sleep holds the CPU at full speed and
+# keeps light sleep off, so talks run as before.
 CONFIG_PM_ENABLE=y
 CONFIG_FREERTOS_USE_TICKLESS_IDLE=y
 # The CPU keeps its power in light sleep: powering it down needs about 18 KB
-# of internal RAM, which the camera talk needs. 20-sleep's two Wi-Fi sleep
-# options (about 10 mA less asleep) also cost about 12 KB, so they stay off.
+# of internal RAM, which the talk needs.
 CONFIG_PM_POWER_DOWN_CPU_IN_LIGHT_SLEEP=n
+# Asleep, the CPU wakes for each beacon of the router. These two keep the
+# Wi-Fi code that runs then in internal RAM, and turn the radio's digital part
+# off in between: about 10 mA less asleep, for about 12 KB of internal RAM
+# (20-sleep's README has the numbers).
+CONFIG_ESP_WIFI_SLP_IRAM_OPT=y
+CONFIG_ESP_PHY_MAC_BB_PD=y
 
-# mDNS (cores3-lite.local) is not urgent: its task stack and its memory in
+# mDNS (stackchan.local) is not urgent: its task stack and its memory in
 # PSRAM, to keep internal RAM for talks.
 CONFIG_MDNS_TASK_CREATE_FROM_SPIRAM=y
 CONFIG_MDNS_MEMORY_ALLOC_SPIRAM=y

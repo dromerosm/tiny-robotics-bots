@@ -1,18 +1,19 @@
-menu "06-video bench tools"
+menu "21-live bench tools"
     # Off in the normal build. On in the debug build (VARIANT=debug, see
-    # sdkconfig.debug): GET /video/frame and /screen, POST /video
-    # test=, ask=, page= and reg=, the raw events and the
-    # CPU per task in GET /video. All of them still need the X-Token.
+    # sdkconfig.debug): GET /video/frame, POST /video ask=, tls=, warm=
+    # and reg=, the raw events and the CPU per task in GET /video. All of
+    # them still need the X-Token. The name is evo-06-video's: its talk
+    # files are used here as they are.
     config EVO06_DEBUG
         bool "Bench and debug tools"
         default n
 endmenu
 
-menu "06-video Worker"
+menu "21-live Worker"
     # From environment variables, as the Wi-Fi settings: scripts/build.sh
     # passes them from the file in WIFI_ENV. Never in git.
     config TALK_URL
-        string "Talk Worker URL (wss://.../live; 06-video posts to /rtc on the same host)"
+        string "Talk Worker URL (wss://.../live; 21-live posts to /rtc on the same host)"
         default "$(TALK_URL)"
     config TALK_TOKEN
         string "Robot token for the talk Worker"

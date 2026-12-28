@@ -19,6 +19,9 @@ typedef enum { LIVE_OFF, LIVE_CONNECTING, LIVE_TALKING, LIVE_CLOSING } live_stat
 void live_mark(const char *step);
 // Set up the tasks. audio_start() and video_init() come first.
 esp_err_t live_init(void);
+// A function to call before each talk takes the audio, the camera and the internal RAM. It
+// returns when the rest of the robot has let go of them (track_quiet). Set once, at boot.
+void live_set_quiet_hook(void (*hook)(void));
 // Start or end a talk.
 void live_start(void);
 void live_stop(void);

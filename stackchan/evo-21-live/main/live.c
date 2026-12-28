@@ -34,7 +34,6 @@
 #include "sdkconfig.h"
 #include "tr_ota.h"
 #include "tr_board.h"
-#include "ui.h"
 #include "video.h"
 #include "webrtc.h"
 
@@ -323,13 +322,6 @@ static void video_out(const uint8_t *h264, int len, int64_t ts_us)
     webrtc_video(ts_us - t_tap, h264, len);
 }
 
-#if CONFIG_EVO06_DEBUG
-// POST /video?test=encode: encode, send nothing.
-static void video_discard(const uint8_t *h264, int len, int64_t ts_us)
-{
-}
-#endif
-
 // ---------------------------------------------------------------------------
 // The session
 
@@ -352,10 +344,6 @@ static void live_url(char *url, size_t size)
 static volatile int tls_ok, tls_fail, tls_left, tls_ms, tls_warm, tls_st, tls_len;
 static volatile bool tls_whole;
 static char crypto_text[96];
-
-static void no_audio_out(const uint8_t *ulaw, int n)
-{
-}
 
 static void crypto_task(void *arg)
 {
@@ -485,12 +473,24 @@ static bool session_open(void)
 
 static void talk_loop(void);
 
+// Called before each talk takes the audio, the camera and the internal RAM: on the StackChan the
+// face finder stops, gives its camera and its memory back, and the servos lose their power.
+static void (*quiet_hook)(void);
+
+void live_set_quiet_hook(void (*hook)(void))
+{
+    quiet_hook = hook;
+}
+
 static void talk_task(void *arg)
 {
     for (;;) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
         if (state != LIVE_CONNECTING) {
             continue;
+        }
+        if (quiet_hook) {
+            quiet_hook();
         }
         last_error[0] = event_types[0] = last_type[0] = connect_why[0] = 0;
 #if CONFIG_EVO06_DEBUG
@@ -504,8 +504,13 @@ static void talk_task(void *arg)
         tx_count = rx_count = 0;
         window = esp_timer_get_time();
         esp_wifi_set_ps(WIFI_PS_NONE); // no modem sleep in a talk: less delay
+        // TLS for the Worker and DTLS need some internal RAM (their big buffers are in PSRAM).
+        // Checked here, after the finder gave its memory back.
+        const size_t free_int = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
         if (!CONFIG_TALK_URL[0] || !CONFIG_TALK_TOKEN[0]) {
             set_error("no Worker set (TALK_URL, TALK_TOKEN)");
+        } else if (free_int < 40 * 1024) {
+            set_error("not enough memory (%u KB internal)", (unsigned)(free_int / 1024));
         } else if (session_open()) {
             talk_loop();
         }
@@ -610,12 +615,6 @@ void live_start(void)
     }
     if (!talk_task_h) {
         set_error("no talk task: no memory at boot");
-        return;
-    }
-    // TLS for the Worker and DTLS need some internal RAM (their big buffers are in PSRAM).
-    const size_t free_int = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
-    if (free_int < 40 * 1024) {
-        set_error("not enough memory (%u KB internal)", (unsigned)(free_int / 1024));
         return;
     }
     t_tap = esp_timer_get_time();
@@ -877,11 +876,16 @@ esp_err_t live_get(httpd_req_t *req)
         unsigned v;
         live_talk_copy(t, sizeof(t), &v);
         send_text(req, "talk:");
-        for (char *p = t; *p; p++) {
+        // Each turn in one piece: sent a byte at a time (as before 2026-12-28), a long talk
+        // made hundreds of small packets, and the voice had a gap at every GET /video.
+        for (char *p = t; *p;) {
             if (*p == '\x01' || *p == '\x02') {
                 send_text(req, *p == '\x01' ? "\n  you: " : "\n  bot: ");
+                p++;
             } else {
-                httpd_resp_send_chunk(req, p, 1);
+                const size_t n = strcspn(p, "\x01\x02");
+                httpd_resp_send_chunk(req, p, (ssize_t)n);
+                p += n;
             }
         }
         send_text(req, "\n");
@@ -954,18 +958,6 @@ esp_err_t live_post(httpd_req_t *req)
             live_camera(value[0] != '0');
         }
 #if CONFIG_EVO06_DEBUG
-        // Tests with no talk, with the audio running: the camera alone
-        // (test=cam), the camera and the encoder (test=encode), or off.
-        if (httpd_query_key_value(query, "test", value, sizeof(value)) == ESP_OK &&
-            state == LIVE_OFF) {
-            if (strcmp(value, "cam") == 0) {
-                video_on(NULL);
-            } else if (strcmp(value, "encode") == 0) {
-                video_on(video_discard);
-            } else {
-                video_off();
-            }
-        }
         // ask=1: in a talk, asks the model by text what the camera shows, to
         // check the video without speaking to the robot.
         if (httpd_query_key_value(query, "crypto", value, sizeof(value)) == ESP_OK) {
@@ -1002,12 +994,27 @@ esp_err_t live_post(httpd_req_t *req)
         if (httpd_query_key_value(query, "droprx", value, sizeof(value)) == ESP_OK) {
             webrtc_drop_audio = atoi(value);
         }
+        // ask=2: asks for a story of a minute, to check that a long answer plays with no gaps.
         if (httpd_query_key_value(query, "ask", value, sizeof(value)) == ESP_OK &&
             state == LIVE_TALKING) {
-            send_event("{\"type\":\"response.item.create\",\"item\":{\"type\":\"message\","
-                       "\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":"
-                       "\"Describe en una frase lo que ves ahora mismo por la camara.\"}]}}");
+            send_event(atoi(value) == 2
+                           ? "{\"type\":\"response.item.create\",\"item\":{\"type\":\"message\","
+                             "\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":"
+                             "\"Cuenta un cuento que dure un minuto entero, de un tiron, sin "
+                             "hacer preguntas.\"}]}}"
+                           : "{\"type\":\"response.item.create\",\"item\":{\"type\":\"message\","
+                             "\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":"
+                             "\"Describe en una frase lo que ves ahora mismo por la camara.\"}]}}");
             send_event("{\"type\":\"response.create\"}");
+        }
+        // keep=0|2|3: which part of the encoder's memory stays in internal RAM (video.h), then
+        // a restart.
+        if (httpd_query_key_value(query, "keep", value, sizeof(value)) == ESP_OK &&
+            state == LIVE_OFF) {
+            video_keep(atoi(value));
+            httpd_resp_sendstr(req, "restarting\n");
+            vTaskDelay(pdMS_TO_TICKS(500));
+            esp_restart();
         }
 #endif
         // sleep=1: sleep now (not in a talk); wake=1: wake now.
@@ -1024,7 +1031,6 @@ esp_err_t live_post(httpd_req_t *req)
             return httpd_resp_sendstr(req, tr_sleep_wake() == ESP_OK ? "awake\n" : "no answer\n");
         }
 #if CONFIG_EVO06_DEBUG
-        // page=-1: the talk screen; page=0..4: an info page (without reg=).
         if (httpd_query_key_value(query, "noclaim", value, sizeof(value)) == ESP_OK) {
             crypto_skip_claim_once();
             httpd_resp_sendstr(req, "restarting without the crypto DMA claim\n");
@@ -1049,27 +1055,6 @@ esp_err_t live_post(httpd_req_t *req)
         }
         if (httpd_query_key_value(query, "release", value, sizeof(value)) == ESP_OK) {
             crypto_dma_release();
-            httpd_resp_set_type(req, "text/plain");
-            return httpd_resp_sendstr(req, "ok");
-        }
-        if (httpd_query_key_value(query, "audio", value, sizeof(value)) == ESP_OK &&
-            state == LIVE_OFF) {
-            if (atoi(value)) {
-                audio_talk_start(no_audio_out); // as Check: the audio on, sent nowhere
-            } else {
-                audio_talk_stop();
-            }
-            httpd_resp_set_type(req, "text/plain");
-            return httpd_resp_sendstr(req, "ok");
-        }
-        if (httpd_query_key_value(query, "check", value, sizeof(value)) == ESP_OK) {
-            ui_check(atoi(value));
-            httpd_resp_set_type(req, "text/plain");
-            return httpd_resp_sendstr(req, "ok");
-        }
-        if (httpd_query_key_value(query, "reg", value, sizeof(value)) != ESP_OK &&
-            httpd_query_key_value(query, "page", value, sizeof(value)) == ESP_OK) {
-            ui_show(atoi(value));
             httpd_resp_set_type(req, "text/plain");
             return httpd_resp_sendstr(req, "ok");
         }

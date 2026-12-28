@@ -15,8 +15,10 @@
 // The target grows by a block at each underrun (up to TGT_MAX) and comes back by half a block after
 // 10 s without one. Over the target by DRAIN, quiet blocks are skipped (no voice is cut); a jump
 // back to the target is kept for a buffer over CUT.
-#define START   1600 // 100 ms buffered before playing starts: the target at the start of a talk
-#define TGT_MAX 3200 // 200 ms
+// 160 ms, not evo-06-video's 100: on the StackChan the Wi-Fi held the voice back for 60 to 140 ms
+// two or three times a minute, and each time a 100 ms buffer ran dry in the middle of a word.
+#define START   2560 // 160 ms buffered before playing starts: the target at the start of a talk
+#define TGT_MAX 4160 // 260 ms
 #define DRAIN   1600 // 100 ms over the target: skip quiet blocks
 #define CUT     8000 // 500 ms buffered: jump back to the target (peer clock far off)
 #define QUIET   300  // a block whose peak is below this is silence
