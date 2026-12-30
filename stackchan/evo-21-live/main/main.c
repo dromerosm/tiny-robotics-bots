@@ -15,9 +15,9 @@
 // - When the talk ends, following starts again.
 //
 // Tap the mouth on the screen to start a talk. Tap it again to end the talk, or to cancel it
-// while it connects. Only that tap opens a connection to the Worker or to OpenAI: no request over
-// Wi-Fi starts a talk, and nothing is opened ahead. POST /talk?stop=1 ends one. A talk also ends by
-// itself after 5 minutes, and after 2 minutes on standby (nobody speaks).
+// while it connects. On the robot nothing else opens a connection to the Worker or to OpenAI, not
+// even ahead of a talk. For tests, POST /talk?start=1 or stop=1 does the same as the tap. A talk
+// ends by itself after 5 minutes, and after 2 minutes on standby (nobody speaks).
 //
 // The face's color: white off, yellow while a talk connects, blue while the robot listens, dark
 // blue on standby. The 12 side LEDs: yellow, one more LED on each side every 200 ms, while it
@@ -53,7 +53,7 @@
 // front of the sensor too, so a shorter time opened the status screen by mistake.
 //
 // Sleep: on battery, after 2 minutes with no face (and no touch or talk) the robot sleeps, as in
-// 20-sleep. A touch on the head wakes it.
+// 20-sleep. A touch on the head wakes it, and so does a talk started from the page.
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -567,7 +567,6 @@ static esp_err_t face_get(httpd_req_t *req)
     }
     const int n = snprintf(text, sizeof(text),
                            "views: face status track\nview: %s\nscreen: %s, %s\ntalk: %s\n"
-                           "talk starts: with a tap on the mouth only\n"
                            "video: %s\nfollowing: %s\n",
                            view_names[shown], screen_off ? "off (nobody there)" : "on", light,
                            live_standby()            ? "on, standby"
@@ -757,7 +756,7 @@ void app_main(void)
         {.uri = "/face", .method = HTTP_POST, .handler = face_post},
         {.uri = "/video", .method = HTTP_GET, .handler = live_get},
         {.uri = "/video", .method = HTTP_POST, .handler = live_post},
-        {.uri = "/talk", .method = HTTP_POST, .handler = live_post}, // the page's End button
+        {.uri = "/talk", .method = HTTP_POST, .handler = live_post}, // the page's Talk buttons
         {.uri = "/track.csv", .method = HTTP_GET, .handler = events_csv},
         {.uri = "/cam", .method = HTTP_GET, .handler = cam_get},
         {.uri = "/cam", .method = HTTP_POST, .handler = cam_post},

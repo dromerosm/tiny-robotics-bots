@@ -403,9 +403,7 @@ function showFace(t) {
   // Each pair of buttons shows only when the example has that line in GET /face.
   $("idleon").hidden = $("idleoff").hidden = !f.has("looking around");
   $("followon").hidden = $("followoff").hidden = !f.has("following");
-  $("talkoff").hidden = !f.has("talk");
-  // A "talk starts:" line: the talk starts on the robot, never from here (21-live).
-  $("talkon").hidden = !f.has("talk") || f.has("talk starts");
+  $("talkon").hidden = $("talkoff").hidden = !f.has("talk");
   $("recon").hidden = $("recoff").hidden = !f.has("recording");
   // The filled button is the mode the robot is in now. A pair with two
   // modes (follow or not) always has one filled. A talk and a recording

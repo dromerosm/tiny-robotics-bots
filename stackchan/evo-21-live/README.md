@@ -2,7 +2,7 @@
 
 Two robots in one, and they take turns. Out of a talk it is [20-sleep](../evo-20-sleep): the head follows one face and turns toward movement. In a talk it is the CoreS3 Lite's [06-video](../../cores3-lite/evo-06-video): GPT-Live (`gpt-live-1.2`) over our own WebRTC, with the camera as live video when you ask for it.
 
-Tap the mouth on the screen to start a talk, and tap it again to end it. That tap is the only way to start one. In a talk, tap the camera icon under the mouth and the model sees what the robot sees. Stroke the head and the eyes turn happy.
+Tap the mouth on the screen to start a talk, and tap it again to end it. In a talk, tap the camera icon under the mouth and the model sees what the robot sees. Stroke the head and the eyes turn happy.
 
 Removed from 20-sleep: the recorder, the StickS3 remote and the old talk over a WebSocket. The camera view, the status screen and the page at `http://stackchan.local/app` stay.
 
@@ -26,7 +26,7 @@ A talk stops everything else first, and nothing moves or looks for faces while i
 
 | When | What happens |
 | --- | --- |
-| A tap on the mouth starts a talk | `track_quiet()`: the finder stops, the camera and the face model give their memory back (7 ms), and the servos lose their power. The head stays where it was: on you |
+| A talk starts | `track_quiet()`: the finder stops, the camera and the face model give their memory back (7 ms), and the servos lose their power. The head stays where it was: on you |
 | In the talk | The camera is free. The icon under the mouth starts and stops the video (`cam.c`, `video.c`). It is off at the start of every talk, and off on standby: OpenAI bills video by the minute |
 | The talk ends | The finder takes the camera again and loads the model (about 0.6 s), and the head follows again |
 
@@ -44,7 +44,7 @@ The talk's files are copies of 06-video's. A check in `scripts/test-host.sh` fai
 | Something right in front of the camera | Scared eyes, wide open with a small pupil. Held there for 3 s: opens the status screen, or closes it. X closes it too |
 | The head | Happy eyes (^ ^) for 1.5 s, and it wakes the robot. Nothing else |
 
-Only the tap on the mouth opens a connection to the Worker or to OpenAI. The robot opens nothing ahead, and no request over Wi-Fi can start a talk: `start=1` gets a 403, in the debug build too. For a day it opened the connection to the Worker when it saw a face, to save time. We took that out on purpose, although a talk now starts a little slower.
+On the robot, only the tap on the mouth opens a connection to the Worker or to OpenAI. Nothing is opened ahead: for a day the robot did it when it saw a face, to save time, and we took that out on purpose. A talk can also start with a request over Wi-Fi or from the page at `/app`, for tests.
 
 The proximity sensor is next to the camera, above the screen. In 20-sleep a hand held there for a second opened the status screen. Here a finger on its way to the mouth did the same, so the hand must now stay for 3 s.
 
@@ -56,9 +56,9 @@ On battery the robot sleeps after 2 minutes with no face, no touch and no talk, 
 
 On USB power it never sleeps, so the screen stayed on all day. Now the screen alone turns off after 2 minutes with none of those and no movement (`tr_sleep_idle()` in [tr_board](../../components/tr_board#sleep)). The rest keeps running: the camera still looks for faces and the head still turns.
 
-The screen comes back when the robot finds a face or sees movement, or when you touch the screen or the head. Movement counts as it does for the head: not in a dark room (under 0.5 lux the picture is noise), and not with something right in front of the camera. The touch that turns it on does nothing else, so it cannot start a talk by mistake. `GET /face` shows `screen: off (nobody there)` while it is off.
+The screen comes back when the robot finds a face or sees movement, when you touch the screen or the head, or when a talk starts. Movement counts as it does for the head: not in a dark room (under 0.5 lux the picture is noise), and not with something right in front of the camera. The touch that turns it on does nothing else, so it cannot start a talk by mistake. `GET /face` shows `screen: off (nobody there)` while it is off.
 
-Checked on the robot with the time set to 15 s (`POST /sleep?after=15`). The screen went off after 15 s. A request from the page turned it on, and it went off again 15 s later. With the screen off the finder still looked for a face 2.5 times a second.
+Checked on the robot with the time set to 15 s (`POST /sleep?after=15`). The screen went off after 15 s. A request from the page and a talk started from the page turned it on, and it went off again 15 s after each. With the screen off the finder still looked for a face 2.5 times a second.
 
 ## The backlight follows the room's light
 
@@ -201,7 +201,7 @@ A talk ends by itself after 5 minutes, and after 2 minutes on standby (nobody sp
 | `POST /face?backlight=N` | Keep the backlight at N % (1 to 100). `0` follows the light again |
 | `POST /face?half=..&fix=..&zoom=..&aim=..&motion=..&watch=..` | Follow settings, as in 20-sleep |
 | `GET /video` | The talk: its state and steps, audio, video, WebRTC and data channel numbers, the talk so far, RAM, stacks, the last crash and the boot steps |
-| `POST /video?stop=1` | Ends a talk. `POST /talk` is the same, for the page at `/app`. `start=1` gets a 403: only a tap on the mouth starts a talk |
+| `POST /video?start=1` / `stop=1` | Start or end a talk. `POST /talk` is the same, for the page at `/app` |
 | `POST /video?cam=0\|1&fps=N&qp=N&volume=N&aec=0\|1\|2&voice=NAME` | Settings. `cam` works in a talk only |
 | `GET /track.csv` | The record of finds and head moves |
 | `GET /cam`, `POST /cam?reg=0xEE&val=0xFF` | The camera test (frames a second, brightness, contrast) and the sensor's exposure and gain registers. The second writes one, until the camera starts again |
@@ -218,7 +218,7 @@ Only in the debug build:
 | `POST /video?ask=1` / `ask=2` / `ask=3` | In a talk: asks the model by text what the camera shows, for a story of a minute, or for something from the owner's notes |
 | `POST /video?droprx=N` | Drops every Nth incoming audio packet, to test the concealment |
 | `GET /video/frame` | The last frame as the encoder rebuilt it: 256 x 192 I420, no header |
-| The rest | As in [06-video](../../cores3-lite/evo-06-video#endpoints): `tls`, `crypto`, `gdma`, `reg` |
+| The rest | As in [06-video](../../cores3-lite/evo-06-video#endpoints): `tls`, `warm`, `crypto`, `gdma`, `reg` |
 
 ## Checked on the robot
 
@@ -226,7 +226,7 @@ On 2026-12-28, on USB power:
 
 - A talk stopped the finder and the servos, and the finder came back after it.
 - The camera icon started the video in a talk, and the model saw the picture.
-- The voice numbers above, in talks started from the Mac (a request that is gone now).
+- The voice numbers above, in talks started from the Mac (`POST /video?start=1`).
 - The talk still reaches the owner's notes (the Second Brain of the [talk-key](../../workers/talk-key#second-brain) Worker). Asked by text for a pending task, the model handed the question to `gpt-6-luna`, the Worker ran `brain_ask`, and the robot said a task that is in the notes.
 - The emulator test (`scripts/smoke.sh`) and the host tests.
 

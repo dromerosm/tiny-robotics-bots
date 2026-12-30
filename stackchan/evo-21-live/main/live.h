@@ -22,9 +22,12 @@ esp_err_t live_init(void);
 // A function to call before each talk takes the audio, the camera and the internal RAM. It
 // returns when the rest of the robot has let go of them (track_quiet). Set once, at boot.
 void live_set_quiet_hook(void (*hook)(void));
-// Start or end a talk. Only the tap on the mouth (main.c) may call live_start().
+// Start or end a talk.
 void live_start(void);
 void live_stop(void);
+// Opens the Worker's connection ahead of a talk. Only for tests (POST /video?warm=1): on the robot
+// only a tap on the mouth opens a connection.
+void live_prewarm(void);
 // The check screen takes the audio and the camera (on) and gives them back (off). On fails while a
 // talk runs or closes; while held, live_start() starts nothing.
 bool live_hold(bool on);
@@ -63,7 +66,7 @@ unsigned live_talk_version(void);
 bool live_talked(void);
 int live_audio_tx(void);
 int live_audio_rx(void);
-// GET /video: state and numbers. POST /video (token): stop=1,
+// GET /video: state and numbers. POST /video (token): start=1, stop=1,
 // cam=0|1, fps=N, qp=N, volume=N, aec=0|1|2, voice=NAME, and with no talk
 // test=cam|encode|off (the camera alone, or camera and encoder, no network).
 esp_err_t live_get(httpd_req_t *req);
