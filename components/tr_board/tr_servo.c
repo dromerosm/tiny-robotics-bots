@@ -133,21 +133,10 @@ static void send_packet(uint8_t id, uint8_t inst, const uint8_t *params, int n)
     uart_wait_tx_done(SERVO_UART, pdMS_TO_TICKS(REPLY_MS));
 }
 
-// Read the answer: FF FF id len error data... checksum. It skips our own
-// packet if the bus echoes it back.
-static esp_err_t read_reply(uint8_t id, uint8_t *data, int n)
+// Look for a whole answer in the first got bytes: FF FF id len error data... checksum. It skips
+// our own packet if the bus echoes it back.
+static bool find_reply(const uint8_t *buf, int got, uint8_t id, uint8_t *data, int n)
 {
-    uint8_t buf[32];
-    int got = 0;
-    const int64_t end = esp_timer_get_time() + REPLY_MS * 1000;
-    while (got < (int)sizeof(buf) && esp_timer_get_time() < end) {
-        const int r = uart_read_bytes(SERVO_UART, buf + got, sizeof(buf) - got, pdMS_TO_TICKS(2));
-        if (r > 0) {
-            got += r;
-        } else if (got >= 6 + n) {
-            break;
-        }
-    }
     for (int i = 0; i + 6 + n <= got; i++) {
         if (buf[i] != 0xFF || buf[i + 1] != 0xFF || buf[i + 2] != id || buf[i + 3] != n + 2) {
             continue;
@@ -160,7 +149,29 @@ static esp_err_t read_reply(uint8_t id, uint8_t *data, int n)
             continue; // not a valid answer: maybe our own echo, keep looking
         }
         memcpy(data, buf + i + 5, n);
-        return ESP_OK;
+        return true;
+    }
+    return false;
+}
+
+// Read the answer, and return as soon as it is whole.
+static esp_err_t read_reply(uint8_t id, uint8_t *data, int n)
+{
+    uint8_t buf[32];
+    int got = 0;
+    const int64_t end = esp_timer_get_time() + REPLY_MS * 1000;
+    while (got < (int)sizeof(buf) && esp_timer_get_time() < end) {
+        // First the bytes of one answer. Asking for more would wait for bytes that never come.
+        // If they are not the answer (an echo came first), then one more at a time.
+        const int want = got < 6 + n ? 6 + n - got : 1;
+        const int r = uart_read_bytes(SERVO_UART, buf + got, want, pdMS_TO_TICKS(2));
+        if (r <= 0) {
+            continue;
+        }
+        got += r;
+        if (find_reply(buf, got, id, data, n)) {
+            return ESP_OK;
+        }
     }
     return got ? ESP_ERR_INVALID_RESPONSE : ESP_ERR_TIMEOUT;
 }
