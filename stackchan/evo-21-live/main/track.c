@@ -28,6 +28,7 @@
 #include "events.h"
 #include "face.h"
 #include "light.h"
+#include "noise.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/idf_additions.h"
 #include "freertos/queue.h"
@@ -191,6 +192,8 @@ static volatile float err_x, err_y;
 // them), and the settings in use (track_motion_tune, track_watch).
 static watch_t watch;
 static volatile int motion_diff = MOTION_DIFF, motion_min = MOTION_MIN;
+// The limit in use: motion_diff, or more with a noisy picture (noise.h). The finder writes it.
+static volatile int motion_diff_now = MOTION_DIFF;
 static volatile int watch_ms = WATCH_MS, watch_ref_ms = WATCH_REF_MS, watch_need = 2;
 // Frames with movement, movements the finder was sure of, and what a look
 // for movement costs (the finder writes them).
@@ -251,6 +254,27 @@ static void log_memory(const char *what, int64_t t0)
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024,
              (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024,
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024);
+}
+
+// More gain for a dim room. The GC0308 sets its own exposure and gain, up to limits the driver
+// writes at the start. With those the picture is short of light even in a lit room, and in a room
+// at night it is almost black: brightness 22 to 34 of 255, contrast 9 (2026-12-30). With the two
+// limits of the automatic gain at their highest the same room gives brightness 93 and contrast
+// 42, at the same 20 frames per second, and a face in front of the robot is found 2 to 6 times
+// as often. With light the sensor uses less gain by itself. A longer exposure helps less and
+// costs frames: 3 times the exposure gave brightness 50 at 7 frames per second.
+#define CAM_POST_GAIN_MAX 0xee // driver: 0xa0
+#define CAM_PRE_GAIN_MAX  0xef // driver: 0x40
+static void cam_gain(void)
+{
+    sensor_t *s = esp_camera_sensor_get();
+    if (!s || s->id.PID != GC0308_PID) {
+        return;
+    }
+    if (s->set_reg(s, CAM_POST_GAIN_MAX, 0xFF, 0xFF) < 0 ||
+        s->set_reg(s, CAM_PRE_GAIN_MAX, 0xFF, 0xFF) < 0) {
+        ESP_LOGW(TAG, "camera: the gain limits were not set");
+    }
 }
 
 // The camera test: 21 frames one after the other, no find. With
@@ -338,7 +362,7 @@ static bool watch_frame(const camera_fb_t *fb, int64_t taken, watch_out_t *out)
     // looks are (a look with a find takes longer than watch_ms).
     const int64_t apart = cfg.ref_us + 2 * (watch_ms + SLOW_FIND_MS) * 1000LL;
     cfg.old_us = apart > 2 * cfg.ref_us ? apart : 2 * cfg.ref_us;
-    cfg.diff = motion_diff;
+    cfg.diff = motion_diff_now = noise_diff(motion_diff, noise100);
     cfg.min_cells = motion_min;
     cfg.max_cells = MOTION_MAX;
     cfg.need = watch_need;
@@ -435,6 +459,7 @@ static void finder_task(void *arg)
                 want = false;
                 continue;
             }
+            cam_gain();
             loaded = ever_loaded = true;
             watch_reset(&watch); // a new start: no frame to compare with
             finds = ms_sum = age_sum = wait_sum = looks = 0;
@@ -1237,13 +1262,14 @@ int track_status(char *text, size_t size)
     at += m;
     return at + snprintf(text + at, size - at,
                          "movement: %d turns, %d skipped (dark or near), %d skipped (the head "
-                         "slipped), last %d cells, diff %d, min %d cells, %d ms after the torque "
-                         "goes off\n"
+                         "slipped), last %d cells, diff %d (%d now, with the noise), min %d cells, "
+                         "%d ms after the torque goes off\n"
                          "watch: %d.%d looks/s of %d us, every %d ms against %d ms before, %d of "
                          "3 frames; %d frames with movement, sure %d times\n",
                          motion_turns, motion_skipped, motion_slips, motion_last, motion_diff,
-                         motion_min, torque_settle_ms, watch_fps10 / 10, watch_fps10 % 10, watch_us,
-                         watch_ms, watch_ref_ms, watch_need, motion_frames, motion_sure);
+                         motion_diff_now, motion_min, torque_settle_ms, watch_fps10 / 10,
+                         watch_fps10 % 10, watch_us, watch_ms, watch_ref_ms, watch_need,
+                         motion_frames, motion_sure);
 }
 
 void track_smooth(int min_ms, float gain, float out)

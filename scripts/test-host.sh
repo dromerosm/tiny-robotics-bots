@@ -20,6 +20,7 @@ for test in tests/host/test_*.c; do
     # Its HTTP/2 client reads frames from the network: the same.
     test_h2) extra="cores3-lite/evo-07-kitchen/main/h2core.c -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all" ; libs="" ;;
     test_backlight) extra="stackchan/evo-21-live/main/backlight.c" ; libs="" ;;
+    test_noise) extra="stackchan/evo-21-live/main/noise.c" ; libs="" ;;
     test_font) extra="components/tr_board/tr_font.c -Icomponents/tr_board" ; libs="" ;;
     # evo-06-video's network parsers: built with AddressSanitizer and UndefinedBehaviorSanitizer,
     # against test-only stand-ins for PSA Crypto and ESP-IDF (tests/host/shim).

@@ -674,12 +674,15 @@ static esp_err_t face_post(httpd_req_t *req)
 }
 
 // GET /cam: the camera test (frames per second, brightness) and the GC0308
-// registers that set the frame time and the exposure. POST /cam?reg=0x01&val=0x40
-// (token needed) writes one, to try a setting without a new build.
+// registers that set the frame time, the exposure and the gain (0x51, 0x52: the
+// automatic gain now; 0xee, 0xef: its limits; 0xd4: the brightness the sensor
+// sees). POST /cam?reg=0x01&val=0x40 (token needed) writes one, to try a setting
+// without a new build.
 static esp_err_t cam_get(httpd_req_t *req)
 {
-    static const uint8_t regs[] = {0x01, 0x02, 0x03, 0x04, 0x0f, 0x12, 0xd2, 0xd3, 0xe2, 0xe3,
-                                   0xe4, 0xe5, 0xe6, 0xe7, 0xe8, 0xe9, 0xea, 0xeb, 0xec, 0xfa};
+    static const uint8_t regs[] = {0x01, 0x02, 0x03, 0x04, 0x0f, 0x12, 0x50, 0x51, 0x52,
+                                   0xd2, 0xd3, 0xd4, 0xe2, 0xe3, 0xe4, 0xe5, 0xe6, 0xe7,
+                                   0xe8, 0xe9, 0xea, 0xeb, 0xec, 0xee, 0xef, 0xfa};
     static EXT_RAM_BSS_ATTR char text[512];
     int at = track_cam_test(text, sizeof(text));
     for (size_t i = 0; i < sizeof(regs) && at < (int)sizeof(text) - 16; i++) {
