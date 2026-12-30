@@ -30,7 +30,7 @@ The file in `--env` has two lines, `KITCHEN_URL=https://...` and `KITCHEN_TOKEN=
 
 A board with no Worker keeps the last recording in memory. Take it with `curl -H "X-Token: <token>" http://cores3-lite.local/record -o session-1.kdr`.
 
-Record six sessions or more if you can, on different days and with different people. Open the door slowly, fast, a little and all the way. Do the things that must not count too: knock, shut another door, take the board off.
+A session is short: stand still, open the door, close it, 22 seconds in all. Record one each time you go to the fridge, on different days and with different people: 20 or more if you can. The things that must not count (a knock, another door, the board taken off) are not in a session, so they come from made-up sessions (`--extra`, see below).
 
 ### 2. Look at a recording
 
