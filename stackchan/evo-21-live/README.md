@@ -101,6 +101,8 @@ With a person 1 m in front of the robot in the dark, the finder found a face 1.2
 
 With the change on the robot (release build, 0.4 lux, a person in front): brightness 96 to 101, contrast 44 to 47, 19.9 frames a second, and a face found 7 times a second. `GET /cam` showed both gain limits at `0xFF` and the sensor using all of it.
 
+With the lamp on (13.5 lux) the sensor lowers the gain by itself. The first gain went back to its lowest (`0x40`) and the second stayed at `0xAE`, far from the new limit. The picture is a little brighter than before the change and is not burnt out: brightness 125 to 127 and contrast 57 to 60, where it was 114 to 123 and 55 to 57. The noise was 0.4 to 0.6, so the movement limit stayed at 10.
+
 ### The movement limit follows the noise
 
 A cell of the picture counts as movement if its brightness changed by more than 10 (`diff`). That limit was set for the picture the driver's limits give. More gain means more noise, and the gain now changes with the light.
@@ -226,7 +228,7 @@ On 2026-12-28, on USB power:
 
 On 2026-12-30, on battery, with the release build:
 
-- More camera gain in a room at night, and the movement limit that follows the noise: the numbers in [The camera gets more gain in a dim room](#the-camera-gets-more-gain-in-a-dim-room).
+- More camera gain in a room at night and with the lamp on, and the movement limit that follows the noise: the numbers in [The camera gets more gain in a dim room](#the-camera-gets-more-gain-in-a-dim-room).
 - The host tests, with the new one for the movement limit (`tests/host/test_noise.c`).
 
 Not checked yet:
@@ -236,7 +238,7 @@ Not checked yet:
 - **Sleep on battery**, and the current asleep. Without the two Wi-Fi sleep options it should be near 28 mA, where 20-sleep has 15 mA.
 - **The screen coming back with a touch, a face or movement.** Only requests from the page were tried.
 - **The backlight at 1 %, 50 % and 100 %.** On the robot we only saw 20 % in a lit room. The two upper limits are a guess: we have no reading in daylight.
-- **More camera gain with the lamp on and in daylight.** The sensor should use less gain by itself, and the picture should not burn out. The run we planned for it had no more light than the dark ones.
+- **More camera gain in daylight.** With the lamp on the sensor lowers the gain by itself. We have no reading with more light than that.
 - **More gain in an empty room for a long time**, to count the head turns with nobody there.
 - **The talk's video in a dim room.** It starts the camera its own way (`cam.c`, 06-video's copy) and does not get more gain.
 - **Numbers from the release build.** It runs on the robot, but every number here is from the debug build.
