@@ -75,6 +75,40 @@ The power chip gives the backlight nine steps, from 2.5 to 3.3 V. 1 % is the low
 
 `POST /face?backlight=60` keeps one level until a restart, to compare by eye. `backlight=0` follows the light again. `GET /face` shows the level and the average.
 
+## The camera gets more gain in a dim room
+
+The finder's camera (GC0308) sets its own exposure and gain, up to limits that the driver writes when the camera starts. On our robot it was at those limits all the time. With the lamp on, the picture was still darker than the sensor wants (it saw 46 and aims for 72). In the same room at night the picture was almost black, and a face in front of the robot was found only now and then.
+
+Now the finder raises the two limits of the automatic gain each time it starts the camera (`cam_gain()` in `track.c`: registers `0xEE` and `0xEF` go to `0xFF`). The sensor still picks the gain, so with more light it uses less. No memory and no frames are lost.
+
+We tried the settings on the robot before the change, with `POST /cam`, in a room at night (0.2 to 1.7 lux at the light sensor), 2026-12-30:
+
+| Setting | Frames a second | Brightness | Contrast | Noise |
+| --- | --- | --- | --- | --- |
+| The driver's limits | 19.9 | 22 to 34 | 6 to 12 | 0.2 to 0.5 |
+| Exposure of 840 lines, not 480 | 11.9 | 36 to 39 | 11 to 17 | 0.4 to 0.5 |
+| Exposure of 1440 lines | 6.9 | 45 to 58 | 15 to 21 | 0.5 to 0.6 |
+| **The two gain limits at `0xFF`** | 19.9 | 74 to 98 | 39 to 48 | 0.9 to 1.4 |
+| The gain limits and the fixed gain (`0x50`) at their highest | 19.9 | 124 to 125 | 52 to 53 | 1.9 |
+| More gain and an exposure of 840 lines | 11.9 | 111 to 129 | 40 to 51 | 0.9 to 1.2 |
+| For comparison: the lamp on, the driver's limits | 19.9 | 114 to 123 | 55 to 57 | not measured |
+
+Brightness is the average of the picture, 0 to 255, and contrast is its standard deviation (`GET /cam`). Noise is the average change of a cell between two frames with nothing moving (`GET /face`). Someone was in the room, so the noise numbers are rough.
+
+A longer exposure gives little and costs frames. More gain gives almost the picture of the lit room, at the same 20 frames a second, with 3 to 5 times the noise.
+
+With a person 1 m in front of the robot in the dark, the finder found a face 1.2 and 3.6 times a second with the driver's limits, and 7.4 and 8.6 times a second with more gain (two runs of 22 s each). With nobody in front it found no face with either. These runs used the gain limits `0xFF` and `0x80` and a fixed gain of `0x28`. That setting gives the same brightness and contrast as the one in the firmware (86 to 99 and 38 to 49).
+
+With the change on the robot (release build, 0.4 lux, a person in front): brightness 96 to 101, contrast 44 to 47, 19.9 frames a second, and a face found 7 times a second. `GET /cam` showed both gain limits at `0xFF` and the sensor using all of it.
+
+### The movement limit follows the noise
+
+A cell of the picture counts as movement if its brightness changed by more than 10 (`diff`). That limit was set for the picture the driver's limits give. More gain means more noise, and the gain now changes with the light.
+
+So the limit follows the noise the finder measures (`noise.c`): a cell must change by 8 times the noise, never by less than `diff`, and never by more than twice `diff`. With the noise we measured in an empty dark room (0.6) the limit stays at 10. With someone moving a little in front of the robot (1.1 to 1.8) it goes up to 15. `GET /face` shows the limit in use: `diff 10 (11 now, with the noise)` on the robot in the dark, with a noise of 1.33.
+
+We could not show that more gain makes the robot see movement that is not there. In one run it turned its head 11 times in 22 s with nobody in front, against 3 times with the driver's limits. In a second run, of 30 s for each setting, it saw less movement with more gain than without. A person was near the robot in both, so neither run proves it.
+
 ## What we changed in the talk
 
 ### The voice was lost at the start of each answer
@@ -164,6 +198,7 @@ A talk ends by itself after 5 minutes, and after 2 minutes on standby (nobody sp
 | `POST /video?start=1` / `stop=1` | Start or end a talk. `POST /talk` is the same, for the page at `/app` |
 | `POST /video?cam=0\|1&fps=N&qp=N&volume=N&aec=0\|1\|2&voice=NAME` | Settings. `cam` works in a talk only |
 | `GET /track.csv` | The record of finds and head moves |
+| `GET /cam`, `POST /cam?reg=0xEE&val=0xFF` | The camera test (frames a second, brightness, contrast) and the sensor's exposure and gain registers. The second writes one, until the camera starts again |
 | `GET /sleep`, `POST /sleep?now=1`, `?wake=1`, `?after=120` | As in 20-sleep |
 | `GET /`, `GET /log`, `POST /update` | Status, the log and updates over Wi-Fi (tr_ota) |
 
@@ -189,6 +224,11 @@ On 2026-12-28, on USB power:
 - The talk still reaches the owner's notes (the Second Brain of the [talk-key](../../workers/talk-key#second-brain) Worker). Asked by text for a pending task, the model handed the question to `gpt-6-luna`, the Worker ran `brain_ask`, and the robot said a task that is in the notes.
 - The emulator test (`scripts/smoke.sh`) and the host tests.
 
+On 2026-12-30, on battery, with the release build:
+
+- More camera gain in a room at night, and the movement limit that follows the noise: the numbers in [The camera gets more gain in a dim room](#the-camera-gets-more-gain-in-a-dim-room).
+- The host tests, with the new one for the movement limit (`tests/host/test_noise.c`).
+
 Not checked yet:
 
 - **A tap on the mouth to start a talk.** The code is 20-sleep's, but every talk here was started from the Mac.
@@ -196,6 +236,9 @@ Not checked yet:
 - **Sleep on battery**, and the current asleep. Without the two Wi-Fi sleep options it should be near 28 mA, where 20-sleep has 15 mA.
 - **The screen coming back with a touch, a face or movement.** Only requests from the page were tried.
 - **The backlight at 1 %, 50 % and 100 %.** On the robot we only saw 20 % in a lit room. The two upper limits are a guess: we have no reading in daylight.
+- **More camera gain with the lamp on and in daylight.** The sensor should use less gain by itself, and the picture should not burn out. The run we planned for it had no more light than the dark ones.
+- **More gain in an empty room for a long time**, to count the head turns with nobody there.
+- **The talk's video in a dim room.** It starts the camera its own way (`cam.c`, 06-video's copy) and does not get more gain.
 - **Numbers from the release build.** It runs on the robot, but every number here is from the debug build.
 - **A long talk with a person**, not a story asked by text.
 
