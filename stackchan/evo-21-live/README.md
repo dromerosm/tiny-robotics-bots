@@ -159,12 +159,12 @@ While the robot speaks, the decoder shares core 1 and goes first: the video then
 | At the start | 311 KB | |
 | After the encoder's memory | 165 KB | |
 | With Wi-Fi and the server | 88 KB | |
-| Following a face | 71 KB | 41 KB |
-| In a talk | 64 KB | 38 KB |
+| Following a face | 82 KB | 51 KB |
+| In a talk | 78 KB | 45 KB |
 
 How we got there: the app is built for size (`-Os`), and only our code, the camera and the face model are built for speed. The two Wi-Fi sleep options of 20-sleep are off (19 KB), and a few text buffers moved to PSRAM.
 
-The face model is in PSRAM too. Its weights always were, but loading it also makes about 4,300 small C++ objects, and the ones that stay took 15 KB of internal RAM. Now they go to PSRAM (`face.cpp`). A find takes the same time as before: 85 ms. `linker.lf` moves 8 KB more: static memory of esp-dl, the camera driver and mDNS that only tasks use. The last two rows of the table are from the release build, on battery, 2026-12-30.
+The face model is in PSRAM too. Its weights always were, but loading it also makes about 4,300 small C++ objects, and the ones that stay took 15 KB of internal RAM. Now they go to PSRAM (`face.cpp`). A find takes the same time as before: 85 ms. `linker.lf` moves 8 KB more: static memory of esp-dl, the camera driver and mDNS that only tasks use. Wi-Fi keeps 8 buffers for sending, not 16, which gives 11 to 14 KB more. The last two rows of the table are from the release build, on battery, 2026-12-30.
 
 ## What we measured
 
