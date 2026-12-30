@@ -857,6 +857,12 @@ esp_err_t live_get(httpd_req_t *req)
         send_text(req, text);
         send_text(req, "\n");
     }
+#if CONFIG_EVO06_DEBUG
+    send_text(req, "voice waits over 60 ms and gaps:\n");
+    for (int i = 0; webrtc_holds(i, text, sizeof(text)) == 0; i++) {
+        send_text(req, text);
+    }
+#endif
     audio_stats(text, sizeof(text));
     send_text(req, text);
     video_stats(text, sizeof(text));
@@ -1002,11 +1008,22 @@ esp_err_t live_post(httpd_req_t *req)
         if (httpd_query_key_value(query, "droprx", value, sizeof(value)) == ESP_OK) {
             webrtc_drop_audio = atoi(value);
         }
+        // ask=2: asks for a story of a minute, to check that a long answer plays with no gaps.
+        // ask=3: asks for something from the owner's notes, to check the Second Brain.
         if (httpd_query_key_value(query, "ask", value, sizeof(value)) == ESP_OK &&
             state == LIVE_TALKING) {
-            send_event("{\"type\":\"response.item.create\",\"item\":{\"type\":\"message\","
-                       "\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":"
-                       "\"Describe en una frase lo que ves ahora mismo por la camara.\"}]}}");
+            static const char *const asks[] = {
+                "Describe en una frase lo que ves ahora mismo por la camara.",
+                "Cuenta un cuento que dure un minuto entero, de un tiron, sin hacer preguntas.",
+                "Mira en mis notas cuantas tareas tengo pendientes y dime el titulo de una.",
+            };
+            const int k = atoi(value);
+            char ev[320];
+            snprintf(ev, sizeof(ev),
+                     "{\"type\":\"response.item.create\",\"item\":{\"type\":\"message\","
+                     "\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"%s\"}]}}",
+                     asks[k >= 2 && k <= 3 ? k - 1 : 0]);
+            send_event(ev);
             send_event("{\"type\":\"response.create\"}");
         }
 #endif

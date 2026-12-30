@@ -20,6 +20,8 @@ int webrtc_https_test(const char *url, const char *body, bool *prewarmed, bool *
 extern bool webrtc_warm_dead;
 // Debug: drop every nth incoming audio packet, as if the network lost it (0: none).
 extern int webrtc_drop_audio;
+// Debug: line i of the record of waits over 60 ms and gaps in the incoming audio; -1 past the end.
+int webrtc_holds(int i, char *line, int size);
 #endif
 // Offer to url, connectivity checks and DTLS. 0 when media can flow, or a negative step:
 // -1 network (no IP, socket), -2 HTTP, -3 answer, -4 ICE, -5 DTLS, -6 SRTP, -7 cancelled, -8 this

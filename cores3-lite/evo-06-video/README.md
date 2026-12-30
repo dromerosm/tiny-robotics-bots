@@ -12,7 +12,7 @@ board  <== WebRTC: PCMU up, Opus down, H.264 video up, "oai-events" data channel
 
 | Part | Files | What it does |
 | --- | --- | --- |
-| WebRTC | `webrtc.c`, `srtp.c`, `sctp.c`, `sdp.c`, `stun.c` | Our own stack over one UDP socket (BUNDLE, rtcp-mux). The board makes the offer. ICE with host candidates only (no STUN or TURN), the board controlling, a consent check every 2 s (RFC 7675). DTLS 1.2 client in mbedTLS, with a self-signed certificate made at boot; the peer's certificate must match the fingerprint in the answer. SRTP with AES_CM_128_HMAC_SHA1_80. SCTP and DCEP for one data channel, `oai-events`. The answer must arrive whole (up to 8 KB). A datagram the Wi-Fi queue refuses counts as lost, and DTLS or SCTP sends it again. A close from the peer (DTLS close_notify or a fatal alert, SCTP ABORT or SHUTDOWN) ends the talk at once, without waiting 30 s for consent to expire |
+| WebRTC | `webrtc.c`, `srtp.c`, `sctp.c`, `sdp.c`, `stun.c` | Our own stack over one UDP socket (BUNDLE, rtcp-mux). The board makes the offer. ICE with host candidates only (no STUN or TURN), the board controlling, a consent check every 2 s (RFC 7675). DTLS 1.2 client in mbedTLS, with a self-signed certificate made at boot; the peer's certificate must match the fingerprint in the answer. SRTP with AES_CM_128_HMAC_SHA1_80. SCTP and DCEP for one data channel, `oai-events`. The answer must arrive whole (up to 8 KB). The receive task empties the socket first and passes the voice on at once. The data channel's datagrams wait in a queue of ours (96 places, in PSRAM), and one is handled each time the socket is empty. A datagram the Wi-Fi queue refuses counts as lost, and DTLS or SCTP sends it again. A close from the peer (DTLS close_notify or a fatal alert, SCTP ABORT or SHUTDOWN) ends the talk at once, without waiting 30 s for consent to expire |
 | Talk | `live.c` | The session: the offer through the Worker, the events on the data channel, the talk log, standby, the time limits, and `GET`/`POST /video` |
 | Audio | `audio.c`, `codec.c`, `voice.c` | The ES7210 microphones and the AW88298 speaker on one I2S port, full duplex, only during a talk. Our own echo canceller (NLMS, with residual suppression) and an automatic gain on the uplink. See [Audio](#audio) |
 | Video | `video.c`, `cam.c`, `h264cam.c` | The GC0308 at 256 x 192, H.264 in software (minih264). See [Video](#video) |
@@ -48,6 +48,7 @@ ESP-IDF's bundle code also ignores the result of the hash (`psa_hash_compute`), 
 - **Up:** the left microphone and the echo reference (the amplifier's output, read by the ES7210 in the same frames) go through the echo canceller and the gain, then out as PCMU (G.711 u-law, 8 kHz), 160 bytes every 20 ms.
 - **Down:** the offer lists Opus (111) and PCMU (0). OpenAI answers `111 0` and sends Opus. An `opus` task (core 0, priority 6, 16 KB stack in PSRAM) decodes it to 16 kHz mono with `espressif/esp_audio_codec`. PCMU also works. Both go into a 16 kHz ring. Playback starts once 100 ms are buffered. Wi-Fi delivers in bursts, so each underrun raises that target by 20 ms, up to 200 ms, and 10 s without one lowers it by 10 ms. A buffer 100 ms over the target drops quiet blocks only, so the delay shrinks without cutting the voice. A gap in the sequence numbers is concealed by the decoder (PLC), up to 60 ms. The socket queues 32 datagrams, not lwIP's default 6: with 6, a burst after a Wi-Fi stall lost 5 % of the incoming voice. The speaker sounds much better with Opus than with 8 kHz PCMU.
 - We send PCMU, not Opus: encoding Opus took 72 % of a core in the first evo-06.
+- **The voice first, the data channel after** (2026-12-28). The receive task used to handle each datagram as it came from the socket. A datagram of the data channel takes it 5 to 10 ms (DTLS, SCTP, its answer), and the model sends many of them at once when an answer starts. The socket holds 32, so for a moment it was full, and the voice that arrived then was lost. Now the task empties the socket first and passes the voice on at once. The data channel's datagrams wait in a queue of ours, and one is handled each time the socket is empty. The change comes from the StackChan's [21-live](../../stackchan/evo-21-live), which has the same receive code. Before the change that robot lost 0 to 13 voice packets in a talk of a minute. After it, 10 talks lost none and one lost 4, before they reached the board. **Not measured on this board yet.** The debug build is ready: `GET /video` lists every wait for voice over 60 ms with the packets lost, and `ask=2` asks for a long answer.
 
 ### Video
 
@@ -124,9 +125,9 @@ Only in the debug build (`CONFIG_EVO06_DEBUG`, set by `sdkconfig.debug`):
 
 | Request | What it does |
 | --- | --- |
-| `GET /video` | Also the last events and the CPU per task since the talk went live |
+| `GET /video` | Also the last events, the CPU per task since the talk went live, and every wait for voice over 60 ms: how long, the packets lost, the video sent around it, the data channel's datagrams handled, and how far the sender's clock moved |
 | `POST /video?test=cam\|encode\|off` | With no talk: the camera alone, or the camera and the encoder, with nothing sent |
-| `POST /video?ask=1` | In a talk: asks the model by text what the camera shows |
+| `POST /video?ask=1` / `ask=2` / `ask=3` | In a talk: asks the model by text what the camera shows, for a story of a minute, or for something from the owner's notes |
 | `POST /video?droprx=N` | Drops every Nth incoming audio packet, as if the network lost it, to test the concealment (0: none) |
 | `POST /video?tls=10` | 10 HTTPS POSTs to the Worker's `/`, with no token, as a talk's POST (over the warm connection if there is one): the certificate check alone, nothing reaches OpenAI. `GET /video` counts them and shows the last one's time, its size and whether it arrived whole |
 | `POST /video?warm=1\|2` | Opens the Worker's connection ahead, as when the screen wakes; 2 opens one Cloudflare has already closed, to test the fallback |
@@ -169,3 +170,4 @@ The `WIFI_ENV` file needs `TALK_URL` and `TALK_TOKEN`, as in 04-talk. Over the a
 - Replace `certs/globalsign_root_ca.pem` before 2028-01-28.
 - Fuzz the RTP and RTCP receive paths in `webrtc.c` too. They are still tied to lwIP and the session state, so only `srtp.c` below them is fuzzed.
 - A reorder buffer for incoming audio. A late packet is dropped today, as a lost one is.
+- Measure the new receive order on this board: voice packets lost in talks of a minute, camera on and off, old order against new.
