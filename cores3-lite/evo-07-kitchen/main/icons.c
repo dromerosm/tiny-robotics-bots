@@ -181,3 +181,21 @@ void icon_photo(int icx, int icy, int size, uint16_t c, uint16_t bg)
     gfx_line(px(cx + 1 * s), px(cy + 4 * s), px(cx + 4 * s), px(cy + 1 * s), t, c);
     gfx_line(px(cx + 4 * s), px(cy + 1 * s), px(cx + 8 * s), px(cy + 5 * s), t, c);
 }
+
+void icon_battery(int icx, int icy, int size, int percent, uint16_t c, uint16_t fill, uint16_t bg)
+{
+    // The cell, its cap on the right, and inside it a bar as long as the charge.
+    const int cap = size / 10 < 2 ? 2 : size / 10, w = size - cap, h = size * 12 / 22;
+    const int x = icx - size / 2, y = icy - h / 2, t = size < 30 ? 2 : 3;
+    gfx_rrect(x, y, w, h, t + 1, c);
+    gfx_rrect(x + w - 1, y + h / 4, cap + 1, h - 2 * (h / 4), 1, c);
+    gfx_rrect(x + t, y + t, w - 2 * t, h - 2 * t, 1, bg);
+    const int room = w - 2 * t - 2;
+    percent = percent < 0 ? 0 : percent > 100 ? 100 : percent;
+    const int bar = percent == 0                      ? 0
+                    : (room * percent + 99) / 100 < 2 ? 2
+                                                      : (room * percent + 99) / 100;
+    if (bar > 0) {
+        gfx_rect(x + t + 1, y + t + 1, bar, h - 2 * t - 2, fill);
+    }
+}
