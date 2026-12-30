@@ -151,7 +151,7 @@ The parsers are tested for this. `h2core.c` and `kdata.c` have host tests that r
 WIFI_ENV=path/to/wifi.env scripts/build.sh cores3-lite/evo-07-kitchen
 ```
 
-Output: `out/cores3-lite-evo-07-kitchen-esp32s3.bin` (merged image) and `cores3-lite/evo-07-kitchen/build/kitchen.bin` (app image for updates over Wi-Fi). With the four kitchen settings in the file, the app image is 1,349,104 bytes.
+Output: `out/cores3-lite-evo-07-kitchen-esp32s3.bin` (merged image) and `cores3-lite/evo-07-kitchen/build/kitchen.bin` (app image for updates over Wi-Fi). With the four kitchen settings in the file, the app image is 1,349,152 bytes.
 
 ## Run it
 
