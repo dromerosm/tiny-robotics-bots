@@ -16,15 +16,15 @@ The rest screen and four cards sit side by side. A swipe to the side goes from o
 
 | Screen | What it does |
 | --- | --- |
-| **Rest** | The home screen. With no timer: the time in white digits 70 px high, the date, and the weather in short (a tap on it opens the Weather card). Under the clock, three small pictures open the other cards with one tap: a bus, a plug and a photo. With timers: their countdowns in amber take the place of the clock and the pictures, and the time moves to the top line. At the bottom, three quick timers (3, 10 and 18 minutes) and a plus for the Timers app. The gear at the top right opens Status |
+| **Rest** | The home screen. With no timer: the time in white digits 70 px high, the date, and the weather in short (a tap on it opens the Weather card). On battery, a small battery and its percent stand to the left of the weather, in red under 15 %. When the top line is full, the percent is left out first, and then the weekday of the date. Under the clock, four small pictures open the cards with one tap: the sky, a bus, a plug and a photo. With timers: their countdowns in amber take the place of the clock and the pictures, and the time moves to the top line. At the bottom, three quick timers (3, 10 and 18 minutes) and a plus for the Timers app. The gear at the top right opens Status |
 | **Weather** | AEMET's forecast, in four pages. **Now:** the sky, the temperature, the weather station's last reading and a line when a warning is in force. **Hours:** the next hours, six at a time. **Days:** the week, with each day's range of temperatures as a bar. **Alerts:** AEMET's warnings. When AEMET did not answer, the card says that the warnings are not known. It never says "no warnings" without knowing. A tap on a name at the top opens that page. A swipe up goes through all of it as one long page (Now, each six hours, the days, the alerts), and a swipe down goes back |
-| **Bus and tram** | When the next ones leave from the stops near home, asked again every 30 seconds while the card is open. Three stops fit on a page. A swipe up shows the next page and a swipe down the one before; a tap also goes on to the next one |
-| **Home** | The fridge door on top: closed or open and for how long, how many times it was opened today, and the longest time. Under it, one button for each plug. Blue is on. A tap switches it, and the dot turns amber until the bridge says it is done. A tap on the fridge panel opens **Teach the door** |
+| **Bus and tram** | When the next ones leave from the stops near home, asked again every 30 seconds while the card is open. One stop on each page, with its next four arrivals: the line, where it goes and the minutes in large digits. The bus stops come first, with the title Bus, and then the tram stops, with the title Tram. A swipe up shows the next stop and a swipe down the one before; a tap also goes on to the next one |
+| **Home** | The fridge door on top: closed or open and for how long, how many times it was opened today, and the longest time. These numbers are kept in NVS, so a restart does not lose them. Under it, one button for each plug. Blue is on. A tap switches it, and the dot turns amber until the bridge says it is done. A tap on the fridge panel opens **Teach the door** |
 | **Photos** | The pictures of a private bucket, one at a time, the whole screen, as a roll that goes up and down. Move a finger up on the photo: the photo follows the finger, and the next one comes in from below. Move it down for the one before. Let go after 60 pixels and the board goes on to that photo; after less, the photo goes back to its place. Taps on the lower and upper halves do the same in one go. Left alone, the card moves on every 20 seconds, and that photo fades in. The board keeps 8 photos in memory around the one on the screen, so the next one is there before you ask |
-| **Timers** | Two pages; swipe up or down to change. **Timer:** eight usual times as buttons (3, 5, 8, 10, 12, 18, 25 and 45 minutes), where one tap starts the timer, and a selector for any other time from 1 to 180 minutes. **Running:** the timers that count down, each with a red button that stops it |
+| **Timers** | Two pages; swipe up or down to change, or tap the two dots at the top right, one over the other. **Timer:** eight usual times as buttons (3, 5, 8, 10, 12, 18, 25 and 45 minutes), where one tap starts the timer, and a selector for any other time from 1 to 180 minutes. **Running:** the timers that count down, each with a red button that stops it |
 | **Alarm** | Opens by itself when a timer ends, also from sleep. Three beeps every 1.5 s for two minutes, or until you tap the screen |
 | **Teach the door** | A guided recording for the door model. The screen asks for one thing at a time ("Open the door", "Close it", "Knock"), with a beep, 31 times in a little under 4 minutes. The board keeps what the accelerometer felt and sends it to the Worker's private bucket. See [The door model](#the-door-model) |
-| **Status** | From [03-apps](../evo-03-apps), drawn again for the dark screen: the board's state, the sensors, brightness, volume, low power and the off button. Two pages; swipe up or down to change |
+| **Status** | From [03-apps](../evo-03-apps), drawn again for the dark screen: the board's state, the sensors, brightness, volume, low power and the off button. Two pages, Status and Sensors; swipe up or down to change, or tap the two dots at the top right |
 
 Up to three timers run at the same time. With one timer, the rest screen shows it in large digits with a bar that empties. With two or three, it shows one row for each, and the one that ends first is at the top.
 
@@ -151,7 +151,7 @@ The parsers are tested for this. `h2core.c` and `kdata.c` have host tests that r
 WIFI_ENV=path/to/wifi.env scripts/build.sh cores3-lite/evo-07-kitchen
 ```
 
-Output: `out/cores3-lite-evo-07-kitchen-esp32s3.bin` (merged image) and `cores3-lite/evo-07-kitchen/build/kitchen.bin` (app image for updates over Wi-Fi). With the four kitchen settings in the file, the app image is 1,347,600 bytes.
+Output: `out/cores3-lite-evo-07-kitchen-esp32s3.bin` (merged image) and `cores3-lite/evo-07-kitchen/build/kitchen.bin` (app image for updates over Wi-Fi). With the four kitchen settings in the file, the app image is 1,349,088 bytes.
 
 ## Run it
 
@@ -177,6 +177,7 @@ Every endpoint needs the header `X-Token`:
 | `POST /kitchen?sleep=1`, `?wake=1` | Sleep now, or wake now |
 | `POST /kitchen?after=N` | Seconds with no touch before it sleeps (10 to 86400), until a restart |
 | `POST /kitchen?prox=N` | How far above its rest value the proximity reading must go to wake the board (5 to 2000), until a restart |
+| `POST /kitchen?door=open\|close` | As if the door opened or closed now: it counts, wakes the screen and is saved. For tests |
 | `POST /kitchen?deep=N` | Sleep now as if on battery for N seconds (10 to 900), with the cable in: Wi-Fi off, the model on. For tests. The board cannot be reached until it is over |
 | `POST /ui?tap=160,120`, `?swipe=left\|right\|up\|down`, `?drag=160,200,160,60,600`, `?card=weather\|transit\|home\|photos\|rest` | A touch, as a finger, or a card, for tests. A drag goes down at the first point, moves to the second in that many milliseconds (100 to 5000) and goes up. A point outside the screen gets 400 |
 | `GET /screen.jpg` | What the apps last drew |
@@ -311,7 +312,7 @@ The first request for the weather takes about 6 seconds: the TLS handshake, and 
 | `door.c`, `door_nn.c`, `door_model.h` | The two detectors and the model's weights. Plain C |
 | `record.c`, `app_record.c` | The guided recording, its way to the Worker, and its screen |
 | `sensors.c` | From 03-apps, plus the motion sensor's queue |
-| `icons.c` | The weather and the shortcuts of the rest screen as small pictures, drawn with circles, lines and boxes, so they need no image files |
+| `icons.c` | The weather, the battery and the four shortcuts of the rest screen as small pictures, drawn with circles, lines and boxes, so they need no image files |
 | `gfx.c`, `ui_draw.c` | The canvas from 03-apps with smooth edges, and what every screen draws with |
 | `fonts/make_fonts.py`, `font_inter.h` | Inter as bitmaps with 16 levels of gray. The largest size, 96 px, has only the digits and the colon |
 | `sound.c`, `settings.c`, `app_status.c`, `status.c`, `power.c` | From 03-apps, with small changes |

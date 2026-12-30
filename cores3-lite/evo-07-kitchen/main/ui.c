@@ -690,9 +690,16 @@ static esp_err_t kitchen_post(httpd_req_t *req)
             sleep_now = done = true;
         }
     }
+    if (httpd_query_key_value(q, "door", v, sizeof(v)) == ESP_OK) {
+        if (!strcmp(v, "open") || !strcmp(v, "close")) {
+            fridge_test(v[0] == 'o');
+            done = true;
+        }
+    }
     if (!done) {
         tr_ota_send_error(req, "400 Bad Request",
-                          "sleep=1, wake=1, after=10..86400, prox=5..2000 or deep=10..900\n");
+                          "sleep=1, wake=1, after=10..86400, prox=5..2000, deep=10..900 or "
+                          "door=open|close\n");
         return ESP_OK;
     }
     httpd_resp_set_type(req, "text/plain");

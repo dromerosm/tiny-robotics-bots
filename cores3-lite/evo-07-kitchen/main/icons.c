@@ -138,6 +138,21 @@ void icon_weather(int icx, int icy, int size, wx_icon_t icon, uint16_t bg)
 
 // ---- the cards ----
 
+void icon_sky(int icx, int icy, int size, uint16_t c, uint16_t bg)
+{
+    const float cx = (float)icx, cy = (float)icy, s = (float)size / 28.0f;
+    const int t = px(2 * s) < 2 ? 2 : px(2 * s);
+    // The sun with its rays, up and to the left, and a cloud in front of it.
+    const float sx = cx - 4 * s, sy = cy - 4 * s;
+    gfx_circle(px(sx), px(sy), px(5 * s), c);
+    for (int i = 0; i < 8; i++) {
+        const float a = (float)i * 0.7854f, co = cosf(a), si = sinf(a);
+        gfx_line(px(sx + 8 * s * co), px(sy + 8 * s * si), px(sx + 10 * s * co),
+                 px(sy + 10 * s * si), t, c);
+    }
+    cloud(cx + 3 * s, cy + 4 * s, 20 * s, c, bg);
+}
+
 void icon_bus(int icx, int icy, int size, uint16_t c, uint16_t bg)
 {
     const float cx = (float)icx, cy = (float)icy, s = (float)size / 28.0f;
@@ -180,4 +195,22 @@ void icon_photo(int icx, int icy, int size, uint16_t c, uint16_t bg)
     gfx_line(px(cx - 3 * s), px(cy - 1 * s), px(cx + 1 * s), px(cy + 4 * s), t, c);
     gfx_line(px(cx + 1 * s), px(cy + 4 * s), px(cx + 4 * s), px(cy + 1 * s), t, c);
     gfx_line(px(cx + 4 * s), px(cy + 1 * s), px(cx + 8 * s), px(cy + 5 * s), t, c);
+}
+
+void icon_battery(int icx, int icy, int size, int percent, uint16_t c, uint16_t fill, uint16_t bg)
+{
+    // The cell, its cap on the right, and inside it a bar as long as the charge.
+    const int cap = size / 10 < 2 ? 2 : size / 10, w = size - cap, h = size * 12 / 22;
+    const int x = icx - size / 2, y = icy - h / 2, t = size < 30 ? 2 : 3;
+    gfx_rrect(x, y, w, h, t + 1, c);
+    gfx_rrect(x + w - 1, y + h / 4, cap + 1, h - 2 * (h / 4), 1, c);
+    gfx_rrect(x + t, y + t, w - 2 * t, h - 2 * t, 1, bg);
+    const int room = w - 2 * t - 2;
+    percent = percent < 0 ? 0 : percent > 100 ? 100 : percent;
+    const int bar = percent == 0                      ? 0
+                    : (room * percent + 99) / 100 < 2 ? 2
+                                                      : (room * percent + 99) / 100;
+    if (bar > 0) {
+        gfx_rect(x + t + 1, y + t + 1, bar, h - 2 * t - 2, fill);
+    }
 }

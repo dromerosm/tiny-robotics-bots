@@ -4,6 +4,7 @@
 #include "door_nn.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "nvs.h"
 #include "record.h"
 #include "sensors.h"
 
@@ -22,8 +23,9 @@ static door_t door;
 static door_nn_t nn;
 static bool want_gyro = true, gyro, started, sensor;
 static volatile bool recording, restart;
+static volatile int test_event; // a door_event_t asked for over the network, for tests
 static int64_t start_try_ms = -100000, drained_ms, sample_ms;
-static int day = -1, lost, same;
+static int day = -1, lost, same; // day: the year and the day of the year, as 2026364
 static int16_t last_accel[3];
 // What the card shows, kept here so it survives a change of detector.
 static bool open_now, warned;
@@ -34,6 +36,47 @@ static int rate_n;
 static int64_t rate_ms;
 static float hz;
 
+// The day's numbers live in NVS too, so a restart (an update, a battery that
+// ran out) does not lose them. Written when one of them changes: a few dozen
+// times a day.
+typedef struct {
+    int32_t day, count, last_s, longest_s;
+} kept_t;
+
+static void keep(void)
+{
+    const kept_t k = {day, count, last_s, longest_s};
+    nvs_handle_t h;
+    if (nvs_open("kitchen", NVS_READWRITE, &h) != ESP_OK) {
+        return;
+    }
+    if (nvs_set_blob(h, "door", &k, sizeof(k)) != ESP_OK || nvs_commit(h) != ESP_OK) {
+        ESP_LOGW(TAG, "the door's numbers were not saved");
+    }
+    nvs_close(h);
+}
+
+static void bring_back(void)
+{
+    kept_t k;
+    size_t len = sizeof(k);
+    nvs_handle_t h;
+    if (nvs_open("kitchen", NVS_READONLY, &h) != ESP_OK) {
+        return; // nothing was ever saved
+    }
+    const bool ok = nvs_get_blob(h, "door", &k, &len) == ESP_OK && len == sizeof(k);
+    nvs_close(h);
+    if (!ok || k.count < 0 || k.count > 100000 || k.last_s < 0 || k.longest_s < 0) {
+        return;
+    }
+    // If the day is over, the first tick with the clock set starts the count again.
+    day = k.day;
+    count = k.count;
+    last_s = k.last_s;
+    longest_s = k.longest_s;
+    ESP_LOGI(TAG, "from before the restart: the door was opened %d times", count);
+}
+
 void fridge_use_gyro(bool on)
 {
     want_gyro = on;
@@ -43,6 +86,11 @@ void fridge_record(bool on)
 {
     recording = on;
     restart = true; // a clean start for the recording, and for the detector after it
+}
+
+void fridge_test(bool open)
+{
+    test_event = open ? DOOR_OPENED : DOOR_CLOSED;
 }
 
 static void start(int64_t now)
@@ -71,6 +119,7 @@ static door_event_t note(door_event_t e, int64_t ms)
         warned = false;
         opened_ms = ms;
         count++;
+        keep();
         ESP_LOGI(TAG, "door open (%d today)", count);
         return e;
     }
@@ -78,6 +127,7 @@ static door_event_t note(door_event_t e, int64_t ms)
         open_now = false;
         last_s = (int)((ms - opened_ms) / 1000);
         longest_s = last_s > longest_s ? last_s : longest_s;
+        keep();
         ESP_LOGI(TAG, "door closed after %d s", last_s);
         return e;
     }
@@ -134,6 +184,16 @@ static door_event_t feed(const sensors_motion_t *m, int64_t ms)
 door_event_t fridge_tick(void)
 {
     const int64_t now = esp_timer_get_time() / 1000;
+    static bool brought;
+    if (!brought) {
+        brought = true;
+        bring_back();
+    }
+    if (test_event) {
+        const door_event_t e = (door_event_t)test_event;
+        test_event = DOOR_NONE;
+        return note(e, now);
+    }
     if (!started || restart || gyro != (want_gyro && !recording)) {
         if (started || now - start_try_ms >= 10000) {
             start(now);
@@ -149,11 +209,16 @@ door_event_t fridge_tick(void)
     if (tt > 1700000000) {
         struct tm lt;
         localtime_r(&tt, &lt);
-        if (day >= 0 && lt.tm_yday != day) {
-            ESP_LOGI(TAG, "new day: the door was opened %d times", count);
-            count = longest_s = 0;
+        const int today = (lt.tm_year + 1900) * 1000 + lt.tm_yday;
+        if (today != day) {
+            // With no day yet (the clock was not set), the numbers are today's.
+            if (day >= 0) {
+                ESP_LOGI(TAG, "new day: the door was opened %d times", count);
+                count = longest_s = 0;
+            }
+            day = today;
+            keep();
         }
-        day = lt.tm_yday;
     }
     if (now - drained_ms > GAP_MS) {
         // Some readings are gone. The model needs them evenly spaced.

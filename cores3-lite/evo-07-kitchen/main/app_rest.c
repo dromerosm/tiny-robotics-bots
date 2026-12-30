@@ -25,25 +25,30 @@
 #include "timers.h"
 #include "ui.h"
 
-#define TOP_H   36 // the date line
-#define MAIN_Y  36 // the clock or the countdowns
-#define MAIN_H  140
-#define BTN_Y   179 // the quick timers
-#define BTN_H   44
-#define BTN_W   70
-#define BTN_GAP 8
-#define GEAR_X  296
-#define GEAR_Y  19
-#define CLOCK_Y 50  // the top of the clock's text box
-#define SHORT_Y 154 // the middle of the shortcuts under the clock
-#define SHORT_H 40  // how high a finger may be off and still hit one
-#define SHORTS  3
+#define TOP_H       36 // the date line
+#define MAIN_Y      36 // the clock or the countdowns
+#define MAIN_H      140
+#define BTN_Y       179 // the quick timers
+#define BTN_H       44
+#define BTN_W       70
+#define BTN_GAP     8
+#define GEAR_X      296
+#define BATTERY_W   22 // the battery of the top line
+#define BATTERY_LOW 15 // percent: under this it is red
+#define GEAR_Y      19
+#define CLOCK_Y     50  // the top of the clock's text box
+#define SHORT_Y     154 // the middle of the shortcuts under the clock
+#define SHORT_H     40  // how high a finger may be off and still hit one
+#define SHORTS      4
 
 // The shortcuts, in the order of their cards.
 static const struct {
     const app_t *app;
     void (*icon)(int cx, int cy, int size, uint16_t c, uint16_t bg);
-} shorts[SHORTS] = {{&app_transit, icon_bus}, {&app_home, icon_plug}, {&app_photos, icon_photo}};
+} shorts[SHORTS] = {{&app_weather, icon_sky},
+                    {&app_transit, icon_bus},
+                    {&app_home, icon_plug},
+                    {&app_photos, icon_photo}};
 
 static const int quick[] = {3, 10, 18}; // minutes
 #define QUICK ((int)(sizeof(quick) / sizeof(quick[0])))
@@ -58,12 +63,12 @@ static int btn_x(int i)
     return BTN_GAP + i * (BTN_W + BTN_GAP);
 }
 
-// The middle of shortcut i: three across the screen.
 static int short_x(int i)
 {
-    return GFX_W / 2 + (i - 1) * 100;
+    return btn_x(i) + BTN_W / 2; // each one over a button of the bottom row
 }
 
+// The middle of shortcut i: three across the screen.
 static void draw_gear(void)
 {
     gfx_ring(GEAR_X, GEAR_Y, 7, 3, C_INK2);
@@ -105,42 +110,58 @@ static void draw_top(const struct tm *lt, int running)
     static const char *const months[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
                                          "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
     gfx_rect(0, 0, GFX_W, TOP_H, C_BG);
-    int x = 14;
-    if (st.clock_set) {
-        char text[24];
-        if (running) { // the big clock gave its place to the timers
-            x = gfx_text(x, 11, 2, C_INK, -1, st.time) + 12;
-        }
-        snprintf(text, sizeof(text), "%s %d %s", days[lt->tm_wday % 7], lt->tm_mday,
-                 months[lt->tm_mon % 12]);
-        gfx_text(x, 11, 2, C_INK2, -1, text);
-    }
-    // On the right, only what is wrong: no Wi-Fi, or running on the battery.
-    char note[12] = "";
-    uint16_t color = C_INK2;
-    if (!st.online) {
-        snprintf(note, sizeof(note), "no Wi-Fi");
-        color = C_RED;
-    } else if (st.battery && !st.usb) {
-        snprintf(note, sizeof(note), "%d%%", st.percent);
-        color = st.percent < 15 ? C_RED : C_INK2;
-    }
-    gfx_text(GEAR_X - 24 - gfx_text_width(2, note), 11, 2, color, -1, note);
-    // With nothing wrong to say: the weather outside.
+    // On the right, next to the gear: the weather outside, or "no Wi-Fi" in
+    // its place. `right` is where the next thing to its left may end.
+    int right = GEAR_X - 22;
     int temp, warn;
     wx_icon_t icon;
     wx_x = 0;
-    if (!note[0] && net_weather_now(&temp, &icon, &warn)) {
+    if (!st.online) {
+        right -= gfx_text_width(2, "no Wi-Fi") + 2;
+        gfx_text(right, 11, 2, C_RED, -1, "no Wi-Fi");
+    } else if (net_weather_now(&temp, &icon, &warn)) {
         char text[12];
         snprintf(text, sizeof(text), "%d" GFX_DEG, temp);
-        const int tx = GEAR_X - 22 - gfx_text_width(2, text);
+        const int tx = right - gfx_text_width(2, text);
         gfx_text(tx, 11, 2, C_INK, -1, text);
         icon_weather(tx - 16, 19, 24, icon, C_BG);
         if (warn) {
             gfx_circle(tx - 36, 19, 4, warn >= 3 ? C_RED : warn == 2 ? C_ORANGE : C_AMBER);
         }
+        right = warn ? tx - 40 : tx - 28;
         wx_x = tx - 44; // the dot, the sky and the number, with room for a finger
     }
+    // On the left: the time, when the timers took the big clock's place, and
+    // the date.
+    int x = 14;
+    char date[24] = "";
+    if (st.clock_set) {
+        if (running) {
+            x = gfx_text(x, 11, 2, C_INK, -1, st.time) + 12;
+        }
+        snprintf(date, sizeof(date), "%s %d %s", days[lt->tm_wday % 7], lt->tm_mday,
+                 months[lt->tm_mon % 12]);
+    }
+    // On the battery: how much is left, before the weather. The number goes
+    // with it when there is room, and the date gives up its weekday before
+    // the battery gives up its place.
+    if (st.battery && !st.usb) {
+        const uint16_t c = st.percent < BATTERY_LOW ? C_RED : C_INK2;
+        right -= 10 + BATTERY_W;
+        icon_battery(right + BATTERY_W / 2, 19, BATTERY_W, st.percent, c,
+                     st.percent < BATTERY_LOW ? C_RED : C_INK, C_BG);
+        char text[8];
+        snprintf(text, sizeof(text), "%d%%", st.percent);
+        const int w = gfx_text_width(2, text);
+        if (right - 5 - w >= x + gfx_text_width(2, date) + 8) {
+            right -= 5 + w;
+            gfx_text(right, 11, 2, c, -1, text);
+        }
+        if (date[0] && x + gfx_text_width(2, date) + 8 > right) {
+            snprintf(date, sizeof(date), "%d %s", lt->tm_mday, months[lt->tm_mon % 12]);
+        }
+    }
+    gfx_text(x, 11, 2, C_INK2, -1, date);
     draw_gear();
 }
 
@@ -289,7 +310,10 @@ static void touch(ui_event_t e, int x, int y)
         app_timers_page(1); // where a timer can be stopped
         ui_open(&app_timers);
     } else if (y >= SHORT_Y - SHORT_H / 2) { // the shortcuts: the nearest one
-        const int i = x < short_x(0) + 50 ? 0 : x < short_x(1) + 50 ? 1 : 2;
+        int i = 0;
+        while (i < SHORTS - 1 && x >= (short_x(i) + short_x(i + 1)) / 2) {
+            i++;
+        }
         sound_click();
         ui_open(shorts[i].app);
     }
