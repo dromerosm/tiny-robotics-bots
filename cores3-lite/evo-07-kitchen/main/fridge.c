@@ -210,13 +210,15 @@ door_event_t fridge_tick(void)
         struct tm lt;
         localtime_r(&tt, &lt);
         const int today = (lt.tm_year + 1900) * 1000 + lt.tm_yday;
-        if (day >= 0 && today != day) {
-            ESP_LOGI(TAG, "new day: the door was opened %d times", count);
-            count = longest_s = 0;
+        if (today != day) {
+            // With no day yet (the clock was not set), the numbers are today's.
+            if (day >= 0) {
+                ESP_LOGI(TAG, "new day: the door was opened %d times", count);
+                count = longest_s = 0;
+            }
             day = today;
             keep();
         }
-        day = today;
     }
     if (now - drained_ms > GAP_MS) {
         // Some readings are gone. The model needs them evenly spaced.

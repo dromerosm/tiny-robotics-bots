@@ -1,7 +1,8 @@
 // The Bus and tram card: when the next ones leave from the stops near home,
 // from the kitchen Worker, asked again every 30 seconds while the card is
-// open. Three stops fit on a page: a swipe up shows the next page and a
-// swipe down the one before. A tap goes on too, and around.
+// open. The buses have their pages and the trams theirs, buses first. Three
+// stops fit on a page: a swipe up shows the next page and a swipe down the
+// one before. A tap goes on too, and around.
 #include <stdio.h>
 #include <string.h>
 #include "esp_timer.h"
@@ -21,9 +22,20 @@ static bool drawn_failed, drawn_loading;
 static int page;
 static int64_t tick_at;
 
+// How many pages the buses (tram false) or the trams take.
+static int pages_of(bool tram)
+{
+    int n = 0;
+    for (int i = 0; i < tr.n; i++) {
+        n += tr.stops[i].tram == tram;
+    }
+    return (n + STOPS_PAGE - 1) / STOPS_PAGE;
+}
+
 static int pages(void)
 {
-    return tr.n ? (tr.n + STOPS_PAGE - 1) / STOPS_PAGE : 1;
+    const int n = pages_of(false) + pages_of(true);
+    return n ? n : 1;
 }
 
 static void draw_stop(const stop_t *s, int y)
@@ -31,8 +43,7 @@ static void draw_stop(const stop_t *s, int y)
     const uint16_t color = s->tram ? C_BLUE : C_GREEN;
     char text[40];
     gfx_circle(18, y + 7, 3, color);
-    snprintf(text, sizeof(text), "%s  %s", s->tram ? "TRAM" : "BUS", s->title);
-    ui_text_fit(28, y + 3, 1, C_INK2, text, GFX_W - 42);
+    ui_text_fit(28, y + 3, 1, C_INK2, s->title, GFX_W - 42);
     if (s->error[0] || !s->n) {
         snprintf(text, sizeof(text), "%s",
                  s->error[0] ? "No answer from this stop" : "Nothing on its way");
@@ -75,8 +86,11 @@ static void draw(void)
     } else if (seen) {
         snprintf(note, sizeof(note), "%s", tr.at);
     }
+    // This page: the buses first, then the trams.
+    const bool tram = page >= pages_of(false);
+    const int skip = (tram ? page - pages_of(false) : page) * STOPS_PAGE;
     gfx_fill(C_BG);
-    ui_card_title("Bus and tram", note, color);
+    ui_card_title(!seen || !tr.n ? "Bus and tram" : tram ? "Tram" : "Bus", note, color);
     if (!seen) {
         if (!info.set_up) {
             ui_message("No times in this build", "It needs the kitchen Worker");
@@ -88,8 +102,14 @@ static void draw(void)
     } else if (!tr.n) {
         ui_message("No stops set up", "They are in the Worker's CONFIG");
     } else {
-        for (int i = 0; i < STOPS_PAGE && page * STOPS_PAGE + i < tr.n; i++) {
-            draw_stop(&tr.stops[page * STOPS_PAGE + i], UI_CARD_TOP + i * STOP_H);
+        for (int i = 0, k = 0; i < tr.n && k < skip + STOPS_PAGE; i++) {
+            if (tr.stops[i].tram != tram) {
+                continue;
+            }
+            if (k >= skip) {
+                draw_stop(&tr.stops[i], UI_CARD_TOP + (k - skip) * STOP_H);
+            }
+            k++;
         }
     }
     ui_dots(CARD_TRANSIT);
