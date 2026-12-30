@@ -26,6 +26,7 @@ A talk stops everything else first, and nothing moves or looks for faces while i
 
 | When | What happens |
 | --- | --- |
+| The finder sees a face | The robot opens the connection to the Worker ahead, so a talk does not wait for the TLS handshake. It stays good for 50 s, and the robot opens it at most 3 times for one visit |
 | A talk starts | `track_quiet()`: the finder stops, the camera and the face model give their memory back (7 ms), and the servos lose their power. The head stays where it was: on you |
 | In the talk | The camera is free. The icon under the mouth starts and stops the video (`cam.c`, `video.c`). It is off at the start of every talk, and off on standby: OpenAI bills video by the minute |
 | The talk ends | The finder takes the camera again and loads the model (about 0.6 s), and the head follows again |
@@ -169,7 +170,7 @@ The face model is in PSRAM too. Its weights always were, but loading it also mak
 
 On our robot, on USB power, 2026-12-28, with the debug build.
 
-- A talk connects 2.8 to 4.6 s after it starts.
+- A talk connects 2.8 to 4.6 s after it starts. With the connection opened ahead it takes 1.4 to 1.9 s, against 3.2 to 3.5 s without it (5 talks each, release build, on battery, 2026-12-30).
 - In a talk with the camera on, core 0 is idle 19 to 49 % of the time and core 1 26 to 60 %.
 - The model described what the camera saw ("a light sofa with flowered cushions and a black bag on the right").
 - After a talk the finder is back in 0.6 s. With no face in front it looks for a face 2.4 times a second (85 ms each) and for movement 9.9 times a second, as 20-sleep does.
