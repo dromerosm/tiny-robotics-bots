@@ -53,6 +53,8 @@ void record_stop(void);
 // its time is over. True when the request changed.
 bool record_tick(record_state_t *out);
 void record_get(record_state_t *out);
+// How long a whole session takes.
+int record_seconds(void);
 // From fridge.c, for each reading while a session runs: its time in ms.
 void record_sample(const int16_t xyz[3], int64_t ms);
 

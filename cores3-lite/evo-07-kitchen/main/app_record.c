@@ -36,7 +36,9 @@ static void draw_first(void)
     gfx_text_center(GFX_W / 2, 14, 4, C_INK, -1, "Teach the door");
     gfx_text_center(GFX_W / 2, 66, 2, C_INK2, -1, "Put me on the fridge door.");
     gfx_text_center(GFX_W / 2, 92, 2, C_INK2, -1, "Then do what I ask, once,");
-    gfx_text_center(GFX_W / 2, 118, 2, C_INK2, -1, "after each beep. 4 minutes.");
+    char text[40];
+    snprintf(text, sizeof(text), "after each beep. %d seconds.", record_seconds());
+    gfx_text_center(GFX_W / 2, 118, 2, C_INK2, -1, text);
     if (st.upload == REC_UP_WAITING || st.upload == REC_UP_SENDING || st.upload == REC_UP_FAILED) {
         // A new recording takes the place of the last one.
         gfx_text_center(GFX_W / 2, 144, 1, C_AMBER, -1, "The last recording is not saved yet");

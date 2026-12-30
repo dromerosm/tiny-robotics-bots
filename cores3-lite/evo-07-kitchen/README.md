@@ -23,7 +23,7 @@ The rest screen and four cards sit side by side. A swipe to the side goes from o
 | **Photos** | The pictures of a private bucket, one at a time, the whole screen, as a roll that goes up and down. Move a finger up on the photo: the photo follows the finger, and the next one comes in from below. Move it down for the one before. Let go after 60 pixels and the board goes on to that photo; after less, the photo goes back to its place. Taps on the lower and upper halves do the same in one go. Left alone, the card moves on every 20 seconds, and that photo fades in. The board keeps 8 photos in memory around the one on the screen, so the next one is there before you ask |
 | **Timers** | Two pages; swipe up or down to change, or tap the two dots at the top right, one over the other. **Timer:** eight usual times as buttons (3, 5, 8, 10, 12, 18, 25 and 45 minutes), where one tap starts the timer, and a selector for any other time from 1 to 180 minutes. **Running:** the timers that count down, each with a red button that stops it |
 | **Alarm** | Opens by itself when a timer ends, also from sleep. Three beeps every 1.5 s for two minutes, or until you tap the screen |
-| **Teach the door** | A guided recording for the door model. The screen asks for one thing at a time ("Open the door", "Close it", "Knock"), with a beep, 31 times in a little under 4 minutes. The board keeps what the accelerometer felt and sends it to the Worker's private bucket. See [The door model](#the-door-model) |
+| **Teach the door** | A guided recording for the door model. The screen asks for one thing at a time, with a beep: stand still, open the door, close it. It takes 22 seconds. It is short on purpose, so the fridge does not lose its cold: record one session each time you go to the fridge. The board keeps what the accelerometer felt and sends it to the Worker's private bucket. See [The door model](#the-door-model) |
 | **Status** | From [03-apps](../evo-03-apps), drawn again for the dark screen: the board's state, the sensors, brightness, volume, low power and the off button. Two pages, Status and Sensors; swipe up or down to change, or tap the two dots at the top right |
 
 Up to three timers run at the same time. With one timer, the rest screen shows it in large digits with a bar that empties. With two or three, it shows one row for each, and the one that ends first is at the top.
@@ -70,7 +70,7 @@ A door turns around its hinges, which stand upright. So a board on the door turn
 
 An open door turns the screen on. A door left open for 60 seconds gives a beep and shows the Home card. After half an hour the board gives up and counts the door as closed: it missed the close.
 
-**Neither detector has seen a real door yet.** The gyroscope one passes its tests on a computer with made-up moves. The model learned from synthetic data only. Both run on the board at the right rate (50 readings a second), and that is all we know.
+**The detectors have seen very little of a real door.** The gyroscope one passes its tests on a computer with made-up moves. The model learned from synthetic data only. Both run on the board at the right rate (50 readings a second). On two short recordings from a real fridge door (2026-12-29 and 2026-12-30, one opening and one closing each), the model found both closings and missed both openings: it said "opening" with 0.6 to 0.9, but not on two runs in a row. Two recordings are too few to train with.
 
 ### The door model
 
@@ -187,7 +187,7 @@ Every endpoint needs the header `X-Token`:
 
 ## Expected output
 
-In the browser emulator, on 2026-12-28, with a build that has no Worker. A swipe and taps on the dots opened the cards, a tap on the fridge panel opened the recording, and a tap stopped it. The virtual sensor has no queue, so it recorded nothing. The board slept 300 s later:
+In the browser emulator, on 2026-12-28, with a build that has no Worker. That build had the first session script, with 31 requests; today's has 3. A swipe and taps on the dots opened the cards, a tap on the fridge panel opened the recording, and a tap stopped it. The virtual sensor has no queue, so it recorded nothing. The board slept 300 s later:
 
 ```
 I (154) tr_ota: kitchen v0.9.0-49-g1a86f27-dirty, built Dec 28 2026 15:58:01, running from ota_0 (valid)
@@ -245,7 +245,7 @@ After it, `GET /kitchen` showed the 59 seconds without Wi-Fi and a rate of 49.4 
 "power":{"battery":false,"wifi":true,"wifi_off_s":59}
 ```
 
-A whole recording on a desk, the same day: 219 s, 10,966 readings (50.1 a second), 31 requests and the end mark. The file is 66,068 bytes, a little more than HTTP/2's first send window, and it was at the Worker 0.8 s after the session ended:
+A whole recording on a desk, the same day, with the first session script (31 requests): 219 s, 10,966 readings (50.1 a second), 31 requests and the end mark. The file is 66,068 bytes, a little more than HTTP/2's first send window, and it was at the Worker 0.8 s after the session ended:
 
 ```
 I (328839) record: recorded 10966 readings, 32 requests
