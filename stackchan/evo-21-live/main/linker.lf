@@ -1,0 +1,22 @@
+# Static memory of three libraries that can live in PSRAM: 8 KB of internal RAM for the rest.
+# Only tasks use it, never an interrupt or code that runs while the flash is written.
+
+# The workers esp-dl uses to run a model on both cores. The face model runs on one (both gave
+# the same 85 ms), so nothing uses them. To try both cores again, take this out: FreeRTOS wants
+# these task stacks in internal RAM.
+[mapping:evo21_esp_dl]
+archive: libespressif__esp-dl.a
+entries:
+    dl_module_base (extram_bss)
+
+# The camera driver's table of I2C devices.
+[mapping:evo21_camera]
+archive: libespressif__esp32-camera.a
+entries:
+    sccb-ng (extram_bss)
+
+# The packet mDNS builds.
+[mapping:evo21_mdns]
+archive: libespressif__mdns.a
+entries:
+    mdns_send (extram_bss)
