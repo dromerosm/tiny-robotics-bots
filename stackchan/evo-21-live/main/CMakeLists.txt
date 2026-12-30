@@ -12,6 +12,8 @@ target_compile_options(${COMPONENT_LIB} PRIVATE -O2 -fno-delete-null-pointer-che
 set_source_files_properties(h264cam.c PROPERTIES COMPILE_OPTIONS -Wno-unused-function)
 # Every panic goes through crash.c first, which keeps it for GET /video.
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_panic_handler")
+# C++ new goes through face.cpp, which sends the objects of the face model to PSRAM.
+target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=_Znwj")
 
 # esp-dl builds only the operations the face model needs (see face-req.yml).
 idf_build_get_property(build_components BUILD_COMPONENTS)

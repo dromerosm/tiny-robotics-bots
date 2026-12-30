@@ -158,10 +158,12 @@ While the robot speaks, the decoder shares core 1 and goes first: the video then
 | At the start | 311 KB | |
 | After the encoder's memory | 165 KB | |
 | With Wi-Fi and the server | 88 KB | |
-| Following a face | 44 KB | 28 KB |
-| In a talk | 52 KB | 28 KB |
+| Following a face | 64 KB | 41 KB |
+| In a talk | 56 KB | 38 KB |
 
 How we got there: the app is built for size (`-Os`), and only our code, the camera and the face model are built for speed. The two Wi-Fi sleep options of 20-sleep are off (19 KB), and a few text buffers moved to PSRAM.
+
+The face model is in PSRAM too. Its weights always were, but loading it also makes about 4,300 small C++ objects, and the ones that stay took 15 KB of internal RAM. Now they go to PSRAM (`face.cpp`). A find takes the same time as before: 85 ms. The last two rows of the table are from the release build, on battery, 2026-12-30.
 
 ## What we measured
 
