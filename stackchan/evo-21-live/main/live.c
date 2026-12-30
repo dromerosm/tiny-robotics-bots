@@ -341,7 +341,7 @@ static void live_url(char *url, size_t size)
 // TLS alone, for tests: n HTTPS GETs of the Worker's / (no /rtc: nothing reaches OpenAI), from a
 // task with its stack in PSRAM as the talk's. Counts the handshakes that passed the certificate
 // check.
-static volatile int tls_ok, tls_fail, tls_left, tls_ms, tls_warm, tls_st, tls_len;
+static volatile int tls_ok, tls_fail, tls_left, tls_ms, tls_st, tls_len;
 static volatile bool tls_whole;
 static char crypto_text[96];
 
@@ -362,9 +362,8 @@ static void tls_task(void *arg)
     static EXT_RAM_BSS_ATTR char body[1500];
     memset(body, 'v', sizeof(body) - 1);
     for (;;) {
-        // webrtc.c's https_post(), to / with no token. It takes a
-        // prewarmed connection (POST /video?warm=1) as a talk would.
-        bool warm = false;
+        // webrtc.c's https_post(), to / with no token.
+        bool warm = false; // never here: nothing opens a connection ahead
         const int64_t t0 = esp_timer_get_time();
         bool whole = false;
         int len = 0;
@@ -373,7 +372,6 @@ static void tls_task(void *arg)
         tls_len = len;
         const bool ok = tls_st > 0; // any answer: Cloudflare says 403, no token
         tls_ms = (int)((esp_timer_get_time() - t0) / 1000);
-        tls_warm += warm;
         if (ok) {
             tls_ok++;
         } else {
@@ -611,7 +609,7 @@ void live_start(void)
         }
         return;
     }
-    tr_sleep_wake(); // a talk started over Wi-Fi while the robot slept
+    tr_sleep_wake();
     if (!audio_ready()) {
         set_error("no audio: see the log of the boot");
         return;
@@ -634,18 +632,6 @@ void live_start(void)
         return;
     }
     xTaskNotifyGive(talk_task_h);
-}
-
-void live_prewarm(void)
-{
-    // Not in a talk, and only with room to spare: it holds a few KB of internal RAM until the tap.
-    if (state != LIVE_OFF || !CONFIG_TALK_URL[0] || !CONFIG_TALK_TOKEN[0] ||
-        heap_caps_get_free_size(MALLOC_CAP_INTERNAL) < 50 * 1024) {
-        return;
-    }
-    char url[160];
-    live_url(url, sizeof(url));
-    webrtc_prewarm(url, CONFIG_TALK_TOKEN);
 }
 
 void live_stop(void)
@@ -906,10 +892,8 @@ esp_err_t live_get(httpd_req_t *req)
     {
         char tls_line[160];
         snprintf(tls_line, sizeof(tls_line),
-                 "tls test: %d ok, %d failed, %d to go, last %d ms (HTTP %d, %d B, %s), %d "
-                 "prewarmed\n",
-                 tls_ok, tls_fail, tls_left, tls_ms, tls_st, tls_len, tls_whole ? "whole" : "cut",
-                 tls_warm);
+                 "tls test: %d ok, %d failed, %d to go, last %d ms (HTTP %d, %d B, %s)\n", tls_ok,
+                 tls_fail, tls_left, tls_ms, tls_st, tls_len, tls_whole ? "whole" : "cut");
         send_text(req, tls_line);
     }
     send_text(req, "last input transcript event: ");
@@ -990,14 +974,9 @@ esp_err_t live_post(httpd_req_t *req)
             strcat(text, "\n");
             return httpd_resp_sendstr(req, text);
         }
-        if (httpd_query_key_value(query, "warm", value, sizeof(value)) == ESP_OK) {
-            webrtc_warm_dead = atoi(value) == 2; // a connection Cloudflare has closed
-            live_prewarm();                      // as when the screen wakes on Home
-        }
         if (httpd_query_key_value(query, "tls", value, sizeof(value)) == ESP_OK && tls_left <= 0) {
             tls_ok = tls_fail = 0;
             tls_left = atoi(value) > 0 ? atoi(value) : 1;
-            tls_warm = 0;
             if (xTaskCreatePinnedToCoreWithCaps(tls_task, "tls", 16384, NULL, 4, NULL, 0,
                                                 MALLOC_CAP_SPIRAM) != pdPASS) {
                 tls_left = 0;
@@ -1081,8 +1060,10 @@ esp_err_t live_post(httpd_req_t *req)
             return httpd_resp_sendstr(req, video_reg_text());
         }
 #endif
+        // Only a tap on the mouth starts a talk (main.c): never a request, in any build.
         if (httpd_query_key_value(query, "start", value, sizeof(value)) == ESP_OK) {
-            live_start();
+            return httpd_resp_send_err(req, HTTPD_403_FORBIDDEN,
+                                       "only a tap on the mouth starts a talk");
         }
         if (httpd_query_key_value(query, "stop", value, sizeof(value)) == ESP_OK) {
             live_stop();

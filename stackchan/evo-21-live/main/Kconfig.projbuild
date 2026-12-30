@@ -1,6 +1,6 @@
 menu "21-live bench tools"
     # Off in the normal build. On in the debug build (VARIANT=debug, see
-    # sdkconfig.debug): GET /video/frame, POST /video ask=, tls=, warm=
+    # sdkconfig.debug): GET /video/frame, POST /video ask=, tls=
     # and reg=, the raw events and the CPU per task in GET /video. All of
     # them still need the X-Token. The name is evo-06-video's: its talk
     # files are used here as they are.
