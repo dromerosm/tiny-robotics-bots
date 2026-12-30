@@ -25,7 +25,8 @@ void live_set_quiet_hook(void (*hook)(void));
 // Start or end a talk.
 void live_start(void);
 void live_stop(void);
-// Opens the Worker's connection ahead of a likely talk (the screen just woke on Home).
+// Opens the Worker's connection ahead of a talk. Only for tests (POST /video?warm=1): on the robot
+// only a tap on the mouth opens a connection.
 void live_prewarm(void);
 // The check screen takes the audio and the camera (on) and gives them back (off). On fails while a
 // talk runs or closes; while held, live_start() starts nothing.

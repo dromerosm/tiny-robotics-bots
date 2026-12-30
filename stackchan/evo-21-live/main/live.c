@@ -992,7 +992,7 @@ esp_err_t live_post(httpd_req_t *req)
         }
         if (httpd_query_key_value(query, "warm", value, sizeof(value)) == ESP_OK) {
             webrtc_warm_dead = atoi(value) == 2; // a connection Cloudflare has closed
-            live_prewarm();                      // as when the screen wakes on Home
+            live_prewarm();                      // only for tests: the robot never does it
         }
         if (httpd_query_key_value(query, "tls", value, sizeof(value)) == ESP_OK && tls_left <= 0) {
             tls_ok = tls_fail = 0;

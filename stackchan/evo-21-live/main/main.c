@@ -15,8 +15,9 @@
 // - When the talk ends, following starts again.
 //
 // Tap the mouth on the screen to start a talk. Tap it again to end the talk, or to cancel it
-// while it connects. So does POST /talk?start=1 or stop=1. A talk ends by itself after 5 minutes,
-// and after 2 minutes on standby (nobody speaks).
+// while it connects. On the robot nothing else opens a connection to the Worker or to OpenAI, not
+// even ahead of a talk. For tests, POST /talk?start=1 or stop=1 does the same as the tap. A talk
+// ends by itself after 5 minutes, and after 2 minutes on standby (nobody speaks).
 //
 // The face's color: white off, yellow while a talk connects, blue while the robot listens, dark
 // blue on standby. The 12 side LEDs: yellow, one more LED on each side every 200 ms, while it
@@ -247,30 +248,6 @@ static void leds_step(int64_t now, bool off)
     shown = want;
 }
 
-#define WARM_EVERY_US (48 * 1000000) // an open connection is good for 50 s
-#define WARM_AWAY_US  (30 * 1000000) // no face for this long: the person went away
-#define WARM_TIMES    3              // for one visit, so a face in view all day costs little
-
-// A person in front may tap the mouth soon. Open the connection to the Worker now, so the talk
-// does not wait for the TLS handshake (webrtc_prewarm). At most WARM_TIMES for each visit.
-static void warm_step(int64_t now, bool sees_face)
-{
-    static int64_t seen_at = -WARM_AWAY_US, warm_at = -WARM_EVERY_US;
-    static int left;
-    if (!sees_face) {
-        return;
-    }
-    if (now - seen_at > WARM_AWAY_US) {
-        left = WARM_TIMES;
-    }
-    seen_at = now;
-    if (left > 0 && now - warm_at > WARM_EVERY_US) {
-        left--;
-        warm_at = now;
-        live_prewarm();
-    }
-}
-
 static void face_task(void *arg)
 {
     const bool screen = tr_lcd_init() == ESP_OK;
@@ -388,7 +365,6 @@ static void face_task(void *arg)
         }
         camera_was = camera;
         track_step(now, quiet || !camera, follow);
-        warm_step(now, !quiet && track_sees_face());
 
         // A tap is a touch that ends: act on where the finger was last.
         int x, y;
