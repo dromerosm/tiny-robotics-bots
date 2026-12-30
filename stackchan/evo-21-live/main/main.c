@@ -247,6 +247,30 @@ static void leds_step(int64_t now, bool off)
     shown = want;
 }
 
+#define WARM_EVERY_US (48 * 1000000) // an open connection is good for 50 s
+#define WARM_AWAY_US  (30 * 1000000) // no face for this long: the person went away
+#define WARM_TIMES    3              // for one visit, so a face in view all day costs little
+
+// A person in front may tap the mouth soon. Open the connection to the Worker now, so the talk
+// does not wait for the TLS handshake (webrtc_prewarm). At most WARM_TIMES for each visit.
+static void warm_step(int64_t now, bool sees_face)
+{
+    static int64_t seen_at = -WARM_AWAY_US, warm_at = -WARM_EVERY_US;
+    static int left;
+    if (!sees_face) {
+        return;
+    }
+    if (now - seen_at > WARM_AWAY_US) {
+        left = WARM_TIMES;
+    }
+    seen_at = now;
+    if (left > 0 && now - warm_at > WARM_EVERY_US) {
+        left--;
+        warm_at = now;
+        live_prewarm();
+    }
+}
+
 static void face_task(void *arg)
 {
     const bool screen = tr_lcd_init() == ESP_OK;
@@ -364,6 +388,7 @@ static void face_task(void *arg)
         }
         camera_was = camera;
         track_step(now, quiet || !camera, follow);
+        warm_step(now, !quiet && track_sees_face());
 
         // A tap is a touch that ends: act on where the finger was last.
         int x, y;

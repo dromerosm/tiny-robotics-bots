@@ -1216,6 +1216,11 @@ void track_eyes(float *x, float *y)
     *y = err_y;
 }
 
+bool track_sees_face(void)
+{
+    return loaded && faces > 0;
+}
+
 int track_status(char *text, size_t size)
 {
     if (!finder || failed) {

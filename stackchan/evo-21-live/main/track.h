@@ -32,6 +32,8 @@ void track_frame(void);
 // How far the face is from the center of the camera frame, -1 to 1 on each
 // axis, for the eyes. 0 with no face.
 void track_eyes(float *x, float *y);
+// The last find saw a face.
+bool track_sees_face(void);
 // One line for GET /face. Returns its length.
 int track_status(char *text, size_t size);
 // The camera test: frames per second straight from the camera, and the
