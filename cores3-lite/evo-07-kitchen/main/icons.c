@@ -138,6 +138,21 @@ void icon_weather(int icx, int icy, int size, wx_icon_t icon, uint16_t bg)
 
 // ---- the cards ----
 
+void icon_sky(int icx, int icy, int size, uint16_t c, uint16_t bg)
+{
+    const float cx = (float)icx, cy = (float)icy, s = (float)size / 28.0f;
+    const int t = px(2 * s) < 2 ? 2 : px(2 * s);
+    // The sun with its rays, up and to the left, and a cloud in front of it.
+    const float sx = cx - 4 * s, sy = cy - 4 * s;
+    gfx_circle(px(sx), px(sy), px(5 * s), c);
+    for (int i = 0; i < 8; i++) {
+        const float a = (float)i * 0.7854f, co = cosf(a), si = sinf(a);
+        gfx_line(px(sx + 8 * s * co), px(sy + 8 * s * si), px(sx + 10 * s * co),
+                 px(sy + 10 * s * si), t, c);
+    }
+    cloud(cx + 3 * s, cy + 4 * s, 20 * s, c, bg);
+}
+
 void icon_bus(int icx, int icy, int size, uint16_t c, uint16_t bg)
 {
     const float cx = (float)icx, cy = (float)icy, s = (float)size / 28.0f;

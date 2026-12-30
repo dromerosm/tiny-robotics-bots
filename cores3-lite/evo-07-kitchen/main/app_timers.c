@@ -1,4 +1,4 @@
-// Timers, in two pages; swipe up or down to change.
+// Timers, in two pages; swipe up or down to change, or tap the dots.
 //
 // New: eight usual times as buttons (one tap starts the timer), and a
 // selector for any other: tap the line to jump to a multiple of 5 minutes,
@@ -58,13 +58,6 @@ static int grid_x(int i)
 static int grid_y(int i)
 {
     return GRID_Y + (i / 4) * (GRID_H + 6);
-}
-
-static void dots(void)
-{
-    for (int i = 0; i < 2; i++) {
-        gfx_circle(286 + i * 16, 28, 4, i == page ? C_BLUE : C_INK2);
-    }
 }
 
 // ---- the New page ----
@@ -142,7 +135,7 @@ static void draw(void)
 {
     gfx_fill(C_BG);
     ui_header(page ? "Running" : "Timer");
-    dots();
+    ui_page_dots(page, 2);
     if (page) {
         draw_running();
     } else {
@@ -183,8 +176,9 @@ static void start(int minutes)
 
 static void touch(ui_event_t e, int x, int y)
 {
-    if (e == UI_SWIPE_UP || e == UI_SWIPE_DOWN) {
-        if (page == (e == UI_SWIPE_UP)) {
+    const bool dots = e == UI_TAP && ui_page_dots_hit(x, y);
+    if (e == UI_SWIPE_UP || e == UI_SWIPE_DOWN || dots) {
+        if (!dots && page == (e == UI_SWIPE_UP)) {
             return; // the last page, or the first
         }
         page = !page;

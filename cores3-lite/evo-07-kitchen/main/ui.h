@@ -59,6 +59,10 @@ esp_err_t ui_start(void);
 // tap. An app with `full` set has no header.
 #define UI_HEADER_H 56
 void ui_header(const char *title);
+// The pages of an app, as dots at the right of its header, one over the
+// other: the pages change with a swipe up or down, or with a tap on the dots.
+void ui_page_dots(int page, int pages);
+bool ui_page_dots_hit(int x, int y);
 
 // A blue button with a label; true if (x, y) is inside it.
 void ui_button(int x, int y, int w, int h, const char *label, bool pressed);

@@ -31,6 +31,18 @@ void ui_header(const char *title)
     gfx_text_center(GFX_W / 2, 14, 4, C_INK, -1, title);
 }
 
+void ui_page_dots(int page, int pages)
+{
+    for (int i = 0; i < pages; i++) {
+        gfx_circle(300, UI_HEADER_H / 2 - (pages - 1) * 8 + i * 16, 4, i == page ? C_BLUE : C_INK2);
+    }
+}
+
+bool ui_page_dots_hit(int x, int y)
+{
+    return x >= 278 && y < UI_HEADER_H;
+}
+
 void ui_time(int cx, int y, bool big, uint16_t fg, const char *text)
 {
     gfx_text_center(cx, y, big ? 12 : 6, fg, -1, text);

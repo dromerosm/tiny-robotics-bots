@@ -36,3 +36,5 @@ void fridge_use_gyro(bool gyro);
 // While a recording runs (record.c): the accelerometer alone, as on battery,
 // every reading goes to the recording, and no detector runs.
 void fridge_record(bool on);
+// For tests: as if the door opened or closed now.
+void fridge_test(bool open);

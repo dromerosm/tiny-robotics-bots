@@ -1,4 +1,4 @@
-// Status and settings, in two pages; swipe up or down to change.
+// Status and settings, in two pages; swipe up or down to change, or tap the dots.
 //
 // Status: the board's state at the top, refreshed every 2 s, and three
 // settings at the bottom (kept in NVS): brightness (Auto, or 10 to 100 %),
@@ -44,14 +44,6 @@
 static int64_t drawn_at, slow_at, confirm_at; // confirm_at: 0 when not asking
 static int page;                              // 0 Status, 1 Sensors
 static float chip_c = NAN;
-
-static void dots(void)
-{
-    // Which page: two dots at the top right of the header.
-    for (int i = 0; i < 2; i++) {
-        gfx_circle(286 + i * 16, 28, 4, i == page ? C_BLUE : C_INK2);
-    }
-}
 
 // ---- the Status page ----
 
@@ -355,7 +347,7 @@ static void draw(void)
 {
     gfx_fill(C_BG);
     ui_header(page ? "Sensors" : "Status");
-    dots();
+    ui_page_dots(page, 2);
     if (!page) {
         power_icon();
     }
@@ -430,8 +422,9 @@ static void touch(ui_event_t e, int x, int y)
         confirm();
         return;
     }
-    if (e == UI_SWIPE_UP || e == UI_SWIPE_DOWN) {
-        if (page == (e == UI_SWIPE_UP)) {
+    const bool dots = e == UI_TAP && ui_page_dots_hit(x, y);
+    if (e == UI_SWIPE_UP || e == UI_SWIPE_DOWN || dots) {
+        if (!dots && page == (e == UI_SWIPE_UP)) {
             return; // the last page, or the first
         }
         page = !page;

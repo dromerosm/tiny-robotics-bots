@@ -39,13 +39,16 @@
 #define CLOCK_Y     50  // the top of the clock's text box
 #define SHORT_Y     154 // the middle of the shortcuts under the clock
 #define SHORT_H     40  // how high a finger may be off and still hit one
-#define SHORTS      3
+#define SHORTS      4
 
 // The shortcuts, in the order of their cards.
 static const struct {
     const app_t *app;
     void (*icon)(int cx, int cy, int size, uint16_t c, uint16_t bg);
-} shorts[SHORTS] = {{&app_transit, icon_bus}, {&app_home, icon_plug}, {&app_photos, icon_photo}};
+} shorts[SHORTS] = {{&app_weather, icon_sky},
+                    {&app_transit, icon_bus},
+                    {&app_home, icon_plug},
+                    {&app_photos, icon_photo}};
 
 static const int quick[] = {3, 10, 18}; // minutes
 #define QUICK ((int)(sizeof(quick) / sizeof(quick[0])))
@@ -60,12 +63,12 @@ static int btn_x(int i)
     return BTN_GAP + i * (BTN_W + BTN_GAP);
 }
 
-// The middle of shortcut i: three across the screen.
 static int short_x(int i)
 {
-    return GFX_W / 2 + (i - 1) * 100;
+    return btn_x(i) + BTN_W / 2; // each one over a button of the bottom row
 }
 
+// The middle of shortcut i: three across the screen.
 static void draw_gear(void)
 {
     gfx_ring(GEAR_X, GEAR_Y, 7, 3, C_INK2);
@@ -307,7 +310,10 @@ static void touch(ui_event_t e, int x, int y)
         app_timers_page(1); // where a timer can be stopped
         ui_open(&app_timers);
     } else if (y >= SHORT_Y - SHORT_H / 2) { // the shortcuts: the nearest one
-        const int i = x < short_x(0) + 50 ? 0 : x < short_x(1) + 50 ? 1 : 2;
+        int i = 0;
+        while (i < SHORTS - 1 && x >= (short_x(i) + short_x(i + 1)) / 2) {
+            i++;
+        }
         sound_click();
         ui_open(shorts[i].app);
     }
