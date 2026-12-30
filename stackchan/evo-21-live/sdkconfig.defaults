@@ -141,3 +141,6 @@ CONFIG_PM_POWER_DOWN_CPU_IN_LIGHT_SLEEP=n
 # PSRAM, to keep internal RAM for talks.
 CONFIG_MDNS_TASK_CREATE_FROM_SPIRAM=y
 CONFIG_MDNS_MEMORY_ALLOC_SPIRAM=y
+# 8 buffers for sending over Wi-Fi, not 16: each holds 1.6 KB of internal RAM, always. A talk
+# sends about 60 packets a second.
+CONFIG_ESP_WIFI_STATIC_TX_BUFFER_NUM=8
